@@ -1,0 +1,192 @@
+# file: scenes/motion_look.gd
+extends RefCounted
+
+const IDLE_MAX_SPEED: float = 0.05
+const LOOK_THRESHOLD_SEC: float = 10.0
+const LOOK_BLEND_SEC: float = 0.3
+const LOOK_FALLBACK_LENGTH: float = 2.0
+
+
+func tick(host: Variant, delta: float) -> Dictionary:
+	if not is_finite(delta) or delta <= 0.0:
+		return {"ok": false}
+	if host == null or not (host is Object) or not is_instance_valid(host):
+		return {"ok": false}
+	var host_obj: Object = host as Object
+	var player_value: Variant = host_obj.get("_player")
+	if not (player_value is CharacterBody3D) or not is_instance_valid(player_value):
+		return {"ok": false}
+	var body: CharacterBody3D = player_value as CharacterBody3D
+	var rig_obj: Object = _find_visible_rig(body)
+	if rig_obj == null:
+		return {"ok": false}
+	var player: AnimationPlayer = _player_of(rig_obj)
+	if player == null or not player.has_animation("look"):
+		return {"ok": false}
+	var idle_sec: float = _read_nonneg_float_meta(host_obj, "motion_look_idle_sec")
+	var play_sec: float = _read_nonneg_float_meta(host_obj, "motion_look_play_sec")
+	var playing: bool = false
+	if host_obj.has_meta("motion_look_playing"):
+		var playing_value: Variant = host_obj.get_meta("motion_look_playing")
+		if playing_value is bool:
+			playing = bool(playing_value)
+	var target: Object = null
+	if host_obj.has_meta("motion_look_target"):
+		var target_value: Variant = host_obj.get_meta("motion_look_target")
+		if target_value is Object and is_instance_valid(target_value):
+			target = target_value as Object
+	var velocity: Vector3 = body.velocity
+	var speed: float = Vector2(velocity.x, velocity.z).length()
+	var acting: bool = false
+	if host_obj.has_meta("action_view"):
+		var action_value: Variant = host_obj.get_meta("action_view")
+		if action_value is Dictionary and bool((action_value as Dictionary).get("active", false)):
+			acting = true
+	if not acting:
+		var clip_value: Variant = rig_obj.get("_current_clip")
+		if clip_value == "gather":
+			acting = true
+	if playing:
+		if speed > IDLE_MAX_SPEED or acting:
+			_save_state(host_obj, 0.0, false, 0.0, null)
+			return {"ok": true, "playing": false, "idle_sec": 0.0}
+		if target != null and target != rig_obj:
+			_save_state(host_obj, 0.0, false, 0.0, null)
+			return {"ok": true, "playing": false, "idle_sec": 0.0}
+		play_sec += delta
+		_save_state(host_obj, idle_sec, true, play_sec, target)
+		var length: float = LOOK_FALLBACK_LENGTH
+		var look_animation: Animation = player.get_animation("look")
+		if look_animation != null and is_finite(look_animation.length) and look_animation.length > 0.0:
+			length = look_animation.length
+		var finished: bool = play_sec >= length or str(player.current_animation) != "look" or not player.is_playing()
+		if finished:
+			rig_obj.set("_current_clip", "")
+			_save_state(host_obj, 0.0, false, 0.0, null)
+			return {"ok": true, "playing": false, "idle_sec": 0.0}
+		return {"ok": true, "playing": true, "idle_sec": 0.0}
+	if speed > IDLE_MAX_SPEED or acting:
+		_save_state(host_obj, 0.0, false, 0.0, null)
+		return {"ok": true, "playing": false, "idle_sec": 0.0}
+	idle_sec += delta
+	if idle_sec < LOOK_THRESHOLD_SEC:
+		_save_state(host_obj, idle_sec, false, play_sec, target)
+		return {"ok": true, "playing": false, "idle_sec": idle_sec}
+	_prepare_look(rig_obj, player)
+	player.play("look", LOOK_BLEND_SEC)
+	_save_state(host_obj, 0.0, true, 0.0, rig_obj)
+	return {"ok": true, "playing": true, "idle_sec": 0.0}
+
+
+func _find_visible_rig(body: CharacterBody3D) -> Object:
+	if body == null or not is_instance_valid(body):
+		return null
+	var visual: Node = body.get_node_or_null("PlayerVisual")
+	if visual == null:
+		return null
+	var rig: Node = visual.get_node_or_null("PlayerRig")
+	if rig == null:
+		return null
+	var rigs_value: Variant = rig.get("_rigs")
+	if not (rigs_value is Array):
+		return null
+	var rigs: Array = rigs_value as Array
+	for entry: Variant in rigs:
+		if entry == null or not (entry is Object) or not is_instance_valid(entry):
+			continue
+		var entry_obj: Object = entry as Object
+		var visible_value: Variant = entry_obj.get("visible")
+		if visible_value is bool and bool(visible_value):
+			return entry_obj
+	return null
+
+
+func _player_of(rig_obj: Object) -> AnimationPlayer:
+	if rig_obj == null or not is_instance_valid(rig_obj):
+		return null
+	var value: Variant = rig_obj.get("_player")
+	if value is AnimationPlayer and is_instance_valid(value):
+		return value as AnimationPlayer
+	return null
+
+
+func _read_nonneg_float_meta(host_obj: Object, meta_name: String) -> float:
+	if not host_obj.has_meta(meta_name):
+		return 0.0
+	var value: Variant = host_obj.get_meta(meta_name)
+	if (value is float or value is int) and is_finite(float(value)) and float(value) >= 0.0:
+		return float(value)
+	return 0.0
+
+
+func _save_state(host_obj: Object, idle_sec: float, playing: bool, play_sec: float, target: Object) -> void:
+	host_obj.set_meta("motion_look_idle_sec", idle_sec)
+	host_obj.set_meta("motion_look_playing", playing)
+	host_obj.set_meta("motion_look_play_sec", play_sec)
+	host_obj.set_meta("motion_look_target", target)
+
+
+func _prepare_look(rig_obj: Object, player: AnimationPlayer) -> void:
+	if rig_obj.has_meta("motion_look_prepared"):
+		var prepared_value: Variant = rig_obj.get_meta("motion_look_prepared")
+		if prepared_value == true:
+			return
+	var library: AnimationLibrary = player.get_animation_library("")
+	if library == null or not library.has_animation("look"):
+		return
+	if not (rig_obj is Node):
+		return
+	var skeleton: Skeleton3D = _find_upper_skeleton(rig_obj as Node)
+	if skeleton == null:
+		return
+	var original: Animation = library.get_animation("look")
+	if original == null:
+		return
+	var look_copy: Animation = original.duplicate() as Animation
+	if look_copy == null:
+		return
+	for track: int in look_copy.get_track_count():
+		if look_copy.track_get_type(track) != Animation.TYPE_ROTATION_3D:
+			continue
+		var path: NodePath = look_copy.track_get_path(track)
+		if path.get_subname_count() <= 0:
+			continue
+		var bone_name: String = str(path.get_subname(0))
+		if bone_name != "upper1" and bone_name != "upper-1":
+			continue
+		var bone_id: int = skeleton.find_bone(bone_name)
+		if bone_id < 0:
+			continue
+		var angle_degrees: float = -22.0 if bone_name == "upper1" else 22.0
+		var parent_id: int = skeleton.get_bone_parent(bone_id)
+		var axis: Vector3 = Vector3.BACK
+		if parent_id != -1:
+			axis = skeleton.get_bone_global_rest(parent_id).basis.inverse() * Vector3.BACK
+		axis = axis.normalized()
+		var correction: Quaternion = Quaternion(axis, deg_to_rad(angle_degrees))
+		for key_index: int in look_copy.track_get_key_count(track):
+			var value: Quaternion = look_copy.track_get_key_value(track, key_index)
+			look_copy.track_set_key_value(track, key_index, correction * value)
+	var new_library: AnimationLibrary = AnimationLibrary.new()
+	for animation_name: String in library.get_animation_list():
+		if animation_name == "look":
+			new_library.add_animation(animation_name, look_copy)
+		else:
+			new_library.add_animation(animation_name, library.get_animation(animation_name))
+	player.remove_animation_library("")
+	player.add_animation_library("", new_library)
+	rig_obj.set_meta("motion_look_prepared", true)
+
+
+func _find_upper_skeleton(node: Node) -> Skeleton3D:
+	if node == null:
+		return null
+	if node is Skeleton3D:
+		var skeleton: Skeleton3D = node as Skeleton3D
+		if skeleton.find_bone("upper1") >= 0 and skeleton.find_bone("upper-1") >= 0:
+			return skeleton
+	for child: Node in node.get_children():
+		var found: Skeleton3D = _find_upper_skeleton(child)
+		if found != null:
+			return found
+	return null

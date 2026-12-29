@@ -1,0 +1,1466 @@
+{
+ "lily_pads": [
+  {
+   "lods": [
+    "lily_pads_0_l0.glb",
+    "lily_pads_0_l1.glb"
+   ],
+   "height": 0.0161,
+   "radius": 0.7637
+  },
+  {
+   "lods": [
+    "lily_pads_1_l0.glb",
+    "lily_pads_1_l1.glb"
+   ],
+   "height": 0.0166,
+   "radius": 0.795
+  },
+  {
+   "lods": [
+    "lily_pads_2_l0.glb",
+    "lily_pads_2_l1.glb"
+   ],
+   "height": 0.0167,
+   "radius": 0.7988
+  },
+  {
+   "lods": [
+    "lily_pads_3_l0.glb",
+    "lily_pads_3_l1.glb"
+   ],
+   "height": 0.0145,
+   "radius": 0.7823
+  },
+  {
+   "lods": [
+    "lily_pads_4_l0.glb",
+    "lily_pads_4_l1.glb"
+   ],
+   "height": 0.0227,
+   "radius": 0.8406
+  }
+ ],
+ "driftwood_log": [
+  {
+   "lods": [
+    "driftwood_log_0_l0.glb",
+    "driftwood_log_0_l1.glb"
+   ],
+   "height": 0.7774,
+   "radius": 1.963
+  },
+  {
+   "lods": [
+    "driftwood_log_1_l0.glb",
+    "driftwood_log_1_l1.glb"
+   ],
+   "height": 0.4487,
+   "radius": 1.2181
+  },
+  {
+   "lods": [
+    "driftwood_log_2_l0.glb",
+    "driftwood_log_2_l1.glb"
+   ],
+   "height": 0.5153,
+   "radius": 1.6123
+  },
+  {
+   "lods": [
+    "driftwood_log_3_l0.glb",
+    "driftwood_log_3_l1.glb"
+   ],
+   "height": 0.5102,
+   "radius": 1.3398
+  }
+ ],
+ "mushrooms": [
+  {
+   "lods": [
+    "mushrooms_0_l0.glb",
+    "mushrooms_0_l1.glb"
+   ],
+   "height": 0.1407,
+   "radius": 0.1168
+  },
+  {
+   "lods": [
+    "mushrooms_1_l0.glb",
+    "mushrooms_1_l1.glb"
+   ],
+   "height": 0.1542,
+   "radius": 0.1351
+  },
+  {
+   "lods": [
+    "mushrooms_2_l0.glb",
+    "mushrooms_2_l1.glb"
+   ],
+   "height": 0.1529,
+   "radius": 0.1424
+  },
+  {
+   "lods": [
+    "mushrooms_3_l0.glb",
+    "mushrooms_3_l1.glb"
+   ],
+   "height": 0.1421,
+   "radius": 0.1159
+  },
+  {
+   "lods": [
+    "mushrooms_4_l0.glb",
+    "mushrooms_4_l1.glb"
+   ],
+   "height": 0.1345,
+   "radius": 0.1256
+  }
+ ],
+ "shells": [
+  {
+   "lods": [
+    "shells_0_l0.glb",
+    "shells_0_l1.glb"
+   ],
+   "height": 0.0149,
+   "radius": 0.2873
+  },
+  {
+   "lods": [
+    "shells_1_l0.glb",
+    "shells_1_l1.glb"
+   ],
+   "height": 0.0157,
+   "radius": 0.233
+  },
+  {
+   "lods": [
+    "shells_2_l0.glb",
+    "shells_2_l1.glb"
+   ],
+   "height": 0.0155,
+   "radius": 0.245
+  },
+  {
+   "lods": [
+    "shells_3_l0.glb",
+    "shells_3_l1.glb"
+   ],
+   "height": 0.0173,
+   "radius": 0.2642
+  },
+  {
+   "lods": [
+    "shells_4_l0.glb",
+    "shells_4_l1.glb"
+   ],
+   "height": 0.0134,
+   "radius": 0.2849
+  }
+ ],
+ "flower_daisy": [
+  {
+   "lods": [
+    "flower_daisy_0_l0.glb",
+    "flower_daisy_0_l1.glb"
+   ],
+   "height": 0.2428,
+   "radius": 0.1217
+  },
+  {
+   "lods": [
+    "flower_daisy_1_l0.glb",
+    "flower_daisy_1_l1.glb"
+   ],
+   "height": 0.3225,
+   "radius": 0.149
+  },
+  {
+   "lods": [
+    "flower_daisy_2_l0.glb",
+    "flower_daisy_2_l1.glb"
+   ],
+   "height": 0.4176,
+   "radius": 0.1719
+  },
+  {
+   "lods": [
+    "flower_daisy_3_l0.glb",
+    "flower_daisy_3_l1.glb"
+   ],
+   "height": 0.2968,
+   "radius": 0.2473
+  }
+ ],
+ "flower_buttercup": [
+  {
+   "lods": [
+    "flower_buttercup_0_l0.glb",
+    "flower_buttercup_0_l1.glb"
+   ],
+   "height": 0.3661,
+   "radius": 0.2412
+  },
+  {
+   "lods": [
+    "flower_buttercup_1_l0.glb",
+    "flower_buttercup_1_l1.glb"
+   ],
+   "height": 0.2743,
+   "radius": 0.2788
+  },
+  {
+   "lods": [
+    "flower_buttercup_2_l0.glb",
+    "flower_buttercup_2_l1.glb"
+   ],
+   "height": 0.4325,
+   "radius": 0.188
+  },
+  {
+   "lods": [
+    "flower_buttercup_3_l0.glb",
+    "flower_buttercup_3_l1.glb"
+   ],
+   "height": 0.3888,
+   "radius": 0.3035
+  }
+ ],
+ "grass_seed": [
+  {
+   "lods": [
+    "grass_seed_0_l0.glb",
+    "grass_seed_0_l1.glb"
+   ],
+   "height": 0.8747,
+   "radius": 0.6222
+  },
+  {
+   "lods": [
+    "grass_seed_1_l0.glb",
+    "grass_seed_1_l1.glb"
+   ],
+   "height": 0.9081,
+   "radius": 0.6219
+  },
+  {
+   "lods": [
+    "grass_seed_2_l0.glb",
+    "grass_seed_2_l1.glb"
+   ],
+   "height": 0.8165,
+   "radius": 0.5602
+  },
+  {
+   "lods": [
+    "grass_seed_3_l0.glb",
+    "grass_seed_3_l1.glb"
+   ],
+   "height": 0.8105,
+   "radius": 0.4685
+  },
+  {
+   "lods": [
+    "grass_seed_4_l0.glb",
+    "grass_seed_4_l1.glb"
+   ],
+   "height": 0.9229,
+   "radius": 0.49
+  }
+ ],
+ "flower_mixed": [
+  {
+   "lods": [
+    "flower_mixed_0_l0.glb",
+    "flower_mixed_0_l1.glb"
+   ],
+   "height": 0.3809,
+   "radius": 0.6149
+  },
+  {
+   "lods": [
+    "flower_mixed_1_l0.glb",
+    "flower_mixed_1_l1.glb"
+   ],
+   "height": 0.4453,
+   "radius": 0.657
+  },
+  {
+   "lods": [
+    "flower_mixed_2_l0.glb",
+    "flower_mixed_2_l1.glb"
+   ],
+   "height": 0.2969,
+   "radius": 0.5846
+  },
+  {
+   "lods": [
+    "flower_mixed_3_l0.glb",
+    "flower_mixed_3_l1.glb"
+   ],
+   "height": 0.4203,
+   "radius": 0.7046
+  }
+ ],
+ "dune_grass": [
+  {
+   "lods": [
+    "dune_grass_0_l0.glb",
+    "dune_grass_0_l1.glb"
+   ],
+   "height": 0.6865,
+   "radius": 0.4412
+  },
+  {
+   "lods": [
+    "dune_grass_1_l0.glb",
+    "dune_grass_1_l1.glb"
+   ],
+   "height": 0.7715,
+   "radius": 0.5051
+  },
+  {
+   "lods": [
+    "dune_grass_2_l0.glb",
+    "dune_grass_2_l1.glb"
+   ],
+   "height": 0.4904,
+   "radius": 0.3994
+  },
+  {
+   "lods": [
+    "dune_grass_3_l0.glb",
+    "dune_grass_3_l1.glb"
+   ],
+   "height": 0.7916,
+   "radius": 0.5395
+  },
+  {
+   "lods": [
+    "dune_grass_4_l0.glb",
+    "dune_grass_4_l1.glb"
+   ],
+   "height": 0.6864,
+   "radius": 0.5668
+  }
+ ],
+ "driftwood_small": [
+  {
+   "lods": [
+    "driftwood_small_0_l0.glb",
+    "driftwood_small_0_l1.glb"
+   ],
+   "height": 0.1022,
+   "radius": 0.4198
+  },
+  {
+   "lods": [
+    "driftwood_small_1_l0.glb",
+    "driftwood_small_1_l1.glb"
+   ],
+   "height": 0.1072,
+   "radius": 0.4742
+  },
+  {
+   "lods": [
+    "driftwood_small_2_l0.glb",
+    "driftwood_small_2_l1.glb"
+   ],
+   "height": 0.0809,
+   "radius": 0.342
+  },
+  {
+   "lods": [
+    "driftwood_small_3_l0.glb",
+    "driftwood_small_3_l1.glb"
+   ],
+   "height": 0.1058,
+   "radius": 0.4615
+  },
+  {
+   "lods": [
+    "driftwood_small_4_l0.glb",
+    "driftwood_small_4_l1.glb"
+   ],
+   "height": 0.1359,
+   "radius": 0.4868
+  }
+ ],
+ "rosette_leaf": [
+  {
+   "lods": [
+    "rosette_leaf_0_l0.glb",
+    "rosette_leaf_0_l1.glb"
+   ],
+   "height": 0.044,
+   "radius": 0.1928
+  },
+  {
+   "lods": [
+    "rosette_leaf_1_l0.glb",
+    "rosette_leaf_1_l1.glb"
+   ],
+   "height": 0.068,
+   "radius": 0.1986
+  },
+  {
+   "lods": [
+    "rosette_leaf_2_l0.glb",
+    "rosette_leaf_2_l1.glb"
+   ],
+   "height": 0.0431,
+   "radius": 0.1531
+  },
+  {
+   "lods": [
+    "rosette_leaf_3_l0.glb",
+    "rosette_leaf_3_l1.glb"
+   ],
+   "height": 0.0544,
+   "radius": 0.2823
+  }
+ ],
+ "flower_blue": [
+  {
+   "lods": [
+    "flower_blue_0_l0.glb",
+    "flower_blue_0_l1.glb"
+   ],
+   "height": 0.2517,
+   "radius": 0.2266
+  },
+  {
+   "lods": [
+    "flower_blue_1_l0.glb",
+    "flower_blue_1_l1.glb"
+   ],
+   "height": 0.3015,
+   "radius": 0.2213
+  },
+  {
+   "lods": [
+    "flower_blue_2_l0.glb",
+    "flower_blue_2_l1.glb"
+   ],
+   "height": 0.4128,
+   "radius": 0.1976
+  },
+  {
+   "lods": [
+    "flower_blue_3_l0.glb",
+    "flower_blue_3_l1.glb"
+   ],
+   "height": 0.1917,
+   "radius": 0.1524
+  }
+ ],
+ "sea_rock": [
+  {
+   "lods": [
+    "sea_rock_0_l0.glb",
+    "sea_rock_0_l1.glb"
+   ],
+   "height": 1.3043,
+   "radius": 1.1404
+  },
+  {
+   "lods": [
+    "sea_rock_1_l0.glb",
+    "sea_rock_1_l1.glb"
+   ],
+   "height": 0.958,
+   "radius": 1.5988
+  },
+  {
+   "lods": [
+    "sea_rock_2_l0.glb",
+    "sea_rock_2_l1.glb"
+   ],
+   "height": 2.0689,
+   "radius": 1.3415
+  },
+  {
+   "lods": [
+    "sea_rock_3_l0.glb",
+    "sea_rock_3_l1.glb"
+   ],
+   "height": 0.7108,
+   "radius": 1.0063
+  },
+  {
+   "lods": [
+    "sea_rock_4_l0.glb",
+    "sea_rock_4_l1.glb"
+   ],
+   "height": 1.6328,
+   "radius": 1.6114
+  }
+ ],
+ "flower_bell": [
+  {
+   "lods": [
+    "flower_bell_0_l0.glb",
+    "flower_bell_0_l1.glb"
+   ],
+   "height": 0.3415,
+   "radius": 0.3063
+  },
+  {
+   "lods": [
+    "flower_bell_1_l0.glb",
+    "flower_bell_1_l1.glb"
+   ],
+   "height": 0.3887,
+   "radius": 0.26
+  },
+  {
+   "lods": [
+    "flower_bell_2_l0.glb",
+    "flower_bell_2_l1.glb"
+   ],
+   "height": 0.2549,
+   "radius": 0.2817
+  },
+  {
+   "lods": [
+    "flower_bell_3_l0.glb",
+    "flower_bell_3_l1.glb"
+   ],
+   "height": 0.3748,
+   "radius": 0.3352
+  }
+ ],
+ "flower_white": [
+  {
+   "lods": [
+    "flower_white_0_l0.glb",
+    "flower_white_0_l1.glb"
+   ],
+   "height": 0.2573,
+   "radius": 0.2327
+  },
+  {
+   "lods": [
+    "flower_white_1_l0.glb",
+    "flower_white_1_l1.glb"
+   ],
+   "height": 0.3389,
+   "radius": 0.1801
+  },
+  {
+   "lods": [
+    "flower_white_2_l0.glb",
+    "flower_white_2_l1.glb"
+   ],
+   "height": 0.1845,
+   "radius": 0.2411
+  },
+  {
+   "lods": [
+    "flower_white_3_l0.glb",
+    "flower_white_3_l1.glb"
+   ],
+   "height": 0.2815,
+   "radius": 0.2751
+  }
+ ],
+ "clover_patch": [
+  {
+   "lods": [
+    "clover_patch_0_l0.glb",
+    "clover_patch_0_l1.glb"
+   ],
+   "height": 0.1155,
+   "radius": 0.3575
+  },
+  {
+   "lods": [
+    "clover_patch_1_l0.glb",
+    "clover_patch_1_l1.glb"
+   ],
+   "height": 0.1145,
+   "radius": 0.4086
+  },
+  {
+   "lods": [
+    "clover_patch_2_l0.glb",
+    "clover_patch_2_l1.glb"
+   ],
+   "height": 0.1292,
+   "radius": 0.4057
+  },
+  {
+   "lods": [
+    "clover_patch_3_l0.glb",
+    "clover_patch_3_l1.glb"
+   ],
+   "height": 0.109,
+   "radius": 0.3522
+  }
+ ],
+ "beach_stones": [
+  {
+   "lods": [
+    "beach_stones_0_l0.glb",
+    "beach_stones_0_l1.glb"
+   ],
+   "height": 0.1154,
+   "radius": 0.1792
+  },
+  {
+   "lods": [
+    "beach_stones_1_l0.glb",
+    "beach_stones_1_l1.glb"
+   ],
+   "height": 0.0489,
+   "radius": 0.2716
+  },
+  {
+   "lods": [
+    "beach_stones_2_l0.glb",
+    "beach_stones_2_l1.glb"
+   ],
+   "height": 0.0733,
+   "radius": 0.2572
+  },
+  {
+   "lods": [
+    "beach_stones_3_l0.glb",
+    "beach_stones_3_l1.glb"
+   ],
+   "height": 0.0656,
+   "radius": 0.1769
+  },
+  {
+   "lods": [
+    "beach_stones_4_l0.glb",
+    "beach_stones_4_l1.glb"
+   ],
+   "height": 0.1104,
+   "radius": 0.2141
+  }
+ ],
+ "lily_flower": [
+  {
+   "lods": [
+    "lily_flower_0_l0.glb",
+    "lily_flower_0_l1.glb"
+   ],
+   "height": 0.067,
+   "radius": 0.2686
+  },
+  {
+   "lods": [
+    "lily_flower_1_l0.glb",
+    "lily_flower_1_l1.glb"
+   ],
+   "height": 0.0607,
+   "radius": 0.2599
+  },
+  {
+   "lods": [
+    "lily_flower_2_l0.glb",
+    "lily_flower_2_l1.glb"
+   ],
+   "height": 0.0696,
+   "radius": 0.275
+  },
+  {
+   "lods": [
+    "lily_flower_3_l0.glb",
+    "lily_flower_3_l1.glb"
+   ],
+   "height": 0.0567,
+   "radius": 0.2372
+  }
+ ],
+ "tide_pool_rock": [
+  {
+   "lods": [
+    "tide_pool_rock_0_l0.glb",
+    "tide_pool_rock_0_l1.glb"
+   ],
+   "height": 0.4758,
+   "radius": 1.4027
+  },
+  {
+   "lods": [
+    "tide_pool_rock_1_l0.glb",
+    "tide_pool_rock_1_l1.glb"
+   ],
+   "height": 0.4884,
+   "radius": 1.3467
+  },
+  {
+   "lods": [
+    "tide_pool_rock_2_l0.glb",
+    "tide_pool_rock_2_l1.glb"
+   ],
+   "height": 0.4017,
+   "radius": 2.3919
+  }
+ ],
+ "kelp": [
+  {
+   "lods": [
+    "kelp_0_l0.glb",
+    "kelp_0_l1.glb"
+   ],
+   "height": 1.7123,
+   "radius": 0.772
+  },
+  {
+   "lods": [
+    "kelp_1_l0.glb",
+    "kelp_1_l1.glb"
+   ],
+   "height": 1.6602,
+   "radius": 0.9376
+  },
+  {
+   "lods": [
+    "kelp_2_l0.glb",
+    "kelp_2_l1.glb"
+   ],
+   "height": 1.8749,
+   "radius": 0.7042
+  },
+  {
+   "lods": [
+    "kelp_3_l0.glb",
+    "kelp_3_l1.glb"
+   ],
+   "height": 1.2381,
+   "radius": 0.7179
+  },
+  {
+   "lods": [
+    "kelp_4_l0.glb",
+    "kelp_4_l1.glb"
+   ],
+   "height": 1.7879,
+   "radius": 0.4873
+  }
+ ],
+ "driftwood_root": [
+  {
+   "lods": [
+    "driftwood_root_0_l0.glb",
+    "driftwood_root_0_l1.glb"
+   ],
+   "height": 0.7932,
+   "radius": 1.6697
+  },
+  {
+   "lods": [
+    "driftwood_root_1_l0.glb",
+    "driftwood_root_1_l1.glb"
+   ],
+   "height": 1.1613,
+   "radius": 1.5484
+  },
+  {
+   "lods": [
+    "driftwood_root_2_l0.glb",
+    "driftwood_root_2_l1.glb"
+   ],
+   "height": 0.8985,
+   "radius": 1.4595
+  }
+ ],
+ "duckweed": [
+  {
+   "lods": [
+    "duckweed_0_l0.glb",
+    "duckweed_0_l1.glb"
+   ],
+   "height": 0.0035,
+   "radius": 0.0103
+  },
+  {
+   "lods": [
+    "duckweed_1_l0.glb",
+    "duckweed_1_l1.glb"
+   ],
+   "height": 0.0034,
+   "radius": 0.0099
+  },
+  {
+   "lods": [
+    "duckweed_2_l0.glb",
+    "duckweed_2_l1.glb"
+   ],
+   "height": 0.0033,
+   "radius": 0.0228
+  },
+  {
+   "lods": [
+    "duckweed_3_l0.glb",
+    "duckweed_3_l1.glb"
+   ],
+   "height": 0.0033,
+   "radius": 0.0145
+  }
+ ],
+ "stream_stones": [
+  {
+   "lods": [
+    "stream_stones_0_l0.glb",
+    "stream_stones_0_l1.glb"
+   ],
+   "height": 0.3582,
+   "radius": 0.8169
+  },
+  {
+   "lods": [
+    "stream_stones_1_l0.glb",
+    "stream_stones_1_l1.glb"
+   ],
+   "height": 0.1803,
+   "radius": 0.7623
+  },
+  {
+   "lods": [
+    "stream_stones_2_l0.glb",
+    "stream_stones_2_l1.glb"
+   ],
+   "height": 0.3823,
+   "radius": 0.7506
+  },
+  {
+   "lods": [
+    "stream_stones_3_l0.glb",
+    "stream_stones_3_l1.glb"
+   ],
+   "height": 0.2851,
+   "radius": 0.7229
+  },
+  {
+   "lods": [
+    "stream_stones_4_l0.glb",
+    "stream_stones_4_l1.glb"
+   ],
+   "height": 0.1719,
+   "radius": 0.7379
+  }
+ ],
+ "marsh_plant": [
+  {
+   "lods": [
+    "marsh_plant_0_l0.glb",
+    "marsh_plant_0_l1.glb"
+   ],
+   "height": 0.4297,
+   "radius": 0.3203
+  },
+  {
+   "lods": [
+    "marsh_plant_1_l0.glb",
+    "marsh_plant_1_l1.glb"
+   ],
+   "height": 0.5477,
+   "radius": 0.3389
+  },
+  {
+   "lods": [
+    "marsh_plant_2_l0.glb",
+    "marsh_plant_2_l1.glb"
+   ],
+   "height": 0.5007,
+   "radius": 0.3829
+  },
+  {
+   "lods": [
+    "marsh_plant_3_l0.glb",
+    "marsh_plant_3_l1.glb"
+   ],
+   "height": 0.3378,
+   "radius": 0.3205
+  }
+ ],
+ "bracket_log": [
+  {
+   "lods": [
+    "bracket_log_0_l0.glb",
+    "bracket_log_0_l1.glb"
+   ],
+   "height": 0.4302,
+   "radius": 0.8158
+  },
+  {
+   "lods": [
+    "bracket_log_1_l0.glb",
+    "bracket_log_1_l1.glb"
+   ],
+   "height": 0.4066,
+   "radius": 1.0223
+  },
+  {
+   "lods": [
+    "bracket_log_2_l0.glb",
+    "bracket_log_2_l1.glb"
+   ],
+   "height": 0.3617,
+   "radius": 1.1936
+  },
+  {
+   "lods": [
+    "bracket_log_3_l0.glb",
+    "bracket_log_3_l1.glb"
+   ],
+   "height": 0.4932,
+   "radius": 1.0275
+  }
+ ],
+ "pond_weed": [
+  {
+   "lods": [
+    "pond_weed_0_l0.glb",
+    "pond_weed_0_l1.glb"
+   ],
+   "height": 0.4346,
+   "radius": 0.3045
+  },
+  {
+   "lods": [
+    "pond_weed_1_l0.glb",
+    "pond_weed_1_l1.glb"
+   ],
+   "height": 0.6251,
+   "radius": 0.3171
+  },
+  {
+   "lods": [
+    "pond_weed_2_l0.glb",
+    "pond_weed_2_l1.glb"
+   ],
+   "height": 0.3518,
+   "radius": 0.2946
+  },
+  {
+   "lods": [
+    "pond_weed_3_l0.glb",
+    "pond_weed_3_l1.glb"
+   ],
+   "height": 0.2981,
+   "radius": 0.2958
+  },
+  {
+   "lods": [
+    "pond_weed_4_l0.glb",
+    "pond_weed_4_l1.glb"
+   ],
+   "height": 0.5825,
+   "radius": 0.3162
+  }
+ ],
+ "wrack_line": [
+  {
+   "lods": [
+    "wrack_line_0_l0.glb",
+    "wrack_line_0_l1.glb"
+   ],
+   "height": 0.0834,
+   "radius": 0.8848
+  },
+  {
+   "lods": [
+    "wrack_line_1_l0.glb",
+    "wrack_line_1_l1.glb"
+   ],
+   "height": 0.0768,
+   "radius": 0.9027
+  },
+  {
+   "lods": [
+    "wrack_line_2_l0.glb",
+    "wrack_line_2_l1.glb"
+   ],
+   "height": 0.0901,
+   "radius": 0.9016
+  },
+  {
+   "lods": [
+    "wrack_line_3_l0.glb",
+    "wrack_line_3_l1.glb"
+   ],
+   "height": 0.095,
+   "radius": 0.8813
+  },
+  {
+   "lods": [
+    "wrack_line_4_l0.glb",
+    "wrack_line_4_l1.glb"
+   ],
+   "height": 0.0925,
+   "radius": 0.8983
+  }
+ ],
+ "moss_cushion": [
+  {
+   "lods": [
+    "moss_cushion_0_l0.glb",
+    "moss_cushion_0_l1.glb"
+   ],
+   "height": 0.0433,
+   "radius": 0.1626
+  },
+  {
+   "lods": [
+    "moss_cushion_1_l0.glb",
+    "moss_cushion_1_l1.glb"
+   ],
+   "height": 0.032,
+   "radius": 0.2415
+  },
+  {
+   "lods": [
+    "moss_cushion_2_l0.glb",
+    "moss_cushion_2_l1.glb"
+   ],
+   "height": 0.0546,
+   "radius": 0.1774
+  },
+  {
+   "lods": [
+    "moss_cushion_3_l0.glb",
+    "moss_cushion_3_l1.glb"
+   ],
+   "height": 0.0343,
+   "radius": 0.1659
+  },
+  {
+   "lods": [
+    "moss_cushion_4_l0.glb",
+    "moss_cushion_4_l1.glb"
+   ],
+   "height": 0.0402,
+   "radius": 0.1915
+  }
+ ],
+ "cones_acorns": [
+  {
+   "lods": [
+    "cones_acorns_0_l0.glb",
+    "cones_acorns_0_l1.glb"
+   ],
+   "height": 0.0327,
+   "radius": 0.3119
+  },
+  {
+   "lods": [
+    "cones_acorns_1_l0.glb",
+    "cones_acorns_1_l1.glb"
+   ],
+   "height": 0.042,
+   "radius": 0.2604
+  },
+  {
+   "lods": [
+    "cones_acorns_2_l0.glb",
+    "cones_acorns_2_l1.glb"
+   ],
+   "height": 0.0237,
+   "radius": 0.2697
+  },
+  {
+   "lods": [
+    "cones_acorns_3_l0.glb",
+    "cones_acorns_3_l1.glb"
+   ],
+   "height": 0.0313,
+   "radius": 0.2093
+  },
+  {
+   "lods": [
+    "cones_acorns_4_l0.glb",
+    "cones_acorns_4_l1.glb"
+   ],
+   "height": 0.0325,
+   "radius": 0.2675
+  }
+ ],
+ "cliff_rock": [
+  {
+   "lods": [
+    "cliff_rock_0_l0.glb",
+    "cliff_rock_0_l1.glb"
+   ],
+   "height": 3.5179,
+   "radius": 3.1627
+  },
+  {
+   "lods": [
+    "cliff_rock_1_l0.glb",
+    "cliff_rock_1_l1.glb"
+   ],
+   "height": 4.893,
+   "radius": 3.5022
+  },
+  {
+   "lods": [
+    "cliff_rock_2_l0.glb",
+    "cliff_rock_2_l1.glb"
+   ],
+   "height": 2.8097,
+   "radius": 4.1528
+  },
+  {
+   "lods": [
+    "cliff_rock_3_l0.glb",
+    "cliff_rock_3_l1.glb"
+   ],
+   "height": 4.6613,
+   "radius": 3.6003
+  },
+  {
+   "lods": [
+    "cliff_rock_4_l0.glb",
+    "cliff_rock_4_l1.glb"
+   ],
+   "height": 3.3642,
+   "radius": 2.6832
+  }
+ ],
+ "scree": [
+  {
+   "lods": [
+    "scree_0_l0.glb",
+    "scree_0_l1.glb"
+   ],
+   "height": 0.2167,
+   "radius": 0.3698
+  },
+  {
+   "lods": [
+    "scree_1_l0.glb",
+    "scree_1_l1.glb"
+   ],
+   "height": 0.2808,
+   "radius": 0.353
+  },
+  {
+   "lods": [
+    "scree_2_l0.glb",
+    "scree_2_l1.glb"
+   ],
+   "height": 0.1974,
+   "radius": 0.3653
+  },
+  {
+   "lods": [
+    "scree_3_l0.glb",
+    "scree_3_l1.glb"
+   ],
+   "height": 0.2502,
+   "radius": 0.6939
+  },
+  {
+   "lods": [
+    "scree_4_l0.glb",
+    "scree_4_l1.glb"
+   ],
+   "height": 0.2609,
+   "radius": 0.7233
+  }
+ ],
+ "low_heath": [
+  {
+   "lods": [
+    "low_heath_0_l0.glb",
+    "low_heath_0_l1.glb"
+   ],
+   "height": 0.4803,
+   "radius": 0.4507
+  },
+  {
+   "lods": [
+    "low_heath_1_l0.glb",
+    "low_heath_1_l1.glb"
+   ],
+   "height": 0.3347,
+   "radius": 0.4488
+  },
+  {
+   "lods": [
+    "low_heath_2_l0.glb",
+    "low_heath_2_l1.glb"
+   ],
+   "height": 0.5217,
+   "radius": 0.5422
+  },
+  {
+   "lods": [
+    "low_heath_3_l0.glb",
+    "low_heath_3_l1.glb"
+   ],
+   "height": 0.4178,
+   "radius": 0.4183
+  },
+  {
+   "lods": [
+    "low_heath_4_l0.glb",
+    "low_heath_4_l1.glb"
+   ],
+   "height": 0.5236,
+   "radius": 0.5056
+  }
+ ],
+ "wind_pine": [
+  {
+   "lods": [
+    "wind_pine_0_l0.glb",
+    "wind_pine_0_l1.glb"
+   ],
+   "height": 3.4563,
+   "radius": 2.7784
+  },
+  {
+   "lods": [
+    "wind_pine_1_l0.glb",
+    "wind_pine_1_l1.glb"
+   ],
+   "height": 3.1363,
+   "radius": 2.9682
+  },
+  {
+   "lods": [
+    "wind_pine_2_l0.glb",
+    "wind_pine_2_l1.glb"
+   ],
+   "height": 4.1347,
+   "radius": 3.2149
+  },
+  {
+   "lods": [
+    "wind_pine_3_l0.glb",
+    "wind_pine_3_l1.glb"
+   ],
+   "height": 2.7949,
+   "radius": 3.3188
+  }
+ ],
+ "rock_slab": [
+  {
+   "lods": [
+    "rock_slab_0_l0.glb",
+    "rock_slab_0_l1.glb"
+   ],
+   "height": 0.7388,
+   "radius": 1.9634
+  },
+  {
+   "lods": [
+    "rock_slab_1_l0.glb",
+    "rock_slab_1_l1.glb"
+   ],
+   "height": 1.0117,
+   "radius": 2.0619
+  },
+  {
+   "lods": [
+    "rock_slab_2_l0.glb",
+    "rock_slab_2_l1.glb"
+   ],
+   "height": 0.7663,
+   "radius": 1.7004
+  },
+  {
+   "lods": [
+    "rock_slab_3_l0.glb",
+    "rock_slab_3_l1.glb"
+   ],
+   "height": 0.874,
+   "radius": 1.9186
+  }
+ ],
+ "fence": [
+  {
+   "lods": [
+    "fence_0_l0.glb",
+    "fence_0_l1.glb"
+   ],
+   "height": 1.0853,
+   "radius": 1.2052
+  },
+  {
+   "lods": [
+    "fence_1_l0.glb",
+    "fence_1_l1.glb"
+   ],
+   "height": 1.1941,
+   "radius": 1.2031
+  },
+  {
+   "lods": [
+    "fence_2_l0.glb",
+    "fence_2_l1.glb"
+   ],
+   "height": 1.2539,
+   "radius": 1.205
+  },
+  {
+   "lods": [
+    "fence_3_l0.glb",
+    "fence_3_l1.glb"
+   ],
+   "height": 1.2264,
+   "radius": 1.207
+  }
+ ],
+ "mossy_stump": [
+  {
+   "lods": [
+    "mossy_stump_0_l0.glb",
+    "mossy_stump_0_l1.glb"
+   ],
+   "height": 0.6675,
+   "radius": 0.7653
+  },
+  {
+   "lods": [
+    "mossy_stump_1_l0.glb",
+    "mossy_stump_1_l1.glb"
+   ],
+   "height": 0.9825,
+   "radius": 0.667
+  },
+  {
+   "lods": [
+    "mossy_stump_2_l0.glb",
+    "mossy_stump_2_l1.glb"
+   ],
+   "height": 0.4865,
+   "radius": 0.8253
+  },
+  {
+   "lods": [
+    "mossy_stump_3_l0.glb",
+    "mossy_stump_3_l1.glb"
+   ],
+   "height": 0.8187,
+   "radius": 0.7681
+  }
+ ],
+ "standing_stone": [
+  {
+   "lods": [
+    "standing_stone_0_l0.glb",
+    "standing_stone_0_l1.glb"
+   ],
+   "height": 2.21,
+   "radius": 0.6569
+  },
+  {
+   "lods": [
+    "standing_stone_1_l0.glb",
+    "standing_stone_1_l1.glb"
+   ],
+   "height": 2.92,
+   "radius": 0.7633
+  },
+  {
+   "lods": [
+    "standing_stone_2_l0.glb",
+    "standing_stone_2_l1.glb"
+   ],
+   "height": 1.72,
+   "radius": 0.8785
+  }
+ ],
+ "hearth": [
+  {
+   "lods": [
+    "hearth_0_l0.glb",
+    "hearth_0_l1.glb"
+   ],
+   "height": 0.2325,
+   "radius": 0.5151
+  },
+  {
+   "lods": [
+    "hearth_1_l0.glb",
+    "hearth_1_l1.glb"
+   ],
+   "height": 0.3725,
+   "radius": 0.5273
+  },
+  {
+   "lods": [
+    "hearth_2_l0.glb",
+    "hearth_2_l1.glb"
+   ],
+   "height": 0.2392,
+   "radius": 0.5405
+  }
+ ],
+ "fallen_tree": [
+  {
+   "lods": [
+    "fallen_tree_0_l0.glb",
+    "fallen_tree_0_l1.glb"
+   ],
+   "height": 2.5276,
+   "radius": 3.8404
+  },
+  {
+   "lods": [
+    "fallen_tree_1_l0.glb",
+    "fallen_tree_1_l1.glb"
+   ],
+   "height": 2.128,
+   "radius": 4.2384
+  },
+  {
+   "lods": [
+    "fallen_tree_2_l0.glb",
+    "fallen_tree_2_l1.glb"
+   ],
+   "height": 1.5079,
+   "radius": 4.9602
+  }
+ ],
+ "lichen_rock": [
+  {
+   "lods": [
+    "lichen_rock_0_l0.glb",
+    "lichen_rock_0_l1.glb"
+   ],
+   "height": 0.4803,
+   "radius": 0.9131
+  },
+  {
+   "lods": [
+    "lichen_rock_1_l0.glb",
+    "lichen_rock_1_l1.glb"
+   ],
+   "height": 0.7663,
+   "radius": 0.6793
+  },
+  {
+   "lods": [
+    "lichen_rock_2_l0.glb",
+    "lichen_rock_2_l1.glb"
+   ],
+   "height": 0.8424,
+   "radius": 0.6901
+  },
+  {
+   "lods": [
+    "lichen_rock_3_l0.glb",
+    "lichen_rock_3_l1.glb"
+   ],
+   "height": 0.6461,
+   "radius": 0.6037
+  },
+  {
+   "lods": [
+    "lichen_rock_4_l0.glb",
+    "lichen_rock_4_l1.glb"
+   ],
+   "height": 0.8041,
+   "radius": 0.8559
+  }
+ ]
+}

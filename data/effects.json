@@ -1,0 +1,236 @@
+{
+  "version": 1,
+  "effects": [
+    {
+      "id": "terrain_noise",
+      "kind": "procedural_noise",
+      "biomes": ["BEACH", "ROCKY_SHORE", "ESTUARY", "MEADOW", "LOWLAND_FOREST", "RIDGE", "FRESHWATER"],
+      "places": ["terrain", "cliff"],
+      "active_hours": [[0, 24]],
+      "weathers": ["CLEAR", "CLOUDY", "RAIN", "FOG", "GUST"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 0.8,
+      "max_distance_m": 2048.0
+    },
+    {
+      "id": "moss_noise",
+      "kind": "procedural_noise",
+      "biomes": ["LOWLAND_FOREST", "RIDGE", "ESTUARY", "FRESHWATER"],
+      "places": ["moss", "cliff"],
+      "active_hours": [[0, 24]],
+      "weathers": ["CLEAR", "CLOUDY", "RAIN", "FOG", "GUST"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 0.6,
+      "max_distance_m": 512.0
+    },
+    {
+      "id": "wave_noise",
+      "kind": "procedural_noise",
+      "biomes": ["BEACH", "ROCKY_SHORE", "ESTUARY", "OCEAN"],
+      "places": ["wave", "shore"],
+      "active_hours": [[0, 24]],
+      "weathers": ["CLEAR", "CLOUDY", "RAIN", "FOG", "GUST"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 0.7,
+      "max_distance_m": 1024.0
+    },
+    {
+      "id": "cloud_noise",
+      "kind": "procedural_noise",
+      "biomes": ["BEACH", "ROCKY_SHORE", "ESTUARY", "MEADOW", "LOWLAND_FOREST", "RIDGE", "FRESHWATER", "OCEAN"],
+      "places": ["sky", "cloud"],
+      "active_hours": [[0, 24]],
+      "weathers": ["CLEAR", "CLOUDY", "RAIN", "FOG", "GUST"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 0.5,
+      "max_distance_m": 2048.0
+    },
+    {
+      "id": "hdri_sky_day",
+      "kind": "hdri_sky",
+      "biomes": ["BEACH", "ROCKY_SHORE", "ESTUARY", "MEADOW", "LOWLAND_FOREST", "RIDGE", "FRESHWATER", "OCEAN"],
+      "places": ["sky"],
+      "active_hours": [[5, 19]],
+      "weathers": ["CLEAR", "CLOUDY", "RAIN", "FOG", "GUST"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 1.0,
+      "max_distance_m": 2048.0
+    },
+    {
+      "id": "hdri_sky_night",
+      "kind": "hdri_sky",
+      "biomes": ["BEACH", "ROCKY_SHORE", "ESTUARY", "MEADOW", "LOWLAND_FOREST", "RIDGE", "FRESHWATER", "OCEAN"],
+      "places": ["sky"],
+      "active_hours": [[19, 24], [0, 5]],
+      "weathers": ["CLEAR", "CLOUDY", "RAIN", "FOG", "GUST"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 0.9,
+      "max_distance_m": 2048.0
+    },
+    {
+      "id": "lake_reflection",
+      "kind": "planar_reflection",
+      "biomes": ["FRESHWATER"],
+      "places": ["lake"],
+      "active_hours": [[6, 18]],
+      "weathers": ["CLEAR", "CLOUDY", "FOG"],
+      "quality": ["MEDIUM", "HIGH"],
+      "intensity": 0.8,
+      "max_distance_m": 120.0
+    },
+    {
+      "id": "estuary_reflection",
+      "kind": "planar_reflection",
+      "biomes": ["ESTUARY"],
+      "places": ["estuary"],
+      "active_hours": [[6, 18]],
+      "weathers": ["CLEAR", "CLOUDY", "FOG"],
+      "quality": ["MEDIUM", "HIGH"],
+      "intensity": 0.7,
+      "max_distance_m": 100.0
+    },
+    {
+      "id": "rain_particles",
+      "kind": "particles",
+      "biomes": ["BEACH", "ROCKY_SHORE", "ESTUARY", "MEADOW", "LOWLAND_FOREST", "RIDGE", "FRESHWATER", "OCEAN"],
+      "places": ["rain"],
+      "active_hours": [[0, 24]],
+      "weathers": ["RAIN"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 0.9,
+      "max_distance_m": 256.0
+    },
+    {
+      "id": "spray_particles",
+      "kind": "particles",
+      "biomes": ["ROCKY_SHORE", "BEACH", "ESTUARY"],
+      "places": ["spray"],
+      "active_hours": [[0, 24]],
+      "weathers": ["CLEAR", "CLOUDY", "RAIN", "GUST"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 0.8,
+      "max_distance_m": 128.0
+    },
+    {
+      "id": "mist_particles",
+      "kind": "particles",
+      "biomes": ["FRESHWATER", "ESTUARY"],
+      "places": ["mist"],
+      "active_hours": [[4, 10]],
+      "weathers": ["CLOUDY", "FOG"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 0.6,
+      "max_distance_m": 128.0
+    },
+    {
+      "id": "pollen_particles",
+      "kind": "particles",
+      "biomes": ["MEADOW"],
+      "places": ["pollen"],
+      "active_hours": [[6, 18]],
+      "weathers": ["CLEAR", "CLOUDY"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 0.5,
+      "max_distance_m": 128.0
+    },
+    {
+      "id": "falling_leaves_particles",
+      "kind": "particles",
+      "biomes": ["LOWLAND_FOREST", "RIDGE"],
+      "places": ["falling_leaves"],
+      "active_hours": [[8, 18]],
+      "weathers": ["GUST"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 0.8,
+      "max_distance_m": 128.0
+    },
+    {
+      "id": "firefly_particles",
+      "kind": "particles",
+      "biomes": ["ESTUARY"],
+      "places": ["firefly"],
+      "active_hours": [[19, 24], [0, 5]],
+      "weathers": ["CLEAR", "CLOUDY"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 0.7,
+      "max_distance_m": 64.0
+    },
+    {
+      "id": "footstep_particles",
+      "kind": "particles",
+      "biomes": ["BEACH", "ROCKY_SHORE", "ESTUARY", "MEADOW", "LOWLAND_FOREST", "RIDGE", "FRESHWATER"],
+      "places": ["footstep"],
+      "active_hours": [[0, 24]],
+      "weathers": ["CLEAR", "CLOUDY", "RAIN", "FOG", "GUST"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 0.4,
+      "max_distance_m": 32.0
+    },
+    {
+      "id": "wood_chips_particles",
+      "kind": "particles",
+      "biomes": ["LOWLAND_FOREST", "RIDGE"],
+      "places": ["wood_chips"],
+      "active_hours": [[8, 17]],
+      "weathers": ["CLEAR", "CLOUDY"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 0.6,
+      "max_distance_m": 32.0
+    },
+    {
+      "id": "dawn_rays",
+      "kind": "volumetric_fog",
+      "biomes": ["LOWLAND_FOREST"],
+      "places": ["dawn_rays"],
+      "active_hours": [[5, 10]],
+      "weathers": ["CLEAR", "CLOUDY", "FOG"],
+      "quality": ["MEDIUM", "HIGH"],
+      "intensity": 0.8,
+      "max_distance_m": 512.0
+    },
+    {
+      "id": "morning_mist",
+      "kind": "volumetric_fog",
+      "biomes": ["FRESHWATER", "ESTUARY"],
+      "places": ["morning_mist"],
+      "active_hours": [[4, 10]],
+      "weathers": ["CLOUDY", "FOG"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 0.7,
+      "max_distance_m": 256.0
+    },
+    {
+      "id": "dense_fog",
+      "kind": "volumetric_fog",
+      "biomes": ["BEACH", "ROCKY_SHORE", "ESTUARY", "MEADOW", "LOWLAND_FOREST", "RIDGE", "FRESHWATER"],
+      "places": ["dense_fog"],
+      "active_hours": [[0, 24]],
+      "weathers": ["FOG"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 1.0,
+      "max_distance_m": 512.0
+    },
+    {
+      "id": "lantern_fog",
+      "kind": "volumetric_fog",
+      "biomes": ["MEADOW", "LOWLAND_FOREST", "ESTUARY"],
+      "places": ["lantern", "settlement"],
+      "active_hours": [[19, 24], [0, 5]],
+      "weathers": ["CLEAR", "FOG"],
+      "quality": ["MEDIUM", "HIGH"],
+      "intensity": 0.6,
+      "max_distance_m": 128.0
+    },
+    {
+      "id": "evening_fog",
+      "kind": "volumetric_fog",
+      "biomes": ["MEADOW", "LOWLAND_FOREST", "ESTUARY", "FRESHWATER"],
+      "places": ["fog"],
+      "active_hours": [[17, 22]],
+      "weathers": ["CLOUDY", "FOG"],
+      "quality": ["LOW", "MEDIUM", "HIGH"],
+      "intensity": 0.7,
+      "max_distance_m": 256.0
+    }
+  ]
+}

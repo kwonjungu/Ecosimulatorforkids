@@ -1,0 +1,14 @@
+[
+	{"id": "make_axe", "name": "도끼 만들기", "inputs": {"wood": 2, "stone": 1}, "outputs": {"axe": 1}, "required_tools": []},
+	{"id": "make_fishing_rod", "name": "낚싯대 만들기", "inputs": {"wood": 2, "fiber": 2}, "outputs": {"fishing_rod": 1}, "required_tools": []},
+	{"id": "make_bug_net", "name": "채집망 만들기", "inputs": {"wood": 1, "fiber": 3}, "outputs": {"bug_net": 1}, "required_tools": []},
+	{"id": "make_rope", "name": "밧줄 만들기", "inputs": {"fiber": 3}, "outputs": {"rope": 1}, "required_tools": []},
+	{"id": "make_plank", "name": "목판 만들기", "inputs": {"wood": 3}, "outputs": {"plank": 2}, "required_tools": ["axe"]},
+	{"id": "make_sapling", "name": "묘목 키우기", "inputs": {"leaf": 2, "wood": 1}, "outputs": {"sapling_pine": 1}, "required_tools": []},
+	{"id": "make_garden_bed", "name": "밭고랑 설치", "inputs": {"plank": 2, "clay": 2, "fiber": 1}, "outputs": {"garden_bed": 1}, "required_tools": ["axe"]},
+	{"id": "make_berry_jam", "name": "열매잼 만들기", "inputs": {"berry": 3}, "outputs": {"berry_jam": 1}, "required_tools": []},
+	{"id": "make_dried_fish", "name": "물고기 말리기", "inputs": {"koi_fish": 1, "sand": 1}, "outputs": {"dried_fish": 1}, "required_tools": ["fishing_rod"]},
+	{"id": "make_herb_bundle", "name": "허브 묶기", "inputs": {"leaf": 2}, "outputs": {"herb_bundle": 1}, "required_tools": []},
+	{"id": "make_woven_basket", "name": "바구니 엮기", "inputs": {"fiber": 4, "wood": 1}, "outputs": {"woven_basket": 1}, "required_tools": []},
+	{"id": "make_stone_brick", "name": "돌벽돌 굽기", "inputs": {"stone": 2, "clay": 1}, "outputs": {"stone_brick": 1}, "required_tools": []}
+]

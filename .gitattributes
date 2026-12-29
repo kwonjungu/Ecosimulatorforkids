@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.glb binary
+*.png binary
+*.gmsh binary
+*.bin binary
+*.res binary
+*.tex binary

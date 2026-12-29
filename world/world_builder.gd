@@ -1,0 +1,585 @@
+extends RefCounted
+const Grid := preload("res://core/grid.gd")
+const Terrain := preload("res://world/terrain.gd")
+const Hydrology := preload("res://world/hydrology.gd")
+const Biomes := preload("res://world/biomes.gd")
+const Water := preload("res://world/water.gd")
+const Landmarks := preload("res://world/landmarks.gd")
+const ChunkStream := preload("res://world/chunk_stream.gd")
+const TerrainMesh := preload("res://render/terrain_mesh.gd")
+const WaterView := preload("res://render/water_view.gd")
+
+# 시설 카드가 합격하기 전에도 월드는 열려야 하므로 있을 때만 불러온다
+var Structures: Variant = load("res://world/structures.gd") if ResourceLoader.exists("res://world/structures.gd") else null
+
+signal chunk_loaded(coord: Vector2i)
+signal chunk_unloaded(coord: Vector2i)
+
+var _seed: int = 0
+var _terrain: RefCounted = Terrain.new()
+var _waterways: Dictionary = {}
+var _biomes: Dictionary = {}
+var _landmarks: Dictionary = {}
+var _stream: RefCounted = ChunkStream.new()
+var _water_view: RefCounted = WaterView.new()
+var _terrain_mat: ShaderMaterial = null
+var _terrain_root: Node3D = null
+var _water_root: Node3D = null
+var _settlement_root: Node3D = null
+var _loaded: Dictionary = {}
+var _terrain_nodes: Dictionary = {}
+var _collision_nodes: Dictionary = {}
+var _pending_collisions: Array[Vector2i] = []
+var _landmark_nodes: Array[Node3D] = []
+var _last_queue: Dictionary = {"load": [], "unload": [], "relod": []}
+var _has_world: bool = false
+# 곧 필요할 땅 메시는 작업 스레드에서 미리 만든다. 키는 [칸, LOD]
+const STEADY_CHUNKS: int = 9
+var _meshes: Dictionary = {}
+var _mesh_task: int = -1
+var _mesh_key: Array = []
+var _mesh_box: Dictionary = {}
+
+const TidePools := preload("res://render/tide_pools.gd")
+
+const GameData := preload("res://core/game_data.gd")
+
+const CliffTalus := preload("res://render/cliff_talus_view.gd")
+
+var _talus_assets: Dictionary = {}
+
+var _relief_cache: PackedFloat32Array = _new_relief_cache()
+
+func generate_world(seed_value: int, step_m: float = 16.0) -> Dictionary:
+	_seed = seed_value
+	_terrain = Terrain.new()
+	_terrain.setup(seed_value)
+	var hgrid: PackedFloat32Array = _terrain.sample_height_grid(step_m)
+	if hgrid.is_empty():
+		return {"ok": false}
+	_waterways = Hydrology.new().build_waterways(hgrid, seed_value, step_m)
+	if _waterways.is_empty():
+		return {"ok": false}
+	preload("res://world/stream_bed.gd").new().apply(_waterways, seed_value)
+	var bio_gen: RefCounted = Biomes.new()
+	_biomes = bio_gen.classify(_waterways)
+	if _biomes.is_empty():
+		return {"ok": false}
+	var lm_gen: RefCounted = Landmarks.new()
+	_landmarks = lm_gen.generate(_waterways, _biomes, seed_value)
+	if _landmarks.is_empty():
+		return {"ok": false}
+	_has_world = true
+	return {
+		"ok": true, "seed": _seed, "width": int(_waterways["size"]),
+		"biome_ids": _biomes["biome_ids"], "terrain": _terrain,
+		"waterways": _waterways, "biomes": _biomes, "landmarks": _landmarks,
+	}
+
+func _clear_landmarks() -> void:
+	for n in _landmark_nodes:
+		if is_instance_valid(n):
+			var p: Node = n.get_parent()
+			if p != null:
+				p.remove_child(n)
+			n.free()
+	_landmark_nodes.clear()
+
+func _build_landmark_markers() -> void:
+	_clear_landmarks()
+	if Structures == null or _settlement_root == null or _landmarks.is_empty():
+		return
+	var lm_map: Dictionary = _landmarks.get("landmarks", {})
+	for key in lm_map.keys():
+		var k_str: String = str(key)
+		var cell: Vector2i = lm_map[key]
+		var xz: Vector2 = Grid.cell_center(cell)
+		var y: float = height_at(xz)
+		var node: Node3D = null
+		if k_str == "dock":
+			node = Structures.build_dock(cell, _waterways, _settlement_root)
+			if node != null:
+				preload("res://render/shore_gulls.gd").build(node)
+		elif k_str == "settlement":
+			node = Structures.build_cabin(Vector3(xz.x, y, xz.y), 0.0, _settlement_root)
+			if node != null:
+				preload("res://render/chimney_smoke.gd").build(node)
+		elif k_str == "lookout":
+			node = Structures.build_lookout(Vector3(xz.x, y, xz.y), _lookout_yaw(xz), _settlement_root)
+		elif k_str == "camp":
+			node = Structures.build_camp(Vector3(xz.x, y, xz.y), 0.0, _settlement_root)
+			if node != null:
+				preload("res://world/camp_gear.gd").build(node)
+		elif k_str == "wetland_view":
+			node = Structures.build_wetland_deck(Vector3(xz.x, y, xz.y), 0.0, _settlement_root, _waterways)
+		elif k_str == "farmland":
+			for dx: float in [-2.45, -1.225, 0.0, 1.225, 2.45]:
+				for dz: float in [-1.85, 0.0, 1.85]:
+					y = maxf(y, height_at(xz + Vector2(dx, dz)))
+			node = Structures.build_farmland(Vector3(xz.x, y, xz.y), _settlement_root)
+		else:
+			node = Structures.build_camp(Vector3(xz.x, y, xz.y), 0.0, _settlement_root)
+		if node != null:
+			node.name = "LM_" + k_str
+			_landmark_nodes.append(node)
+	var bridges: Array = _landmarks.get("bridges", [])
+	var flow_arr: PackedVector2Array = _waterways.get("flow", PackedVector2Array())
+	var gsize: int = int(_waterways.get("size", 128))
+	for i in bridges.size():
+		var bcell: Vector2i = bridges[i]
+		var bxz: Vector2 = Grid.cell_center(bcell)
+		var by: float = maxf(0.6, height_at(bxz))
+		var cid: int = bcell.y * gsize + bcell.x
+		var fl: Vector2 = flow_arr[cid] if (cid >= 0 and cid < flow_arr.size()) else Vector2(0.0, 1.0)
+		var bnode: Node3D = Structures.build_bridge(Vector3(bxz.x, by, bxz.y), fl, 16.0, _settlement_root, _waterways)
+		if bnode != null:
+			bnode.name = "Bridge_%d" % i
+			_landmark_nodes.append(bnode)
+
+func attach(terrain_root: Node3D, water_root: Node3D, settlement_root: Node3D = null, max_loaded: int = 81, view_radius: int = 4) -> void:
+	clear_chunks()
+	_terrain_root = terrain_root
+	_water_root = water_root
+	_settlement_root = settlement_root
+	if _terrain_mat == null:
+		_terrain_mat = TerrainMesh.make_material()
+	_stream.setup(maxi(1, max_loaded), maxi(0, view_radius), 1, 2)
+	if _water_root != null:
+		_water_root.position = Vector3.ZERO
+	if Structures != null:
+		Structures.set_textures(preload("res://core/game_data.gd").structure_textures())
+	_build_landmark_markers()
+	_add_worn_ground()
+
+func _chunk_world_origin(coord: Vector2i) -> Vector3:
+	return Vector3(-1024.0 + float(coord.x) * TerrainMesh.CHUNK_SIZE, 0.0, -1024.0 + float(coord.y) * TerrainMesh.CHUNK_SIZE)
+
+func _build_chunk_node(coord: Vector2i, lod: int, minute: int, weather: Dictionary) -> void:
+	if _terrain_root == null or not _has_world:
+		return
+	var mesh: ArrayMesh = _take_mesh(coord, lod)
+	if mesh == null:
+		return
+	var origin: Vector3 = _chunk_world_origin(coord)
+	var mi := MeshInstance3D.new()
+	mi.name = "Terrain_%d_%d" % [coord.x, coord.y]
+	mi.mesh = mesh
+	mi.material_override = _terrain_mat
+	mi.position = origin
+	_terrain_root.add_child(mi)
+	_terrain_nodes[coord] = mi
+	if _talus_assets.is_empty():
+		_talus_assets = GameData.scenery_assets()
+	CliffTalus.new().build_chunk(mi, coord, _waterways, _biomes, _talus_assets)
+	var talus: Node3D = mi.get_node_or_null("CliffTalus_%d_%d" % [coord.x, coord.y]) as Node3D
+	if talus != null:
+		talus.position = Vector3.ZERO
+	var tide: Dictionary = TidePools.build_chunk(mi, coord, _waterways, _biomes, _water_view.get_material_for_kind("LAKE"))
+	var local_pools: Array = []
+	for value: Variant in tide.get("pools", []):
+		var pool: Dictionary = (value as Dictionary).duplicate()
+		var at: Vector3 = pool["position"]
+		pool["position"] = Vector3(at.x - origin.x, at.y, at.z - origin.z)
+		local_pools.append(pool)
+	preload("res://render/pool_life.gd").build(mi, local_pools)
+	if not _pending_collisions.has(coord):
+		_pending_collisions.append(coord)
+	if _water_root != null:
+		_water_view.attach_chunk(_water_root, coord, minute, weather, _waterways)
+
+## LOD만 바뀐 칸: 땅 메시만 갈아 끼운다. 물, 웅덩이, 생물, 돌무더기 노드는 LOD와 상관없어 그대로 둔다
+func _swap_chunk_mesh(coord: Vector2i, lod: int, minute: int, weather: Dictionary) -> void:
+	var mi: MeshInstance3D = _terrain_nodes.get(coord) as MeshInstance3D
+	if mi == null or not is_instance_valid(mi):
+		_remove_chunk_node(coord)
+		_build_chunk_node(coord, lod, minute, weather)
+		return
+	var mesh: ArrayMesh = _take_mesh(coord, lod)
+	if mesh == null:
+		return
+	mi.mesh = mesh
+	if not _pending_collisions.has(coord):
+		_pending_collisions.append(coord)
+
+func _build_one_pending_collision() -> int:
+	while not _pending_collisions.is_empty():
+		var coord: Vector2i = _pending_collisions.pop_front()
+		if not _terrain_nodes.has(coord):
+			continue
+		var mi: MeshInstance3D = _terrain_nodes[coord] as MeshInstance3D
+		if not is_instance_valid(mi) or not (mi.mesh is ArrayMesh):
+			continue
+		var shape := ConcavePolygonShape3D.new()
+		shape.set_faces(mi.mesh.get_meta("faces"))
+		# LOD가 바뀐 칸은 옛 몸을 두고 모양만 바꾼다
+		if _collision_nodes.has(coord):
+			((_collision_nodes[coord] as Node).get_child(0) as CollisionShape3D).shape = shape
+			return 1
+		var body := StaticBody3D.new()
+		body.name = "Col_%d_%d" % [coord.x, coord.y]
+		body.position = mi.position
+		var col := CollisionShape3D.new()
+		col.shape = shape
+		body.add_child(col)
+		_terrain_root.add_child(body)
+		_collision_nodes[coord] = body
+		return 1
+	return 0
+
+func _remove_chunk_node(coord: Vector2i) -> void:
+	_pending_collisions.erase(coord)
+	if _terrain_nodes.has(coord):
+		var mi: Node = _terrain_nodes[coord]
+		_terrain_nodes.erase(coord)
+		if is_instance_valid(mi):
+			var p: Node = mi.get_parent()
+			if p != null:
+				p.remove_child(mi)
+			mi.free()
+	if _collision_nodes.has(coord):
+		var body: Node = _collision_nodes[coord]
+		_collision_nodes.erase(coord)
+		if is_instance_valid(body):
+			var p2: Node = body.get_parent()
+			if p2 != null:
+				p2.remove_child(body)
+			body.free()
+	_water_view.detach_chunk(coord)
+
+func update_stream(cam_pos_xz: Vector2, minute: int, weather: Dictionary, chunk_budget: int = 2) -> Dictionary:
+	if not _has_world or _terrain_root == null:
+		return {"applied": 0, "loaded_count": 0, "unloaded_now": [], "loaded_now": [], "reloded_now": [], "remaining_count": 0, "collisions_built_now": 0, "pending_collisions": 0}
+	var queue: Dictionary = _stream.plan(cam_pos_xz, _loaded)
+	var budget: int = 0 if chunk_budget == 1 and _wait_for_mesh(queue) else chunk_budget
+	var step: Dictionary = _stream.update_budget(queue, _loaded, budget)
+	var unloaded_now: Array = step["unloaded_now"]
+	var loaded_now: Array = step["loaded_now"]
+	var reloded_now: Array = step["reloded_now"]
+	for c_v in unloaded_now:
+		var c: Vector2i = c_v
+		_remove_chunk_node(c)
+		_loaded.erase(c)
+		chunk_unloaded.emit(c)
+	for entry_v in loaded_now:
+		var entry: Dictionary = entry_v
+		var c: Vector2i = entry["coord"]
+		var lod: int = int(entry["lod"])
+		_build_chunk_node(c, lod, minute, weather)
+		_loaded[c] = lod
+		chunk_loaded.emit(c)
+	for entry_v in reloded_now:
+		var entry: Dictionary = entry_v
+		var c: Vector2i = entry["coord"]
+		var to_lod: int = int(entry["to_lod"])
+		_swap_chunk_mesh(c, to_lod, minute, weather)
+		_loaded[c] = to_lod
+	var col_built: int = _build_one_pending_collision()
+	_last_queue = step["remaining"]
+	var rem_q: Dictionary = _last_queue
+	var rem_cnt: int = (rem_q["load"] as Array).size() + (rem_q["unload"] as Array).size() + (rem_q["relod"] as Array).size()
+	return {
+		"applied": int(step["applied"]),
+		"loaded_count": _loaded.size(),
+		"unloaded_now": unloaded_now,
+		"loaded_now": loaded_now,
+		"reloded_now": reloded_now,
+		"remaining_count": rem_cnt,
+		"collisions_built_now": col_built,
+		"pending_collisions": _pending_collisions.size(),
+	}
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _mesh_task != -1:
+		WorkerThreadPool.wait_for_task_completion(_mesh_task)
+
+## 앞으로 붙일 칸의 메시를 미리 만들게 하고, 이번 프레임에 붙일 것이 아직이면 true.
+## 처음 읽는 중이거나 발밑 칸이면 기다리지 않는다(그 자리에서 만든다)
+func _wait_for_mesh(queue: Dictionary) -> bool:
+	_finish_mesh(false)
+	var wanted: Array = []
+	for entry: Dictionary in (queue.get("load", []) as Array).slice(0, 4):
+		wanted.append([entry["coord"], int(entry["lod"])])
+	for entry: Dictionary in (queue.get("relod", []) as Array).slice(0, 4):
+		wanted.append([entry["coord"], int(entry["to_lod"])])
+	for key: Array in _meshes.keys():
+		if not wanted.has(key):
+			_meshes.erase(key)
+	if _mesh_task == -1:
+		for key: Array in wanted:
+			if not _meshes.has(key):
+				_mesh_key = key
+				_mesh_box = {}
+				_mesh_task = WorkerThreadPool.add_task(_make_mesh.bind(_mesh_box, key[0], _waterways, _biomes, key[1]))
+				break
+	if wanted.is_empty() or _loaded.size() < STEADY_CHUNKS or not (queue.get("unload", []) as Array).is_empty():
+		return false
+	var next: Array = wanted[0]
+	return next[0] != queue.get("center") and not _meshes.has(next)
+
+static func _make_mesh(box: Dictionary, coord: Vector2i, waterways: Dictionary, biomes: Dictionary, lod: int) -> void:
+	box["mesh"] = TerrainMesh.build_mesh(coord, waterways, biomes, lod)
+
+func _finish_mesh(block: bool) -> void:
+	if _mesh_task == -1 or not (block or WorkerThreadPool.is_task_completed(_mesh_task)):
+		return
+	WorkerThreadPool.wait_for_task_completion(_mesh_task)
+	_mesh_task = -1
+	if _mesh_box.get("mesh") != null:
+		_meshes[_mesh_key] = _mesh_box["mesh"]
+
+func _take_mesh(coord: Vector2i, lod: int) -> ArrayMesh:
+	var key: Array = [coord, lod]
+	if _mesh_task != -1 and _mesh_key == key:
+		_finish_mesh(true)
+	if _meshes.has(key):
+		var ready: ArrayMesh = _meshes[key]
+		_meshes.erase(key)
+		return ready
+	return TerrainMesh.build_mesh(coord, _waterways, _biomes, lod)
+
+func update_water_params(minute: int, weather: Dictionary, wind_vec: Vector2 = Vector2(1.0, 0.3), planar_tex: Texture2D = null, reflection_strength: float = 0.0, time_sec: float = -1.0) -> Dictionary:
+	if wind_vec == Vector2(1.0, 0.3) and has_meta("wind_now"):
+		var wind_meta: Variant = get_meta("wind_now")
+		if typeof(wind_meta) == TYPE_DICTIONARY:
+			var meta_dict: Dictionary = wind_meta
+			var dir_val: Variant = meta_dict.get("dir")
+			var speed_val: Variant = meta_dict.get("speed_mps")
+			var dir_ok: bool = typeof(dir_val) == TYPE_VECTOR2
+			var speed_type: int = typeof(speed_val)
+			var speed_ok: bool = speed_type == TYPE_FLOAT or speed_type == TYPE_INT
+			if dir_ok and speed_ok:
+				var d: Vector2 = dir_val
+				var speed_f: float = float(speed_val)
+				if d != Vector2.ZERO and is_finite(d.x) and is_finite(d.y) and is_finite(speed_f):
+					wind_vec = d.normalized() * (maxf(0.0, speed_f) / 4.0)
+	var sky_blend: Dictionary = {}
+	if has_meta("sky_now"):
+		var sky_value: Variant = get_meta("sky_now")
+		if sky_value is Dictionary:
+			sky_blend = sky_value
+	_water_view.refresh_tide(_water_root, minute, weather, _waterways, 0.12)
+	var params: Dictionary = WaterView.compute_shader_params(minute, weather, wind_vec, planar_tex, reflection_strength, time_sec, sky_blend)
+	_water_view.apply_params(params, planar_tex)
+	var now_sec: float = time_sec if time_sec >= 0.0 else float(Time.get_ticks_msec()) / 1000.0
+	var wave_dt: float = clampf(now_sec - float(get_meta("wave_clock", now_sec)), 0.0, 0.5)
+	set_meta("wave_clock", now_sec)
+	var push: float = 0.5 + float(params.get("wind_strength", 0.25))
+	var sides: Array[String] = ["a", "b"]
+	for side: String in sides:
+		var offset: Vector2 = get_meta("wave_offset_" + side, Vector2.ZERO)
+		var dir_vec: Vector2 = params["wind_dir_" + side]
+		offset += dir_vec * float(params["wave_speed_" + side]) * push * wave_dt
+		set_meta("wave_offset_" + side, offset)
+		params["wave_offset_" + side] = offset
+		var materials: Dictionary = _water_view._materials
+		for mat_value: Variant in materials.values():
+			if mat_value is ShaderMaterial:
+				var shader_mat: ShaderMaterial = mat_value
+				shader_mat.set_shader_parameter("wave_offset_" + side, offset)
+	var wet_res: Dictionary = terrain_rain_wetness(weather)
+	var wet: float = clampf(float(wet_res.get("wet", 0.0)), 0.0, 1.0) if bool(wet_res.get("ok", false)) else 0.0
+	params["terrain_wet"] = wet
+	params["terrain_rain_mm_h"] = float(wet_res.get("rain_mm_h", 0.0))
+	params["terrain_minutes_since_rain"] = int(wet_res.get("minutes_since_rain", -1))
+	if _terrain_mat != null and is_instance_valid(_terrain_mat):
+		_terrain_mat.set_shader_parameter("wetness_darken", wet * 0.8)
+		_terrain_mat.set_shader_parameter("roughness_wet", lerpf(0.22, 0.08, wet))
+	return params
+
+func update_structures(minute_of_day: float, time_sec: float = 0.0) -> void:
+	if Structures == null or _settlement_root == null:
+		return
+	var m: float = fposmod(minute_of_day, 24.0) * 60.0 if is_finite(minute_of_day) else 720.0
+	var night: float = 0.0
+	if m >= 1170.0 or m <= 300.0:
+		night = 1.0
+	elif m > 1080.0:
+		night = clampf((m - 1080.0) / 90.0, 0.0, 1.0)
+	elif m < 390.0:
+		night = clampf((390.0 - m) / 90.0, 0.0, 1.0)
+	Structures.set_night_state(_settlement_root, night, time_sec)
+	var boat_minute: int = int(fposmod(minute_of_day, 24.0) * 60.0) if is_finite(minute_of_day) else 720
+	preload("res://world/moored_boat.gd").update(_settlement_root, Water.tide_height(boat_minute), time_sec)
+
+func height_at(xz: Vector2) -> float:
+	if not _has_world:
+		return 0.0
+	var heights: PackedFloat32Array = _waterways.get("heights", PackedFloat32Array())
+	var gsize: int = int(_waterways.get("size", 128))
+	var csize: float = float(_waterways.get("cell_size", 16.0))
+	if heights.size() == gsize * gsize and csize > 0.0:
+		return _surface_at(xz)
+	return float(_terrain.height_at(xz))
+
+## 가까운 땅 메시의 삼각형 위 높이(대각선도 메시와 같다)
+
+func biome_at(xz: Vector2) -> String:
+	if not _has_world:
+		return Biomes.OCEAN
+	var cell: Vector2i = Grid.world_to_cell(xz)
+	var cid: int = Grid.cell_id(cell)
+	var bids: PackedByteArray = _biomes.get("biome_ids", PackedByteArray())
+	if cid < 0 or cid >= bids.size():
+		return Biomes.OCEAN
+	return Biomes.biome_name_of(int(bids[cid]))
+
+func water_at(xz: Vector2, minute: int, weather: Dictionary = {}) -> Dictionary:
+	if not _has_world:
+		return {"kind": "DRY", "surface_y": 0.0, "depth": 0.0, "flow": Vector2.ZERO}
+	return Water.water_at(xz, minute, weather, _waterways)
+
+func is_walkable(cell: Vector2i) -> bool:
+	if not _has_world:
+		return false
+	var cid: int = Grid.cell_id(cell)
+	var passable: PackedByteArray = _landmarks.get("passable", PackedByteArray())
+	if cid < 0 or cid >= passable.size():
+		return false
+	return passable[cid] != 0
+
+func get_loaded_chunks() -> Dictionary: return _loaded.duplicate()
+func get_loaded_chunk_count() -> int: return _loaded.size()
+func get_collision_chunk_count() -> int: return _collision_nodes.size()
+func get_pending_collision_count() -> int: return _pending_collisions.size()
+func get_water_view() -> RefCounted: return _water_view
+func get_terrain_material() -> ShaderMaterial: return _terrain_mat
+func get_world_data() -> Dictionary:
+	return {"seed": _seed, "waterways": _waterways, "biomes": _biomes, "landmarks": _landmarks}
+
+func clear_chunks() -> void:
+	_finish_mesh(true)
+	_meshes.clear()
+	var keys: Array = _loaded.keys()
+	for k in keys:
+		_remove_chunk_node(k)
+	_loaded.clear()
+	_pending_collisions.clear()
+	_water_view.clear_all()
+
+func dispose() -> void:
+	clear_chunks()
+	_clear_landmarks()
+	_terrain_root = null
+	_water_root = null
+	_settlement_root = null
+
+func terrain_rain_wetness(weather: Dictionary) -> Dictionary:
+	if weather.is_empty():
+		return {"ok": false, "wet": 0.0, "rain_mm_h": 0.0, "minutes_since_rain": -1}
+	var rain_value: Variant = weather.get("rain_mm_h", 0.0)
+	var minutes_value: Variant = weather.get("minutes_since_rain", -1)
+	var rain_type: int = typeof(rain_value)
+	var minutes_type: int = typeof(minutes_value)
+	var rain_is_number: bool = rain_type == TYPE_FLOAT or rain_type == TYPE_INT
+	var minutes_is_number: bool = minutes_type == TYPE_FLOAT or minutes_type == TYPE_INT
+	if not rain_is_number or not minutes_is_number:
+		return {"ok": false, "wet": 0.0, "rain_mm_h": 0.0, "minutes_since_rain": -1}
+	var rain_is_finite: bool = true
+	var minutes_is_finite: bool = true
+	if rain_type == TYPE_FLOAT:
+		rain_is_finite = not is_nan(float(rain_value)) and not is_inf(float(rain_value))
+	if minutes_type == TYPE_FLOAT:
+		minutes_is_finite = not is_nan(float(minutes_value)) and not is_inf(float(minutes_value))
+	if not rain_is_finite or not minutes_is_finite:
+		return {"ok": false, "wet": 0.0, "rain_mm_h": 0.0, "minutes_since_rain": -1}
+	var rain_mm_h: float = maxf(0.0, float(rain_value))
+	var minutes_since_rain: int = -1 if float(minutes_value) < 0.0 else int(minutes_value)
+	var wet: float = 0.0
+	if rain_mm_h > 0.0:
+		wet = clampf(rain_mm_h / 12.0, 0.0, 1.0)
+	elif rain_mm_h == 0.0 and minutes_since_rain >= 0:
+		wet = exp(-float(minutes_since_rain) / 40.0)
+	else:
+		wet = 0.0
+	return {"ok": true, "wet": wet, "rain_mm_h": rain_mm_h, "minutes_since_rain": minutes_since_rain}
+
+func _add_worn_ground() -> void:
+	var radii: Dictionary = {"LM_camp": 4.0, "LM_farmland": 3.5, "LM_lookout": 3.0}
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.roughness = 1.0
+	for node: Node3D in _landmark_nodes:
+		if not is_instance_valid(node) or not radii.has(String(node.name)):
+			continue
+		var old: Node = node.get_node_or_null("WornGround")
+		if old != null:
+			node.remove_child(old)
+			old.free()
+		var radius: float = radii[String(node.name)]
+		var back: Transform3D = node.transform.affine_inverse()
+		var verts := PackedVector3Array()
+		var colors := PackedColorArray()
+		var indices := PackedInt32Array()
+		var rings: Array[float] = [0.0, 0.2, 0.4, 0.6, 0.75, 0.9, 1.0]
+		var alphas: Array[float] = [1.0, 1.0, 1.0, 0.95, 0.75, 0.3, 0.0]
+		var segments: int = 32
+		for r: int in range(rings.size()):
+			for s: int in range(segments):
+				var angle: float = TAU * float(s) / float(segments)
+				var xz: Vector2 = Vector2(node.position.x, node.position.z) + Vector2(cos(angle), sin(angle)) * radius * rings[r]
+				verts.append(back * Vector3(xz.x, height_at(xz) + 0.04, xz.y))
+				colors.append(Color(0.36, 0.27, 0.17, alphas[r]))
+		for r: int in range(rings.size() - 1):
+			for s: int in range(segments):
+				var i0: int = r * segments + s
+				var i1: int = r * segments + (s + 1) % segments
+				indices.append_array([i0, i1, i1 + segments, i0, i1 + segments, i0 + segments])
+		var normals := PackedVector3Array()
+		normals.resize(verts.size())
+		normals.fill(Vector3.UP)
+		var arrays: Array = []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		arrays[Mesh.ARRAY_COLOR] = colors
+		arrays[Mesh.ARRAY_INDEX] = indices
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var ground := MeshInstance3D.new()
+		ground.name = "WornGround"
+		ground.mesh = mesh
+		ground.material_override = mat
+		ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.add_child(ground)
+
+func _lookout_yaw(xz: Vector2) -> float:
+	var gx: float = (height_at(xz + Vector2(8.0, 0.0)) - height_at(xz - Vector2(8.0, 0.0))) / 16.0
+	var gz: float = (height_at(xz + Vector2(0.0, 8.0)) - height_at(xz - Vector2(0.0, 8.0))) / 16.0
+	if Vector2(gx, gz).length() < 0.05:
+		return 0.0
+	return atan2(-gx, -gz)
+
+static func _new_relief_cache() -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(513 * 513)
+	out.fill(NAN)
+	return out
+
+func _surface_at(xz: Vector2) -> float:
+	var quads: int = int(2048.0 / (TerrainMesh.CHUNK_SIZE / float(TerrainMesh.subdivs_for_lod(0))))
+	var step: float = 2048.0 / float(quads)
+	var gx: float = clampf((xz.x + 1024.0) / step, 0.0, float(quads))
+	var gz: float = clampf((xz.y + 1024.0) / step, 0.0, float(quads))
+	var ix: int = mini(floori(gx), quads - 1)
+	var iz: int = mini(floori(gz), quads - 1)
+	var fx: float = gx - float(ix)
+	var fz: float = gz - float(iz)
+	var b: float = _vertex(ix + 1, iz)
+	var c: float = _vertex(ix, iz + 1)
+	if fx + fz <= 1.0:
+		var a: float = _vertex(ix, iz)
+		return a + (b - a) * fx + (c - a) * fz
+	var d: float = _vertex(ix + 1, iz + 1)
+	return d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fz)
+
+func _vertex(ix: int, iz: int) -> float:
+	# 잔기복은 자리만으로 정해지므로 저장한다(지형 높이와 생물군계는 매번 읽는다). 크기를 바꾸지 않아 작업 스레드가 함께 써도 된다
+	var at: int = iz * 513 + ix
+	var relief: float = _relief_cache[at]
+	if is_nan(relief):
+		relief = TerrainMesh.vertex_relief(ix, iz)
+		_relief_cache[at] = relief
+		relief = _relief_cache[at]  # 처음과 다음이 같은 값(32비트)이 되게
+	return TerrainMesh.vertex_height(_waterways, _biomes, ix, iz, relief)
