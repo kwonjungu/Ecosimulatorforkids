@@ -63,6 +63,7 @@ func tick(host: Variant, delta: float) -> Dictionary:
 		var surface: float = float(surface_raw)
 		if depth <= 0.2:
 			continue
-		(node as Node3D).position = Vector3(pos.x, surface - 0.28 + bob, pos.z)
+		# 얕은 곳에서는 바닥 위에 둔다. 0.001은 float32 반올림이 바닥 밑으로 가지 않게 하는 여유
+		(node as Node3D).position = Vector3(pos.x, clampf(surface - 0.28 + bob, surface - depth + 0.001, surface), pos.z)
 		count += 1
 	return {"ok": true, "count": count}

@@ -33,7 +33,7 @@ void fragment() {
 	float far = v_inst.a > 0.0 ? min(lod_out, v_inst.a * 100.0) : lod_out;
 	if (dd < lod_in || dd >= far) discard;
 	// 카메라 코앞의 잎은 가까울수록 성기게 지워 화면을 가리지 않게 한다(그림자에는 그대로)
-	if (!IN_SHADOW_PASS && fract(h * 7.31 + 0.17) > smoothstep(0.9, 2.8, length(VERTEX))) discard;
+	if (!IN_SHADOW_PASS && hash12(FRAGCOORD.xy + vec2(41.0, 17.0)) > smoothstep(1.4, 4.2, length(VERTEX))) discard;
 	vec4 t = texture(albedo_tex, UV);
 	ALPHA = t.a;
 	ALPHA_SCISSOR_THRESHOLD = cut;

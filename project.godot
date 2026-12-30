@@ -7,6 +7,7 @@ config/features=PackedStringArray("4.8")
 
 [rendering]
 renderer/rendering_method="forward_plus"
+driver/threads/thread_model=2
 
 anti_aliasing/quality/use_taa=true
 lights_and_shadows/directional_shadow/size=4096

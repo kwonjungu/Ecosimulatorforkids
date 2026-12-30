@@ -66,6 +66,9 @@ func _tick_world(host: Node3D, sim: Variant, player: Node3D, world: Variant) -> 
 				since = since_number
 		if kind == "CLEAR" and since >= 0.0 and since <= 25.0:
 			visible_now = true
+			if _has_method(sim, "get_total_minutes"):
+				var sun: Vector3 = SkyLib.compute_sun_direction(float(sim.get_total_minutes()))
+				visible_now = sun.y >= 0.03 and sun.y <= 0.55
 	var node: Node3D = _ensure_node(host)
 	var p: Vector3 = player.position
 	var y: float = p.y

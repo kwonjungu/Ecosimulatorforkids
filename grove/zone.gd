@@ -6,6 +6,7 @@ const Field = preload("res://grove/field.gd")
 const Trees = preload("res://grove/trees.gd")
 const Grass = preload("res://grove/grass.gd")
 const Floor = preload("res://grove/floor.gd")
+const Merge = preload("res://grove/merge.gd")
 
 const _TREE_KINDS: Array[String] = ["tree_conifer", "tree_broad"]
 const _GRASS_KINDS: Array[String] = ["grass_short", "grass_mid", "grass_tall", "grass_dry"]
@@ -22,6 +23,7 @@ var _root: Node3D = null
 var _center: Vector2 = Vector2.ZERO
 var _has_center: bool = false
 var _lod_entries: Array = []
+var _merge: RefCounted = Merge.new()
 
 
 func _is_number(v: Variant) -> bool:
@@ -322,6 +324,8 @@ func update_lod(player: Vector2) -> void:
 		var grass_vis: bool = dist_sq < 3025.0
 		var tree_lod_changed: bool = int(entry["tree_lod"]) != tree_lod
 		var tree_vis_changed: bool = bool(entry["tree_vis"]) != tree_vis
+		if tree_lod_changed or tree_vis_changed or int(entry["grass_lod"]) != grass_lod or bool(entry["grass_vis"]) != grass_vis:
+			_merge.touch(entry["c"])
 		if tree_lod_changed or tree_vis_changed:
 			for child: Variant in (entry["trees"] as Array):
 				if not (child is Dictionary):
@@ -358,6 +362,7 @@ func update_lod(player: Vector2) -> void:
 						(mm as MultiMesh).mesh = lods[grass_lod]
 			entry["grass_lod"] = grass_lod
 			entry["grass_vis"] = grass_vis
+	_merge.flush(_root, _lod_entries)
 
 func clear() -> void:
 	if _root != null and is_instance_valid(_root):
@@ -366,6 +371,7 @@ func clear() -> void:
 	_center = Vector2.ZERO
 	_has_center = false
 	_lod_entries.clear()
+	_merge = Merge.new()
 
 func build_tick(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dictionary, seed_value: int = 7, minute: int = 720, tick: Signal = Signal()) -> Dictionary:
 	clear()

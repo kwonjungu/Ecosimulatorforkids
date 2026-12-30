@@ -261,8 +261,8 @@ func perform(host: Variant) -> Dictionary:
 			else:
 				code = String(result.get("code", ""))
 				break
-		ok = done == count and count >= 1 and results.size() >= count
-		if ok:
+		ok = done > 0  # 도중에 실패해도 받은 통나무는 성공이다. code와 done < count로 부분 성공을 안다
+		if done == count:
 			code = "OK"
 	elif kind == "plant":
 		var action: Dictionary = {"kind": "plant", "item_id": String(payload.get("item_id", "")), "species_id": String(payload.get("species_id", "")), "cell_id": int(payload.get("cell_id", 0)), "amount": int(payload.get("amount", 0)), "distance": float(payload.get("distance", 0.0))}
@@ -319,7 +319,8 @@ func perform(host: Variant) -> Dictionary:
 	if kind == "chop" or kind == "plant" or used_direct_gather:
 		var hud: Variant = host._hud
 		if hud != null and hud.has_method("show_action_result"):
-			hud.show_action_result({"ok": ok, "code": code, "item_id": String(payload.get("item_id", "")), "amount": amount})
+			var hud_code: String = "OK" if kind == "chop" and ok else code
+			hud.show_action_result({"ok": ok, "code": hud_code, "item_id": String(payload.get("item_id", "")), "amount": amount})
 	if kind == "chop" and ok and host is Node3D:
 		preload("res://render/stumps.gd").add(host as Node3D, decision.get("target", Vector3.ZERO), int(payload.get("cell_id", 0)))
 	return {"ok": ok, "kind": kind, "name": name, "count": count, "done": done, "code": code, "amount": amount, "results": results}

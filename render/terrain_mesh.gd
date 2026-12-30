@@ -102,6 +102,12 @@ static func _apply_photo(mat: ShaderMaterial) -> void:
 	for key in _photo_textures.keys():
 		if _photo_textures[key] is Texture2D:
 			mat.set_shader_parameter(key, _photo_textures[key])
+static func set_dusk(amount: float) -> void:
+	for entry: Variant in _tracked_materials:
+		var mat: Variant = (entry as WeakRef).get_ref() if entry is WeakRef else null
+		if mat is ShaderMaterial:
+			(mat as ShaderMaterial).set_shader_parameter("dusk", amount)
+
 static func set_textures(textures: Dictionary) -> void:
 	_photo_textures = {}
 	_photo_enabled = false

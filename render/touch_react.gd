@@ -193,7 +193,7 @@ func _put(mm: MultiMesh, i: int, xf: Transform3D) -> void:
 		buf[j + row * 4 + 1] = xf.basis.y[row]
 		buf[j + row * 4 + 2] = xf.basis.z[row]
 		buf[j + row * 4 + 3] = xf.origin[row]
-	mm.buffer = buf
+	mm.buffer = buf; mm.set_meta("touched", true)  # grove/merge.gd: 이 묶음은 처음 버퍼와 다르다
 
 func _named_mm(parent: Node3D, node_name: String) -> MultiMesh:
 	var node: MultiMeshInstance3D = parent.get_node_or_null(node_name) as MultiMeshInstance3D

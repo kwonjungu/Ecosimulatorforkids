@@ -56,6 +56,8 @@ void vertex() {
 }
 uniform vec3 far_grass_tint = vec3(2.4, 1.9, 0.9);
 uniform float height_mix_k : hint_range(1.0, 40.0) = 8.0;
+// 해가 지평선에 걸린 정도(main_sky가 넣는다). 어스름에 흙이 보라색으로 죽지 않게 흙색을 조금 살린다
+uniform float dusk : hint_range(0.0, 1.0) = 0.0;
 uniform float cloud_shadow_strength : hint_range(0.0, 0.6) = 0.22;
 
 float vnoise(vec2 p) {
@@ -194,6 +196,12 @@ void fragment() {
 		vec3 n_patch = vec3(vnoise(wp * 0.11), vnoise(wp * 0.19 + 7.3), vnoise(wp * 0.13 + 19.1));
 		vec2 n_pool = vec2(vnoise(wp * 0.38 + 31.7), vnoise(wp * 1.3 + 3.9));
 		float flat_low = (1.0 - smoothstep(0.7, 1.5, v_world_pos.y)) * smoothstep(-0.5, -0.1, v_world_pos.y) * (1.0 - smoothstep(0.05, 0.16, slope));
+		// 낮고 평평한 맨흙(풀, 낙엽, 모래가 아닌 곳)은 젖은 회갈색 펄: 붉은 기를 빼고 조금 어둡게, 하늘빛이 살짝 비치게
+		float muddy = (1.0 - smoothstep(1.3, 2.8, v_world_pos.y)) * smoothstep(-0.5, -0.1, v_world_pos.y) * (1.0 - smoothstep(0.08, 0.24, slope)) * (1.0 - smoothstep(0.30, 0.70, w[0] + w[2] + w[3]));
+		vec3 mud_grey = vec3(dot(ALBEDO, vec3(0.3, 0.59, 0.11))) * vec3(0.93, 0.95, 0.91);
+		ALBEDO += (mud_grey - ALBEDO) * 0.72 * muddy;
+		ROUGHNESS *= 1.0 - 0.25 * muddy;
+		SPECULAR = mix(SPECULAR, 0.36, muddy);
 		if (flat_low > 0.01) {
 			float cam_d = distance(CAMERA_POSITION_WORLD, v_world_pos);
 			float ripple = sin(dot(wp, vec2(0.94, 0.34)) * 13.0 + n_patch.g * 14.0 + n_pool.y * 2.0);
@@ -201,11 +209,11 @@ void fragment() {
 			NORMAL_MAP.xy += vec2(0.94, 0.34) * ripple * 0.16 * ripple_a;
 			ALBEDO *= 1.0 + ripple * 0.10 * ripple_a;
 			float pool_n = n_pool.x * 0.75 + n_pool.y * 0.25;
-			float rim = flat_low * smoothstep(0.68, 0.80, pool_n);
-			float pool = flat_low * smoothstep(0.78, 0.82, pool_n);
-			ALBEDO *= (1.0 - 0.16 * rim) * (1.0 - 0.28 * pool);
-			ROUGHNESS *= (1.0 - 0.5 * rim) * (1.0 - 0.8 * pool);
-			SPECULAR = mix(SPECULAR, 0.5, pool);
+			float rim = flat_low * smoothstep(0.60, 0.82, pool_n);
+			float pool = flat_low * smoothstep(0.73, 0.88, pool_n);
+			ALBEDO *= (1.0 - 0.20 * rim) * (1.0 - 0.16 * pool);
+			ROUGHNESS *= (1.0 - 0.3 * rim) * (1.0 - 0.45 * pool);
+			SPECULAR = mix(SPECULAR, 0.28, pool);
 			NORMAL_MAP = mix(NORMAL_MAP, vec3(0.5, 0.5, 1.0), pool);
 			vec2 hole_p = wp * 2.3;
 			vec2 hole_i = floor(hole_p);
@@ -252,5 +260,8 @@ void fragment() {
 	float cloud_d = fract(sin(dot(cloud_i + vec2(1.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
 	float cloud = smoothstep(0.45, 0.72, mix(mix(cloud_a, cloud_b, cloud_f.x), mix(cloud_c, cloud_d, cloud_f.x), cloud_f.y));
 	ALBEDO *= 1.0 - cloud_shadow_strength * cloud;
+	// 어스름: 분홍 하늘 되비침을 줄이고 흙색 빛을 얹는다
+	SPECULAR *= 1.0 - 0.6 * dusk;
+	EMISSION = ALBEDO * vec3(0.20, 0.15, 0.04) * dusk;
 }
 

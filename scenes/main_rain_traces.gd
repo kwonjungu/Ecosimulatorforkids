@@ -105,12 +105,13 @@ func _record_around_player(log_obj: Object, world_obj: Object, ppos: Vector3, mi
 	var base: Vector2i = Grid.world_to_cell(Vector2(ppos.x, ppos.z))
 	if Grid.cell_id(base) < 0:
 		return 0
+	var rained: Dictionary = _rained_cells(log_obj, minute)
 	var recorded: int = 0
 	for dy: int in range(-1, 2):
 		for dx: int in range(-1, 2):
 			var cell: Vector2i = Vector2i(base.x + dx, base.y + dy)
 			var cid: int = Grid.cell_id(cell)
-			if cid < 0:
+			if cid < 0 or rained.has(cid):
 				continue
 			var center: Vector2 = Grid.cell_center(cell)
 			if not center.is_finite():
@@ -127,3 +128,15 @@ func _record_around_player(log_obj: Object, world_obj: Object, ppos: Vector3, mi
 			if typeof(ok_v) == TYPE_BOOL and bool(ok_v):
 				recorded += 1
 	return recorded
+
+## 60분 안에 비를 이미 적은 칸. 매분 같은 칸을 적으면 512행 한도를 넘고 씻김이 겹쳐 쌓인다
+func _rained_cells(log_obj: Object, minute: int) -> Dictionary:
+	var out: Dictionary = {}
+	if not log_obj.has_method("events"):
+		return out
+	for row: Variant in log_obj.call("events"):
+		if row is Dictionary and str(row.get("kind", "")) == "rain":
+			var age: int = minute - int(row.get("minute", -1))
+			if age >= 0 and age < 60:
+				out[int(row.get("cell", -1))] = true
+	return out

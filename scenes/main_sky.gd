@@ -9,6 +9,7 @@ const PostGrade = preload("res://render/post_grade.gd")
 const HorizonView := preload("res://render/horizon_view.gd")
 
 const WaterView := preload("res://render/water_view.gd")
+const TerrainMesh := preload("res://render/terrain_mesh.gd")
 
 func _make_environment(host: Variant) -> void:
 	var we: WorldEnvironment = WorldEnvironment.new()
@@ -78,14 +79,6 @@ func _update_sky(host: Variant) -> void:
 	var total: int = int(host._sim.get_total_minutes())
 	var blend: Dictionary = SkyLib.compute_blend(float(total) + minute_fraction, weather)
 	var moon_blend_dir: Vector3 = blend.get("moon_direction", Vector3.ZERO) as Vector3
-	var moon_day_angle: float = float(blend.get("minute_of_day", 0.0)) / 1440.0 * TAU
-	var moon_day_cos: float = cos(moon_day_angle)
-	var moon_day_sin: float = sin(moon_day_angle)
-	var rotated_moon_dir: Vector3 = Vector3(moon_blend_dir.x * moon_day_cos - moon_blend_dir.y * moon_day_sin, moon_blend_dir.x * moon_day_sin + moon_blend_dir.y * moon_day_cos, moon_blend_dir.z)
-	blend["moon_direction"] = rotated_moon_dir
-	var moon_fraction_now: float = clampf(float(blend.get("moon_fraction", 0.0)), 0.0, 1.0)
-	var moon_overcast_now: float = clampf(float(blend.get("overcast_blend", 0.0)), 0.0, 1.0)
-	blend["moon_intensity"] = 1.6 * maxf(0.0, rotated_moon_dir.y) * moon_fraction_now * (1.0 - 0.9 * moon_overcast_now)
 	var goal: float = clampf(float(blend.get("overcast_blend", 0.0)), 0.0, 1.0)
 	var shown: float = goal
 	if host.has_meta("sky_overcast") and host.has_meta("sky_overcast_total") and host.has_meta("sky_overcast_time"):
@@ -99,6 +92,10 @@ func _update_sky(host: Variant) -> void:
 	host.set_meta("sky_overcast_total", total)
 	host.set_meta("sky_overcast_time", host._time_sec)
 	blend["overcast_blend"] = shown
+	# 달 방향은 compute_blend가 이미 하루 각도까지 셈했다. 밝기만 화면에 보이는(보간된) 흐림으로 다시 잰다
+	var moon_fraction_now: float = clampf(float(blend.get("moon_fraction", 0.0)), 0.0, 1.0)
+	var moon_strength: float = maxf(0.0, moon_blend_dir.y) * moon_fraction_now * (1.0 - 0.9 * shown)
+	blend["moon_intensity"] = 1.6 * moon_strength
 	if host._world != null:
 		host._world.set_meta("sky_now", blend.duplicate(true))
 	var raw_wind: float = float(weather.get("wind_mps", 0.0))
@@ -114,8 +111,10 @@ func _update_sky(host: Variant) -> void:
 	host._sun.light_energy = sun_factor * lerpf(2.2, 0.6, overcast)
 	var warmth: float = 1.0 - clampf(elevation * 3.0, 0.0, 1.0)
 	host._sun.light_color = Color(1.0, lerpf(0.95, 0.55, warmth), lerpf(0.86, 0.3, warmth))
-	host._moon.look_at_from_position(-dir * 100.0, Vector3.ZERO, up)
-	host._moon.light_energy = 0.12 * (1.0 - sun_factor)
+	if moon_blend_dir != Vector3.ZERO:
+		var moon_up: Vector3 = Vector3.FORWARD if absf(moon_blend_dir.y) > 0.95 else Vector3.UP
+		host._moon.look_at_from_position(moon_blend_dir * 100.0, Vector3.ZERO, moon_up)
+	host._moon.light_energy = 0.12 * (1.0 - sun_factor) * moon_strength
 	var day_t: float = clampf((elevation + 0.2) / 0.65, 0.0, 1.0)
 	var day_blend: float = day_t * day_t * (3.0 - 2.0 * day_t)
 	var day_color: Color = Color(0.76, 0.78, 0.71)
@@ -128,6 +127,7 @@ func _update_sky(host: Variant) -> void:
 		host._env.ambient_light_color = night_color.lerp(day_color, day_blend)
 		# 해가 지평선에 걸린 어스름은 하늘빛이 아직 밝다. 해가 꺼지는 때에 땅이 한밤보다 어두워지지 않게 둘레 빛을 얹는다
 		var twilight: float = 1.0 - smoothstep(0.0, 0.30, absf(elevation))
+		TerrainMesh.set_dusk(twilight)
 		host._env.ambient_light_energy = (lerpf(1.80, 0.90, day_blend) + 0.60 * twilight) * lerpf(1.0, 0.85, overcast)
 		var fog: Dictionary = HorizonView.compute_horizon_fog(minute, weather, blend)
 		host._env.fog_enabled = true

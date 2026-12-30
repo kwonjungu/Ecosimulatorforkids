@@ -182,15 +182,18 @@ static func _windy(mesh: Mesh) -> Mesh:
 	return mesh
 
 static var _bake: Object = null
+static var _bake_lock: Mutex = Mutex.new()
 
+# 숲과 흩뿌리기 작업 스레드가 동시에 처음 부를 수 있다: 확인부터 게시까지 잠근다. 못 만들면 다음에 다시 시도한다
 static func bake_reader() -> Object:
-	if _bake != null:
-		return _bake
-	var script: Resource = _asset("res://grove/bake_reader.gd")
-	if script == null:
-		return null
-	_bake = script.call("new")
-	return _bake
+	_bake_lock.lock()
+	if _bake == null:
+		var script: Resource = _asset("res://grove/bake_reader.gd")
+		if script != null:
+			_bake = script.call("new")
+	var out: Object = _bake
+	_bake_lock.unlock()
+	return out
 
 static func structure_textures() -> Dictionary:
 	var out: Dictionary = {}
