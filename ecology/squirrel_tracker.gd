@@ -5,6 +5,9 @@ const Grid = preload("res://core/grid.gd")
 const SquirrelDay = preload("res://ecology/squirrel_day.gd")
 const TraceLog = preload("res://ecology/trace_log.gd")
 
+const BEND_RAD := 0.6  # 달아나다 이만큼(약 35도) 꺾으면 발자국 줄을 하나 끊는다
+const BEND_STEP_M := 0.8
+
 
 static func get_trace_log(store: Dictionary) -> RefCounted:
 	if not store.has("log") or not store["log"] is RefCounted:
@@ -54,11 +57,16 @@ static func tick(store: Dictionary, before: Dictionary, after: Dictionary, dt: f
 		var stored_minute: int = int(state.get("minute", minute))
 		if minute == stored_minute:
 			state["elapsed"] = float(state.get("elapsed", 0.0)) + dt
+			_bend(store, state, after, end_3d, cell_id, minute, agent_id)
 			return {"ok": false}
 		if minute < stored_minute:
 			return {"ok": false}
 		var stored_pos: Variant = state.get("pos", start_pos)
+		_bend(store, state, after, end_3d, cell_id, minute, agent_id)
+		stored_pos = state.get("pos", stored_pos)
 		trace_start = stored_pos if stored_pos is Vector2 else start_pos
+		state["leg"] = end_3d
+		state.erase("leg_dir")
 		approach = (float(state.get("distance", start_distance)) - current_distance) / (float(state.get("elapsed", 0.0)) + dt)
 		var stored_day: Variant = state.get("day", null)
 		day_obj = stored_day if stored_day is RefCounted else SquirrelDay.new()
@@ -77,9 +85,22 @@ static func tick(store: Dictionary, before: Dictionary, after: Dictionary, dt: f
 	if day_obj.get("_state") == "travel":
 		biomass = ecosystem.get_plant_biomass("P03")
 		berries = float(biomass[cell_id]) if cell_id >= 0 and cell_id < biomass.size() else 0.0
-	var result: Dictionary = day_obj.step(minute, current_distance, approach, berries)
+	# 이동 계산이 알아챔을 맡으면(mind) 일과표는 거리로 따로 판단하지 않는다
+	var mind: String = str(after.get("mind", ""))
+	var result: Dictionary
+	if mind == "flee" or mind == "look":
+		var seen: String = "flee" if mind == "flee" else "alert"
+		day_obj.set("_state", seen)
+		if mind == "flee":
+			day_obj.set("_last_flee", minute)
+		result = {"state": seen, "kind": "move" if mind == "flee" else "", "species_id": "A06", "plant_id": "P03", "loss": 0.0}
+	elif after.has("mind"):
+		result = day_obj.step(minute, INF, 0.0, berries)
+	else:
+		result = day_obj.step(minute, current_distance, approach, berries)
 	var kind: String = str(result.get("kind", ""))
-	if kind == "move" and end_pos != trace_start:
+	var walked: bool = end_pos.distance_to(trace_start) > 0.5 if after.has("mind") else kind == "move" and end_pos != trace_start
+	if walked and not bool(after.get("wet", false)):  # 물속 발자국은 남기지 않는다
 		log_obj.record("move", "A06", cell_id, minute, end_3d, end_pos - trace_start, Vector3.UP, agent_id)
 	var plant_changed: bool = false
 	if kind == "forage" and float(result.get("loss", 0.0)) > 0.0:
@@ -98,6 +119,35 @@ static func tick(store: Dictionary, before: Dictionary, after: Dictionary, dt: f
 	result["plant_changed"] = plant_changed
 	result["ok"] = true
 	return result
+
+# 발자국은 1분에 한 줄, 시작과 끝을 잇는 직선이다. 달아나는 동물은 덤불을 돌아 꺾으므로 꺾은 자리에서 줄을 끊어
+# 실제로 달린 길이 남게 한다(그러지 않으면 자국이 덤불을 뚫고 지나간다). 저장 모양은 그대로다
+static func _bend(store: Dictionary, state: Dictionary, after: Dictionary, at: Vector3, cell_id: int, minute: int, agent_id: int) -> void:
+	if not state.has("leg"):
+		state["leg"] = at
+		return
+	var last: Vector3 = state["leg"]
+	var step := Vector2(at.x - last.x, at.z - last.z)
+	if step.length() < BEND_STEP_M:
+		return
+	var dir: Vector2 = step.normalized()
+	state["leg"] = at
+	if not state.has("leg_dir"):
+		state["leg_dir"] = dir
+		return
+	if absf(dir.angle_to(state["leg_dir"])) <= BEND_RAD:
+		return
+	state["leg_dir"] = dir
+	var from: Variant = state.get("pos", null)
+	if str(after.get("mind", "")) != "flee" or not from is Vector2:
+		return
+	var knee := Vector2(last.x, last.z)
+	if knee.distance_to(from) <= 0.5:
+		return
+	state["pos"] = knee
+	if not bool(after.get("wet", false)):
+		get_trace_log(store).record("move", "A06", cell_id, minute, last, knee - from, Vector3.UP, agent_id)
+
 
 static func pack_save(store: Dictionary) -> Dictionary:
 	if store.is_empty():

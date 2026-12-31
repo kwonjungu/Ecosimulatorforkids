@@ -3,7 +3,6 @@ extends RefCounted
 
 const IDLE_MAX_SPEED: float = 0.05
 const LOOK_THRESHOLD_SEC: float = 10.0
-const LOOK_BLEND_SEC: float = 0.3
 const LOOK_FALLBACK_LENGTH: float = 2.0
 
 
@@ -59,7 +58,7 @@ func tick(host: Variant, delta: float) -> Dictionary:
 		var look_animation: Animation = player.get_animation("look")
 		if look_animation != null and is_finite(look_animation.length) and look_animation.length > 0.0:
 			length = look_animation.length
-		var finished: bool = play_sec >= length or str(player.current_animation) != "look" or not player.is_playing()
+		var finished: bool = play_sec >= length or (play_sec > 3.0 * delta and (str(player.current_animation) != "look" or not player.is_playing()))
 		if finished:
 			rig_obj.set("_current_clip", "")
 			_save_state(host_obj, 0.0, false, 0.0, null)
@@ -73,7 +72,11 @@ func tick(host: Variant, delta: float) -> Dictionary:
 		_save_state(host_obj, idle_sec, false, play_sec, target)
 		return {"ok": true, "playing": false, "idle_sec": idle_sec}
 	_prepare_look(rig_obj, player)
-	player.play("look", LOOK_BLEND_SEC)
+	rig_obj.set_meta("look_wanted", true)  # 리그의 동작 보기에 부탁하고, 뒤로는 player_rig가 이어 튼다
+	if rig_obj.has_method("tick"):
+		rig_obj.call("tick", "look", 0.0, 0.0, 0.0, 0.0)
+	else:
+		player.play("look", 0.3)  # 동작 보기가 없는 리그(tick 없음)만
 	_save_state(host_obj, 0.0, true, 0.0, rig_obj)
 	return {"ok": true, "playing": true, "idle_sec": 0.0}
 
@@ -120,6 +123,9 @@ func _read_nonneg_float_meta(host_obj: Object, meta_name: String) -> float:
 
 
 func _save_state(host_obj: Object, idle_sec: float, playing: bool, play_sec: float, target: Object) -> void:
+	var before: Variant = (host_obj.get_meta("motion_look_target") if host_obj.has_meta("motion_look_target") else null)
+	if not playing and before is Object and is_instance_valid(before):
+		(before as Object).remove_meta("look_wanted")
 	host_obj.set_meta("motion_look_idle_sec", idle_sec)
 	host_obj.set_meta("motion_look_playing", playing)
 	host_obj.set_meta("motion_look_play_sec", play_sec)

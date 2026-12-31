@@ -131,6 +131,8 @@ func _record_around_player(log_obj: Object, world_obj: Object, ppos: Vector3, mi
 
 ## 60분 안에 비를 이미 적은 칸. 매분 같은 칸을 적으면 512행 한도를 넘고 씻김이 겹쳐 쌓인다
 func _rained_cells(log_obj: Object, minute: int) -> Dictionary:
+	if log_obj.has_method("rained_cells"):
+		return log_obj.call("rained_cells", minute)  # 512줄의 목록을 만들지 않는다
 	var out: Dictionary = {}
 	if not log_obj.has_method("events"):
 		return out

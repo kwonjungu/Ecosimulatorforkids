@@ -7,8 +7,9 @@ const OFFSETS: Array[Vector2] = [Vector2(-4.0, -4.0), Vector2(4.0, -4.0), Vector
 const PROBES: Array[Vector2] = [Vector2(4.0, 0.0), Vector2(-4.0, 0.0), Vector2(0.0, 4.0), Vector2(0.0, -4.0)]
 const STATE_KEY: String = "waterside_view_state"
 const JOB_KEY: String = "waterside_view_job"
+const SALT_KEY: String = "waterside_view_salt"
 ## 이웃 칸으로 걷거나 시각만 바뀌면 다시 훑기를 프레임마다 이만큼씩 나눈다. 그동안 앞의 것이 그대로 보인다
-const FRAME_USEC: int = 1500
+const FRAME_USEC: int = 500
 
 
 func update(host: Node3D, world: RefCounted, player_xz: Vector2, assets: Dictionary, minute: int, weather: Dictionary) -> Dictionary:
@@ -47,21 +48,38 @@ func update(host: Node3D, world: RefCounted, player_xz: Vector2, assets: Diction
 		near = maxi(absi(moved.x), absi(moved.y)) <= 1
 	var job: Dictionary = host.get_meta(JOB_KEY) if near and host.has_meta(JOB_KEY) else {}
 	if job.is_empty() or job.get("world_id", 0) != world_id or job.get("meshes", {}) != meshes or job["kinds"] != usable or maxi(absi(job["cell"].x - player_cell.x), absi(job["cell"].y - player_cell.y)) > 1:
-		job = {"world_id": world_id, "meshes": meshes, "cell": player_cell, "minute": minute, "rain": rain, "weather": weather.duplicate(), "kinds": usable, "placements": _empty(usable), "next": 0}
+		job = {"world_id": world_id, "meshes": meshes, "cell": player_cell, "minute": minute, "rain": rain, "weather": weather.duplicate(), "kinds": usable, "found": {}, "next": 0}
+	# 같은 시각, 같은 비에 이미 본 자리는 다시 재지 않는다. 한 칸 옮기면 새로 들어온 칸만 잰다
+	var known: Dictionary = state.get("found", {}) if same_source and state.get("minute", -1) == job["minute"] and float(state.get("rain", -1.0)) == float(job["rain"]) and state.get("kinds", []) == usable else {}
 	var spots: Array = _spots(job["cell"])
+	if not same_source or not host.has_meta(SALT_KEY):
+		host.set_meta(SALT_KEY, {})
+	var salt: Dictionary = host.get_meta(SALT_KEY)
 	var start: int = Time.get_ticks_usec()
 	while int(job["next"]) < spots.size():
 		var spot: Array = spots[job["next"]]
-		_scan_candidate(world, spot[0], spot[1], spot[2], job["minute"], job["weather"], usable, job["placements"])
+		var spot_id: int = int(spot[0]) * 4 + int(spot[2])
+		if near and not known.has(spot_id) and not salt.has(spot[0]):  # 소금기 묻기와 자리 훑기를 한 프레임에 겹치지 않는다
+			salt[spot[0]] = _salty(world, spot[1], spot[2])
+			if Time.get_ticks_usec() - start >= FRAME_USEC:
+				break
 		job["next"] = int(job["next"]) + 1
+		if known.has(spot_id):
+			job["found"][spot_id] = known[spot_id]
+			continue
+		job["found"][spot_id] = _scan_candidate(world, spot[0], spot[1], spot[2], job["minute"], job["weather"], usable, salt)
 		if near and Time.get_ticks_usec() - start >= FRAME_USEC:
 			break
 	if int(job["next"]) < spots.size():
 		host.set_meta(JOB_KEY, job)
 		return {"ok": true, "count": _total(state["placements"])}
-	placements = job["placements"]
+	placements = _empty(usable)
+	for spot: Array in spots:
+		var made: Array = job["found"][int(spot[0]) * 4 + int(spot[2])]
+		if not made.is_empty():
+			(placements[made[0]] as Array).append(made[1])
 	host.remove_meta(JOB_KEY)
-	host.set_meta(STATE_KEY, {"world_id": world_id, "meshes": meshes, "cell": job["cell"], "minute": job["minute"], "rain": job["rain"], "kinds": usable, "placements": placements})
+	host.set_meta(STATE_KEY, {"world_id": world_id, "meshes": meshes, "cell": job["cell"], "minute": job["minute"], "rain": job["rain"], "kinds": usable, "placements": placements, "found": job["found"]})
 	# 훑은 결과가 앞과 같으면 노드를 다시 채우지 않는다
 	if not near or placements != state["placements"]:
 		_apply(host, placements, usable, meshes)
@@ -121,25 +139,26 @@ func _rain_value(weather: Dictionary) -> float:
 	return 0.0
 
 
-func _scan_candidate(world: RefCounted, cell_id: int, xz: Vector2, offset_index: int, minute: int, weather: Dictionary, usable: Array[String], placements: Dictionary) -> void:
+## 이 자리에 설 것 [종류, 변환]. 없으면 빈 배열
+func _scan_candidate(world: RefCounted, cell_id: int, xz: Vector2, offset_index: int, minute: int, weather: Dictionary, usable: Array[String], salt: Dictionary = {}) -> Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = cell_id * 4 + offset_index + 1
 	var at: Vector2 = xz + Vector2(rng.randf_range(-3.0, 3.0), rng.randf_range(-3.0, 3.0))
 	var w: Variant = world.water_at(at, minute, weather)
 	if not (w is Dictionary):
-		return
+		return []
 	var kind: Variant = (w as Dictionary).get("kind", "")
 	if not (kind is String):
-		return
+		return []
 	var depth: float = _num((w as Dictionary), "depth", 0.0)
 	if not is_finite(depth):
-		return
+		return []
 	var height: float = world.height_at(at)
 	if not is_finite(height):
-		return
+		return []
 	var surface_y: float = _num((w as Dictionary), "surface_y", height)
 	if not is_finite(surface_y):
-		return
+		return []
 	var k: String = kind as String
 	var is_shore: bool = false
 	if k == "DRY" and depth == 0.0:
@@ -153,17 +172,27 @@ func _scan_candidate(world: RefCounted, cell_id: int, xz: Vector2, offset_index:
 		picks.append("stream_stones")
 	if k == "LAKE":
 		picks.append("pond_weed")
-	if (k == "LAKE" or k == "WETLAND") and depth > 0.0:
+	if (k == "LAKE" or k == "WETLAND") and depth > 0.0 and surface_y - height > 0.05:
 		picks.append("lily_pads")
 	var open_kinds: Array[String] = []
 	for name: String in picks:
 		if usable.has(name):
 			open_kinds.append(name)
 	if open_kinds.is_empty():
-		return
+		return []
 	var kind_name: String = open_kinds[rng.randi() % open_kinds.size()]
+	if kind_name in ["lily_pads", "pond_weed", "cattail"]:  # 소금기가 있는 물에는 살지 못한다
+		if not salt.has(cell_id):  # 시각이나 비와 상관없으니 칸마다 한 번만 묻는다
+			salt[cell_id] = _salty(world, xz, offset_index)
+		if salt[cell_id]:
+			return []
 	var yaw: float = rng.randf_range(0.0, TAU)
-	_add(placements, usable, kind_name, at, surface_y if kind_name == "lily_pads" else height, yaw)
+	var size: float = 0.8 + 0.45 * _hash01(at, 1.0)
+	return [kind_name, Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * size), Vector3(at.x, surface_y if kind_name == "lily_pads" else height, at.y))]
+
+## 이 자리가 든 칸이 만조 바닷물 곁인가
+func _salty(world: RefCounted, xz: Vector2, offset_index: int) -> bool:
+	return preload("res://world/scatter.gd").near_sea(world, xz - OFFSETS[offset_index])
 
 func _probe(world: RefCounted, xz: Vector2, minute: int, weather: Dictionary) -> bool:
 	for p: Vector2 in PROBES:
@@ -175,13 +204,6 @@ func _probe(world: RefCounted, xz: Vector2, minute: int, weather: Dictionary) ->
 			return true
 	return false
 
-
-func _add(placements: Dictionary, usable: Array[String], kind: String, xz: Vector2, y: float, yaw: float) -> void:
-	if not usable.has(kind):
-		return
-	var size: float = 0.8 + 0.45 * _hash01(xz, 1.0)
-	var xf: Transform3D = Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * size), Vector3(xz.x, y, xz.y))
-	(placements[kind] as Array).append(xf)
 
 func _num(d: Dictionary, key: String, fallback: float) -> float:
 	if not d.has(key):

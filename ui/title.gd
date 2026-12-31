@@ -187,8 +187,16 @@ func handle_input(event: InputEvent) -> bool:
 	return false
 
 
+## 설정 창이 위에 열려 있으면 뒤의 시작 화면은 키를 받지 않는다. 받으면 새 게임이 멈춘 채로 시작된다
+func _covered() -> bool:
+	for other: Node in get_parent().get_children():
+		if other != self and other.has_method("is_menu_open") and bool(other.call("is_menu_open")):
+			return true
+	return false
+
+
 func _input(event: InputEvent) -> void:
-	if is_visible_in_tree() and handle_input(event):
+	if is_visible_in_tree() and not _covered() and handle_input(event):
 		get_viewport().set_input_as_handled()
 
 

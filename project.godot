@@ -8,6 +8,7 @@ config/features=PackedStringArray("4.8")
 [rendering]
 renderer/rendering_method="forward_plus"
 driver/threads/thread_model=2
+rendering_device/pipeline_cache/save_chunk_size_mb=0.5
 
 anti_aliasing/quality/use_taa=true
 lights_and_shadows/directional_shadow/size=4096

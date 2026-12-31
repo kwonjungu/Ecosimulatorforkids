@@ -21,59 +21,24 @@ func inspect_trail(host: Variant) -> Dictionary:
 	if state == null:
 		return {"ok": false}
 	var count: int = int(state.get("count", 0))
-	var last_actor: String = String(state.get("actor", ""))
-	var last_minute: int = int(state.get("last", -1))
-	var trace: RefCounted = as_ref.call(host._sim.get_trace_log()) as RefCounted
-	if trace == null:
-		return {"ok": false}
-	var rows_value: Variant = trace.events()
-	if not (rows_value is Array):
-		return {"ok": false}
-	var events: Array = []
-	var event_actors: Array = []
+	var found: Dictionary = choose(host, state, trail)
+	if found.is_empty(): return {"ok": false}
+	var events: Array = found["events"]
 	var fail_code: String = "자국은 다 살폈다" if count >= 3 else ""
-	var prev: Dictionary = {"actor": last_actor, "minute": last_minute}
 	var ok: bool = false
-	if count < 3:
-		for row_value in rows_value as Array:
-			if row_value is Dictionary:
-				var row: Dictionary = row_value as Dictionary
-				var actor: int = int(row.get("actor", -1))
-				if String(row.get("species_id", "")) == "A06" and actor >= 0:
-					var actor_text: String = str(actor)
-					var minute: int = int(row.get("minute", -1))
-					var keep: bool = String(row.get("kind", "")) == "forage" if count == 0 else (actor_text == last_actor and String(row.get("kind", "")) == "move" and minute > last_minute and minute <= last_minute + 60 and bool(trail.follows(prev, {"actor": actor_text, "minute": minute, "kind": "move"})))
-					if keep:
-						events.append(row)
-						event_actors.append(actor_text)
-		if events.is_empty():
-			fail_code = "아직 밤송꼬리 흔적이 없다" if count == 0 else "이어진 발자국이 없다"
+	var picked: Dictionary = found["pick"]
+	if count < 3 and events.is_empty():
+		fail_code = "아직 밤송꼬리 흔적이 없다" if count == 0 else "이어진 발자국이 없다"
+	elif count < 3 and picked.is_empty():
+		fail_code = _why_not(events, host._player.position, found["facing"])
+	elif count < 3:
+		ok = bool(case_obj.inspect(picked, "P03"))
+		if ok:
+			host.set_meta("player_inspect", true)
+			notebook.set_meta("trace_note", trail.describe(picked, events))
+			_close_solved(host, case_obj)
 		else:
-			var facing: Vector3 = host._player.compute_move_direction(Vector2.DOWN, host._drive_yaw if host._drive_active else host._yaw)
-			var origin: Vector3 = host._player.position
-			var pick_value: Variant = trail.pick(events, event_actors, origin, facing)
-			if pick_value is Dictionary and not (pick_value as Dictionary).is_empty():
-				ok = bool(case_obj.inspect(pick_value as Dictionary, "P03"))
-				if ok:
-					host.set_meta("player_inspect", true)
-					notebook.set_meta("trace_note", trail.describe(pick_value as Dictionary, events))
-				else:
-					fail_code = "이어진 발자국이 없다"
-			else:
-				var nearest: Dictionary = events[0] as Dictionary
-				var nearest_distance: float = ((nearest.get("position", Vector3.ZERO) as Vector3) - origin).length()
-				for event_value in events:
-					var event_row: Dictionary = event_value as Dictionary
-					var distance: float = ((event_row.get("position", Vector3.ZERO) as Vector3) - origin).length()
-					if distance < nearest_distance:
-						nearest = event_row
-						nearest_distance = distance
-				if nearest_distance > 2.5:
-					fail_code = "2.5m 안에 자국이 없다 (%.1fm)" % nearest_distance
-				else:
-					var to: Vector3 = (nearest.get("position", Vector3.ZERO) as Vector3) - origin
-					var angle: int = roundi(rad_to_deg(acos(clampf(facing.normalized().dot(to.normalized()), -1.0, 1.0)))) if to.length() > 0.0 and facing.length() > 0.0 else 0
-					fail_code = "정면 45도 밖이다 (%d도)" % angle
+			fail_code = "이어진 발자국이 없다"
 	var journal: RefCounted = as_ref.call(host._sim.get_journal()) as RefCounted
 	if journal == null:
 		return {"ok": ok}
@@ -87,10 +52,47 @@ func inspect_trail(host: Variant) -> Dictionary:
 	if page == null:
 		return {"ok": ok}
 	var sentence: String = String(page.get("sentence", ""))
-	var code: String = sentence.replace("\n", " ") if ok else (fail_code if fail_code != "" else "이어진 발자국이 없다")
+	var code: String = preload("res://play/notebook.gd").short_line(sentence) if ok else (fail_code if fail_code != "" else "이어진 발자국이 없다")
 	if host._hud != null:
 		host._hud.show_action_result({"ok": ok, "code": code, "amount": int(latest.get("count", 0))})
 	return {"ok": ok, "page": page}
+
+## F 가 지금 읽을 자국. 걸어가는 곳(main_actions)과 조사가 같은 후보를 쓴다: 첫 단서는 먹은 자국, 그 뒤는 같은 개체의 이어지는 발자국이고 60분 안에 이어진 것이 먼저
+func choose(host: Variant, state: Dictionary, trail: RefCounted) -> Dictionary:
+	var rows: Variant = host._sim.get_trace_log().events() if host._sim.get_trace_log() is RefCounted else null
+	if not (rows is Array): return {}
+	var count: int = int(state.get("count", 0))
+	var last_actor: String = String(state.get("actor", ""))
+	var last_minute: int = int(state.get("last", -1))
+	var prev: Dictionary = {"actor": last_actor, "minute": last_minute}
+	var events: Array = []
+	var event_actors: Array = []
+	for row_value in (rows as Array) if count < 3 else []:
+		if not (row_value is Dictionary): continue
+		var row: Dictionary = row_value as Dictionary
+		var actor: int = int(row.get("actor", -1))
+		if String(row.get("species_id", "")) != "A06" or actor < 0: continue
+		var actor_text: String = str(actor)
+		var minute: int = int(row.get("minute", -1))
+		var keep: bool = String(row.get("kind", "")) == "forage" if count == 0 else (actor_text == last_actor and String(row.get("kind", "")) == "move" and minute > last_minute and bool(trail.follows(prev, {"actor": actor_text, "minute": minute, "kind": "move"})))
+		if keep: events.append(row); event_actors.append(actor_text)
+	var facing: Vector3 = host._player.compute_move_direction(Vector2.DOWN, host._drive_yaw if host._drive_active else host._yaw)
+	var origin: Vector3 = host._player.position
+	var near: Array = events.filter(func(e: Dictionary) -> bool: return count > 0 and int(e.get("minute", -1)) <= last_minute + 60)  # 60분 안에 이어진 자국이 눈앞에 있으면 그것부터
+	var picked: Variant = trail.pick(near, near.map(func(_e: Dictionary) -> String: return last_actor), origin, facing) if not near.is_empty() else null
+	if not (picked is Dictionary) or (picked as Dictionary).is_empty(): picked = trail.pick(events, event_actors, origin, facing) if not events.is_empty() else {}
+	return {"events": events, "pick": preload("res://scenes/main_actions.gd").aimed(host, events, picked), "facing": facing}
+
+func _why_not(events: Array, origin: Vector3, facing: Vector3) -> String:
+	var nearest: Vector3 = Vector3.INF
+	for event_value in events:
+		var to: Vector3 = ((event_value as Dictionary).get("position", Vector3.ZERO) as Vector3) - origin
+		if to.length() < nearest.length(): nearest = to
+	if nearest.length() > 12.0: return "살필 자국이 곁에 없다"
+	var flat := Vector2(nearest.x, nearest.z)
+	var turn: float = rad_to_deg(Vector2(facing.x, facing.z).angle_to(flat)) if flat.length() > 0.0 and facing.length() > 0.0 else 0.0
+	var side: String = "앞쪽" if absf(turn) <= 45.0 else ("등 뒤쪽" if absf(turn) > 135.0 else ("오른쪽" if turn > 0.0 else "왼쪽"))
+	return "자국은 %s으로 %d걸음쯤 떨어져 있다" % [side, ceili(nearest.length() / 0.7)] if nearest.length() > 2.5 else "자국이 %s에 있다. 그쪽을 보고 F" % side
 
 func watch_animals(host: Variant, targets: Array, views: Dictionary) -> Dictionary:
 	if host._sim == null or host._player == null or host._hud == null:
@@ -103,6 +105,7 @@ func watch_animals(host: Variant, targets: Array, views: Dictionary) -> Dictiona
 		return {"ok": false}
 	var case_obj: RefCounted = case_value as RefCounted
 	var notebook: RefCounted = notebook_value as RefCounted
+	_close_solved(host, case_obj)  # 풀린 채 저장된 판도 여기서 닫힌다
 	var camera: Camera3D = null
 	var stack: Array = []
 	for child_value: Node in host._player.get_children():
@@ -153,7 +156,7 @@ func watch_animals(host: Variant, targets: Array, views: Dictionary) -> Dictiona
 			continue
 		if not camera.is_position_in_frustum(view_node.global_position):
 			continue
-		var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(camera.global_position, view_node.global_position, 1, [host._player.get_rid()])
+		var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(camera.global_position, view_node.global_position + Vector3.UP * 0.25, 1, [host._player.get_rid()])
 		var hit_value: Variant = host._player.get_world_3d().direct_space_state.intersect_ray(query)
 		var blocked: bool = false
 		if hit_value is Dictionary and not (hit_value as Dictionary).is_empty():
@@ -180,13 +183,7 @@ func watch_animals(host: Variant, targets: Array, views: Dictionary) -> Dictiona
 	if not (latest_value is Dictionary):
 		return {"ok": true}
 	var latest_state: Dictionary = latest_value as Dictionary
-	var page: Dictionary = {}
-	if bool(latest_state.get("solved", false)) and host.has_meta("case_book"):
-		var book: Variant = host.get_meta("case_book")
-		if book is RefCounted and (book as RefCounted).has_method("finish"):
-			var done: Dictionary = (book as RefCounted).call("finish", int(host._sim.get_total_minutes()), host._sim.get_weather()) as Dictionary
-			if bool(done.get("ok", false)) and done.get("page") is Dictionary:
-				page = done["page"] as Dictionary
+	var page: Dictionary = _close_solved(host, case_obj)
 	if page.is_empty():
 		var entries: Variant = journal.get_all_entries()
 		if not (entries is Dictionary):
@@ -232,18 +229,22 @@ func poll_hint(host: Variant) -> Dictionary:
 		hint_pages = host.get_meta("hint_pages") as Array
 	var pages: Array = [base_page]
 	pages.append_array(hint_pages)
-	var walk_raw: Variant = null
-	if host.has_meta("hint_walk_seconds"):
-		walk_raw = host.get_meta("hint_walk_seconds")
-	var walk_seconds: float = 0.0
-	if walk_raw != null:
-		walk_seconds = float(walk_raw)
+	var walk_seconds: float = float(host.get_meta("hint_walk_seconds", 0.0))
 	if not is_finite(walk_seconds) or walk_seconds < 0.0:
 		walk_seconds = 0.0
 	var walk_minutes: int = floori(walk_seconds / 1.5)
+	var past: int = int(hints.get_meta("minute_base")) if hints.has_meta("minute_base") else 0  # 걸은 시간은 0으로 돌아가거나 600초에서 멈춘다. 지난 분은 따로 쌓는다
+	past = maxi(past, int(hints.get_state().get("last_minute", -1)) - walk_minutes)
+	hints.set_meta("minute_base", past)
+	walk_minutes += past
 	var result: Dictionary = hints.update(state, walk_minutes, pages, weather, int(host._sim.get_total_minutes())) as Dictionary
 	if bool(result.get("ok", false)) and bool(result.get("added", false)):
 		hint_pages.append((result["page"] as Dictionary).duplicate(true))
 		host.set_meta("hint_pages", hint_pages)
 	return result
 
+func _close_solved(host: Variant, case_obj: RefCounted) -> Dictionary:  # 자국과 목격의 순서와 상관없이 책을 닫는다
+	if not host.has_meta("case_book") or not bool(case_obj.get_state().get("solved", false)):
+		return {}
+	var done: Dictionary = host.get_meta("case_book").call("finish", int(host._sim.get_total_minutes()), host._sim.get_weather())
+	return done.get("page", {}) if bool(done.get("ok", false)) else {}

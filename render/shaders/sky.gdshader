@@ -95,12 +95,14 @@ void sky() {
 	vec3 top = mix(fallback_top_a, fallback_top_b, blend);
 	vec3 hor = mix(fallback_horizon_a, fallback_horizon_b, blend);
 	vec3 col = mix(hor, top, k);
+	// 흐린 하늘 사진과 회색은 낮 밝기라 해가 진 뒤에는 구름층(deck_col)만큼 어둡게 한다. 해가 떠 있으면 1.0이다
+	float night_dim = mix(0.14, 1.0, smoothstep(-0.30, 0.0, sun_direction.y));
 	if (use_textures > 0.5) {
 		vec3 tex_col = mix(texture(sky_tex_a, tex_uv).rgb, texture(sky_tex_b, tex_uv).rgb, blend);
-		tex_col = mix(tex_col, texture(sky_tex_overcast, tex_uv).rgb, overcast_blend);
+		tex_col = mix(tex_col, texture(sky_tex_overcast, tex_uv).rgb * night_dim, overcast_blend);
 		col = tex_col;
 	} else {
-		col = mix(col, vec3(0.55, 0.57, 0.61), overcast_blend * 0.85);
+		col = mix(col, vec3(0.55, 0.57, 0.61) * night_dim, overcast_blend * 0.85);
 	}
 	// 구름은 머리 위의 평평한 층에 둔다: 천정에서 뭉치지 않고 지평선으로 갈수록 작아진다
 	float up_y = max(dir.y, 0.0);
@@ -147,6 +149,8 @@ void sky() {
 		col = mix(col, cloud_col, cover * mix(0.65, 0.45, cloud_night) * (1.0 - overcast_blend * 0.2));
 		col = mix(col, vec3(0.55, 0.57, 0.61), overcast_blend * cover * 0.5);
 	}
+	// 위 블록의 흐린 구름 회색도 밤에는 night_dim만큼만 남긴다. 낮에는 0이다
+	col -= vec3(0.55, 0.57, 0.61) * (1.0 - night_dim) * overcast_blend * cover * 0.5;
 	// 두꺼운 속은 뒤 하늘을 가린다. 밑면은 푸른 회색, 노을 때는 해 쪽이 주황, 반대쪽이 보랏빛
 	float solid = cover * core * (1.0 - overcast_blend);
 	vec3 shade_col = mix(vec3(0.045, 0.06, 0.10), vec3(0.40, 0.48, 0.64), daylight);

@@ -132,6 +132,13 @@ func _place_fish(u: float) -> void:
 func _spawn_splash(at: Vector3, end_radius: float, drop_count: int) -> void:
 	if _root == null:
 		return
+	var host: Node = _root.get_parent()
+	if host != null and host.has_meta("water_fx"):  # 주인공 물보라와 같은 부드러운 고리
+		(host.get_meta("water_fx") as Object).call("ring_at", at, 0.1, end_radius, 0.9, 0.9)
+	else:
+		_spawn_flat_ripple(at, end_radius)
+	_spawn_drops(at, drop_count)
+func _spawn_flat_ripple(at: Vector3, end_radius: float) -> void:
 	var mi: MeshInstance3D = MeshInstance3D.new()
 	mi.name = "MotionRipple"
 	mi.mesh = _ripple_mesh
@@ -139,12 +146,13 @@ func _spawn_splash(at: Vector3, end_radius: float, drop_count: int) -> void:
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.albedo_color = Color(0.85, 0.95, 1.0, 0.55)
+	m.albedo_color = Color(0.66, 0.78, 0.86, 0.26)
 	mi.material_override = m
 	mi.position = Vector3(at.x, at.y + 0.02, at.z)
 	mi.scale = Vector3(0.12, 1.0, 0.12)
 	_root.add_child(mi)
 	_ripples.append({"node": mi, "age": 0.0, "life": 0.9, "end_r": end_radius})
+func _spawn_drops(at: Vector3, drop_count: int) -> void:
 	for _i in range(drop_count):
 		var dn: MeshInstance3D = MeshInstance3D.new()
 		dn.name = "MotionDrop"
@@ -173,7 +181,7 @@ func _update_splash(dt: float) -> void:
 		node.scale = Vector3(rad, 1.0, rad)
 		var mat: StandardMaterial3D = node.material_override as StandardMaterial3D
 		if mat != null:
-			mat.albedo_color = Color(0.85, 0.95, 1.0, 0.55 * (1.0 - u))
+			mat.albedo_color = Color(0.66, 0.78, 0.86, 0.26 * (1.0 - u))
 		if age >= life:
 			node.free()
 			_ripples.remove_at(i)
@@ -232,7 +240,7 @@ func _make_ripple_mesh() -> ArrayMesh:
 	for i in range(28):
 		var a0: float = TAU * float(i) / 28.0
 		var a1: float = TAU * float(i + 1) / 28.0
-		_quad(Vector3(cos(a0) * 0.42, 0.0, sin(a0) * 0.42), Vector3(cos(a0) * 0.5, 0.0, sin(a0) * 0.5), Vector3(cos(a1) * 0.5, 0.0, sin(a1) * 0.5), Vector3(cos(a1) * 0.42, 0.0, sin(a1) * 0.42))
+		_quad(Vector3(cos(a0) * 0.465, 0.0, sin(a0) * 0.465), Vector3(cos(a0) * 0.5, 0.0, sin(a0) * 0.5), Vector3(cos(a1) * 0.5, 0.0, sin(a1) * 0.5), Vector3(cos(a1) * 0.465, 0.0, sin(a1) * 0.465))
 	return _finish_mesh()
 func _make_drop_mesh() -> ArrayMesh:
 	_verts = PackedVector3Array(); _normals = PackedVector3Array()

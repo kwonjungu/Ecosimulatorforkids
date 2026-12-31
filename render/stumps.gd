@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Grid := preload("res://core/grid.gd")
 const MAX_STUMPS := 24
 const SIDES := 10
 const HEIGHT := 0.35
@@ -98,3 +99,26 @@ static func _chip_mesh(rng: RandomNumberGenerator) -> ArrayMesh:
 	var mesh := st.commit()
 	mesh.surface_set_material(0, _material(Color(0.68, 0.5, 0.28)))
 	return mesh
+
+
+# 저장에는 자리만 남긴다. 모양의 씨는 자리의 칸 번호다
+static func pack(parent: Node) -> Array:
+	var out: Array = []
+	var root: Node = parent.get_node_or_null("Stumps") if parent != null else null
+	if root != null:
+		for stump: Node in root.get_children():
+			var at: Vector3 = (stump as Node3D).position
+			out.append([at.x, at.y, at.z])
+	return out
+
+
+static func restore(parent: Node3D, list: Variant) -> void:
+	var old: Node = parent.get_node_or_null("Stumps")
+	if old != null:
+		old.free()
+	if not (list is Array):
+		return
+	for row: Variant in list:
+		if row is Array and (row as Array).size() == 3:
+			var at := Vector3(float(row[0]), float(row[1]), float(row[2]))
+			add(parent, at, Grid.cell_id(Grid.world_to_cell(Vector2(at.x, at.z))))

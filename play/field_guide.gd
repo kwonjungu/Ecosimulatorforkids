@@ -29,7 +29,19 @@ func pages(entries: Dictionary, data: Dictionary, minute: int, sketches: Diction
 				continue
 			plants_by_id[plant_id] = plant_row
 	var hour: float = float(posmod(minute, 1440)) / 60.0
-	for id in entries.keys():
+	var ids: Array = entries.keys()
+	ids.reverse()
+	var times: Dictionary = {}
+	for key in ids:
+		var record: Variant = entries[key]
+		times[key] = int(record.get("last_minute", 0)) if record is Dictionary else 0
+	var ordered: Array = []
+	for key in ids:
+		var index: int = 0
+		while index < ordered.size() and times[ordered[index]] >= times[key]:
+			index += 1
+		ordered.insert(index, key)
+	for id in ordered:
 		if not animals_by_id.has(id):
 			continue
 		var animal: Dictionary = animals_by_id[id]

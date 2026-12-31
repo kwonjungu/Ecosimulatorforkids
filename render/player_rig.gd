@@ -17,6 +17,7 @@ const JOG_RUN_SPEED: float = 4.4
 const GAIT_MARGIN: float = 0.3
 const REQUIRED_CLIPS: Array[String] = ["idle", "walk", "run", "gather"]
 const FOOT_BONES: Array[String] = ["foot1", "foot-1"]
+const LAYER_BONES: Array[String] = ["neck", "head", "shoulder1", "shoulder-1", "eye1", "eye-1"]
 
 var _rigs: Array[Node3D] = []
 var _skeletons: Array[Skeleton3D] = []
@@ -31,15 +32,48 @@ const PORTRAIT_MAP = preload("res://render/portrait_map.gd")
 const PORTRAIT_SHAPE = preload("res://render/portrait_shape.gd")
 
 const COAT_DETAIL = preload("res://render/coat_detail.gd")
+const COAT_DETAIL_MAX: int = 2048  # 이보다 큰 외투 그림에는 덧칠하지 않는다
 
 const HELD_ITEM_SCRIPT = preload("res://render/held_item.gd")
 
+const FOOT_PLANT = preload("res://render/foot_plant.gd")
+var _plant: RefCounted = FOOT_PLANT.new()
+var _wade: RefCounted = preload("res://render/wade_arms.gd").new()
+
+# 손 몸짓: main 의 action_view 를 읽어 클립을 틀고, 대상 쪽으로 돌고, ActionPose 를 얹는다
+const ACTION_POSE := preload("res://render/action_pose.gd")
+const ACTION_CLIPS: Dictionary = {"pick_low": "gather", "pick_high": "gather", "plant": "gather", "drink": "gather", "craft": "gather", "chop": "gather", "inspect": "look"}
+const ACTION_TURN_SEC := 0.2
+# 쭈그리기 동작(forge/player/build_moves_crouch.py). 살피기와 줍기 클립은 시간 0..1 이 동작의 진행도다
+const MOVES_PATH := "res://assets/models/player_moves_crouch.glb"
+const MOVE_ACTION_CLIPS: Dictionary = {"inspect": "inspect_kneel", "pick_low": "pick_ground", "pick_high": "pick_waist", "drink": "drink_kneel"}
+const KNEEL_CLIPS: Array[String] = ["inspect_kneel", "pick_ground", "drink_kneel"]  # 자세가 클립에 다 있어 손 뻗기는 어깨와 팔, 고개만 쓴다
+const SNEAK_WALK_STRIDE: float = 0.492
+const FISH_HAND := Vector3(0.12, 0.85, 0.5)  # 낚시: 앞으로 내민 손(뼈대 좌표, 앞은 +z)
+var _pose: RefCounted = null
+var _action: Dictionary = {}
+var _fishing: bool = false
+var _turn_yaw: float = 0.0
+var _turn_to: float = 0.0
+var _turn_span: float = 0.0
+var _turn_target: Variant = null
+
 var _held_items: Array[Node3D] = []
+
+const SWIM_PATH: String = "res://assets/models/player_moves_swim.glb"
+
+const SWIM_LIFT: Dictionary = {"swim_idle": -0.08, "swim_breast": 0.26, "swim_crawl": 0.42}  # 물낯(발 자리 + 1.3)에 머리와 어깨, 배낭 반이 나오게
+
+const SWIM_TILT: float = 7.0  # 평영은 머리 쪽이 높게 기운다(도). 엉덩이와 다리는 물에 잠긴다
+var _swim_tilt: float = 0.0
+const SWIM_PACE: Dictionary = {"swim_breast": 0.9, "swim_crawl": 1.3}
 
 func setup(lod0: Variant, lod1: Variant = null) -> Dictionary:
 	if not _rigs.is_empty() or not _make_rig(lod0):
 		return {"ok": false}
 	_make_rig(lod1)
+	add_moves(preload("res://core/game_data.gd")._asset(MOVES_PATH))
+	add_moves(preload("res://core/game_data.gd")._asset(SWIM_PATH))
 	for skeleton_value: Skeleton3D in _skeletons:
 		if skeleton_value == null or skeleton_value.find_bone("hand1") < 0 or skeleton_value.find_bone("pack") < 0:
 			continue
@@ -55,10 +89,33 @@ func setup(lod0: Variant, lod1: Variant = null) -> Dictionary:
 	_apply_visibility(0)
 	return {"ok": true}
 
+## 동작만 담은 장면의 클립을 모든 몸의 재생기에 더한다. 뼈대가 같은 자리(Armature/Skeleton3D)에 있어야 한다
+
+func add_moves(source: Variant) -> int:
+	if not (source is PackedScene) or _rigs.is_empty():
+		return 0
+	var scene: Node = (source as PackedScene).instantiate()
+	var found: Array = scene.find_children("*", "AnimationPlayer", true, false)
+	var added: int = 0
+	if not found.is_empty():
+		var from: AnimationPlayer = found[0]
+		for rig: Node3D in _rigs:
+			var library: AnimationLibrary = _player_of(rig).get_animation_library("")
+			for clip: StringName in from.get_animation_list():
+				if library.has_animation(clip):
+					continue
+				var copy: Animation = from.get_animation(clip).duplicate()
+				copy.loop_mode = Animation.LOOP_LINEAR if String(clip).begins_with("crouch") or String(clip).begins_with("swim") else Animation.LOOP_NONE
+				library.add_animation(clip, copy)
+				added += 1
+	scene.free()
+	return added
+
 func tick(speed: float, delta: float, normal: Vector3, distance: float, inspect: bool) -> Dictionary:
 	if _rigs.is_empty() or speed < 0.0 or delta < 0.0 or distance < 0.0:
 		return {"ok": false}
 	var lod: int = 1 if distance >= LOD_DISTANCE and _rigs.size() > 1 else 0
+	_read_action()
 	var clip: String = _select_clip(speed, delta, inspect)
 	var selected: Node3D = _rigs[lod]
 	var stride_speed: float = 0.0
@@ -70,13 +127,40 @@ func tick(speed: float, delta: float, normal: Vector3, distance: float, inspect:
 		stride_speed = JOG_STRIDE
 	elif clip == "run":
 		stride_speed = JOG_RUN_STRIDE if _has_jog() else RUN_STRIDE
+	elif clip == "crouch_walk":
+		stride_speed = SNEAK_WALK_STRIDE
+	stride_speed *= _plant.stride
+	if SWIM_PACE.has(clip):
+		stride_speed = SWIM_PACE[clip]
+	position.y = move_toward(position.y, float(SWIM_LIFT.get(clip, 0.0)), delta * 1.2)
+	_swim_tilt = move_toward(_swim_tilt, SWIM_TILT if clip == "swim_breast" else 0.0, delta * 30.0)
+	if _pose != null and _pose.has_method("restore"):
+		_pose.restore()
+	_wade.restore()
+	_plant.restore()  # 지난 프레임의 발, 기울임 고침을 되돌린 뒤 동작을 튼다
 	_preserve_phase(selected, clip, lod)
+	for name: String in LAYER_BONES:  # 매 프레임 원래 자세에서: 동작에 트랙이 없는 뼈를 되돌린 뒤 동작 -> 골반·발 -> 팔·손 -> (MainMotion) 몸통 -> 목·머리
+		var bone: int = _skeletons[lod].find_bone(name)
+		if bone >= 0:
+			_skeletons[lod].reset_bone_pose(bone)
 	var result: Variant = selected.call("tick", clip, speed, stride_speed, 0.0, delta)
 	if not (result is Dictionary) or not bool(result.get("ok", false)):
 		return {"ok": false}
 	var player: AnimationPlayer = _player_of(selected)
+	if not _action.is_empty() and clip == MOVE_ACTION_CLIPS.get(_action["kind"], ""):
+		player.seek(clampf(float(_action["phase"]), 0.0, 1.0) * player.get_animation(clip).length, true)
 	_apply_visibility(lod)
-	_align_to_ground(selected, _skeletons[lod], normal, clip)
+	_turn_to_action(delta)
+	var body: CharacterBody3D = _body()
+	# 사람은 비탈에서도 곧게 선다. 땅에 맞추는 것은 foot_plant가 발마다 한다
+	_align_to_ground(selected, _skeletons[lod], normal if body == null else Vector3.UP, clip)
+	var afloat: bool = SWIM_LIFT.has(clip)
+	if lod == 0 and body != null and not afloat:
+		_plant.apply(_skeletons[lod], body, delta, body.is_on_floor())
+	if lod == 0 and body != null:
+		_wade.hold(_skeletons[lod], float(body.get_meta("wade_depth", 0.0)) if _action.is_empty() and not afloat else 0.0, delta, speed)
+	if lod == 0 and not _action.is_empty():
+		_apply_action(_skeletons[lod])
 	for held: Node3D in _held_items:
 		if is_instance_valid(held):
 			held.call("tick", delta)
@@ -85,16 +169,29 @@ func tick(speed: float, delta: float, normal: Vector3, distance: float, inspect:
 	return {"ok": true, "clip": clip, "lod": lod, "rate": player.speed_scale}
 
 func _select_clip(speed: float, delta: float, inspect: bool) -> String:
+	var swimmer: CharacterBody3D = _body()
+	if swimmer != null and swimmer.get("swimming") == true and _player_of(_rigs[0]).has_animation("swim_idle"):
+		_last_clip = "swim_idle" if speed < 0.15 else ("swim_crawl" if speed > 1.1 else "swim_breast")
+		return _last_clip
 	var started: bool = inspect and not _inspect_prev
 	_inspect_prev = inspect
+	if not _action.is_empty():
+		_gather_remaining = 0.0
+		var wanted: String = ACTION_CLIPS[_action["kind"]]
+		var player: AnimationPlayer = _player_of(_rigs[0])
+		var moved: String = MOVE_ACTION_CLIPS.get(_action["kind"], "")
+		if moved != "" and not _fishing and player != null and player.has_animation(moved):
+			_last_clip = moved
+			return moved
+		_last_clip = wanted if player == null or player.has_animation(wanted) else "gather"
+		return _last_clip
+	var visual: Node = get_parent()
+	if visual != null and bool(visual.get_meta("sneak", false)) and _player_of(_rigs[0]).has_animation("crouch_walk"):
+		_gather_remaining = 0.0
+		_last_clip = "crouch_walk" if speed > IDLE_MAX_SPEED else "crouch_idle"
+		return _last_clip
 	if speed > IDLE_MAX_SPEED:
-		var body: CharacterBody3D = null
-		var ancestor: Node = get_parent()
-		while ancestor != null and body == null:
-			if ancestor is CharacterBody3D:
-				body = ancestor as CharacterBody3D
-			else:
-				ancestor = ancestor.get_parent()
+		var body: CharacterBody3D = _body()
 		if body != null and body.velocity.y < -2.0 and not body.is_on_floor():
 			_gather_remaining = 0.0
 			_last_clip = "idle"
@@ -125,8 +222,66 @@ func _select_clip(speed: float, delta: float, inspect: bool) -> String:
 		_gather_remaining = maxf(0.0, _gather_remaining - delta)
 		_last_clip = "gather"
 		return "gather"
+	for rig: Node3D in _rigs:  # motion_look은 재생기를 직접 만지지 않고 여기에 부탁한다
+		if rig.visible and rig.get_meta("look_wanted", false) and _player_of(rig) != null and _player_of(rig).has_animation("look"):
+			_last_clip = "look"
+			return "look"
 	_last_clip = "idle"
 	return "idle"
+
+## 진행 중인 동작(모르는 종류는 빼고). 없으면 빈 사전
+
+func _read_action() -> void:
+	_action = {}
+	_fishing = false
+	var at: Node = get_parent()
+	while at != null and not at.has_meta("action_view"):
+		at = at.get_parent()
+	if at == null:
+		return
+	var view: Variant = at.get_meta("action_view")
+	if view is Dictionary and bool(view.get("active", false)) and ACTION_CLIPS.has(view.get("kind", "")):
+		_action = view
+		_fishing = view["kind"] == "pick_low" and bool(at.get_meta("fish_first", false))
+
+func _turn_to_action(delta: float) -> void:
+	var target: Variant = _action.get("target", null)
+	if not (target is Vector3) or not is_inside_tree():
+		target = null
+	if target != _turn_target:  # 대상이 바뀔 때 한 번 잰다. 돌아올 때도 0.2초
+		_turn_target = target
+		_turn_to = 0.0
+		if target != null:
+			var to: Vector3 = to_local(target)
+			to.y = 0.0
+			var front: Vector3 = Vector3.BACK if _skeletons[0].find_bone("pack") < 0 else Vector3.FORWARD
+			_turn_to = front.signed_angle_to(to.normalized(), Vector3.UP) if to.length() > 0.05 else 0.0
+		_turn_span = absf(_turn_to - _turn_yaw)
+	_turn_yaw = move_toward(_turn_yaw, _turn_to, _turn_span * delta / (ACTION_TURN_SEC if _turn_target != null else ACTION_TURN_SEC * 0.5))
+
+func _apply_action(skeleton: Skeleton3D) -> void:
+	var target: Variant = _action.get("target", null)
+	if not (target is Vector3) or not skeleton.is_inside_tree():
+		return
+	if _pose == null:
+		_pose = ACTION_POSE.new()
+		_pose.set("full_body", true)
+	var local: Vector3 = FISH_HAND if _fishing else skeleton.global_transform.affine_inverse() * (target as Vector3)
+	var phase: float = float(_action["phase"])
+	if _action["kind"] == "chop":  # 대상 칸이 멀어도 몸 앞에서 휘두른다: 0.35 까지 머리 위로 들고, 닿는 때까지 내려친다
+		var front := Vector3.BACK  # 뼈대 좌표의 앞(+z)
+		var raised: Vector3 = skeleton.get_bone_global_rest(skeleton.find_bone("upper1")).origin + Vector3(0.0, 0.42, -0.05)
+		local = raised.lerp(front * 0.45 + Vector3.UP * 0.9, smoothstep(0.35, 0.55, phase))
+	_pose.set("posed", KNEEL_CLIPS.has(_last_clip))
+	_pose.apply(skeleton, String(_action["kind"]), phase, local)
+
+func _body() -> CharacterBody3D:
+	var ancestor: Node = get_parent()
+	while ancestor != null:
+		if ancestor is CharacterBody3D:
+			return ancestor as CharacterBody3D
+		ancestor = ancestor.get_parent()
+	return null
 
 # 몸이 보는 쪽과 반대로 움직이면 뒤로 걷는 동작
 func _backing(body: CharacterBody3D) -> bool:
@@ -233,9 +388,25 @@ func _align_to_ground(rig: Node3D, skeleton: Skeleton3D, normal: Vector3, clip: 
 	rig.basis = Basis(Quaternion(Vector3.UP, up_axis))
 	if skeleton.find_bone("pack") >= 0:
 		rig.basis = rig.basis * Basis(Quaternion(Vector3.UP, PI))
+	if _turn_yaw != 0.0:
+		rig.basis = Basis(Vector3.UP, _turn_yaw) * rig.basis
 	_apply_foot_offset(rig, skeleton, clip)
 
 func _apply_foot_offset(rig: Node3D, skeleton: Skeleton3D, clip: String) -> void:
+	if SWIM_LIFT.has(clip):  # 누운 몸의 발을 땅에 맞추면 1m 가까이 가라앉는다
+		rig.position = Vector3.ZERO
+		var pelvis: int = skeleton.find_bone("pelvis")
+		var head: int = skeleton.find_bone("head")
+		if _swim_tilt > 0.0 and pelvis >= 0 and head >= 0:  # 골반은 제자리에 두고 머리 쪽만 든다
+			var hip: Vector3 = skeleton.get_bone_global_pose(pelvis).origin
+			var ahead: Vector3 = rig.basis * (skeleton.get_bone_global_pose(head).origin - hip)
+			var side: Vector3 = Vector3(ahead.x, 0.0, ahead.z).cross(Vector3.UP)
+			if side.length() > 0.01:
+				var around: Vector3 = rig.basis * hip
+				var tilt := Basis(side.normalized(), deg_to_rad(_swim_tilt))
+				rig.basis = tilt * rig.basis
+				rig.position = around - tilt * around
+		return
 	var lowest_y: float = INF
 	for bone_name: String in FOOT_BONES:
 		var index: int = skeleton.find_bone(bone_name)
@@ -269,6 +440,8 @@ func _finish_portrait(root: Node3D) -> Dictionary:
 		var standard: StandardMaterial3D = mesh_instance.get_active_material(0) as StandardMaterial3D
 		if standard == null or standard.albedo_texture == null:
 			continue
+		if mesh_instance.name == "Player" and standard.albedo_texture.get_width() > COAT_DETAIL_MAX:
+			continue  # 큰 그림에는 바늘땀과 깃이 이미 그려져 있다. 덧칠하면 압축이 풀린 그림이 하나 더 올라간다
 		var source_image: Image = standard.albedo_texture.get_image()
 		if source_image == null or source_image.is_empty():
 			continue

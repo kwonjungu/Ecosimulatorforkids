@@ -4,6 +4,7 @@ extends RefCounted
 const SCATTER_VIEW_SCRIPT = preload("res://render/scatter_view.gd")
 const GameData = preload("res://core/game_data.gd")
 const Grid = preload("res://core/grid.gd")
+const Footprints = preload("res://world/footprints.gd")
 
 func update(host: Variant, delta: float) -> Dictionary:
 	if host == null or not (host is Object):
@@ -51,34 +52,46 @@ func update(host: Variant, delta: float) -> Dictionary:
 		root = Node3D.new()
 		root.name = "ScatterRoot"
 		host.add_child(root)
-	var keep_out: Array[Rect2] = []
-	_add_view_keep_out(host, keep_out)
+	var keep_out: Array[Rect2] = _keep_out(host, world, pxz)
+	var budget_ms: float = 25.0 if first_call else 3.0
+	var result: Variant = view.update(root, world, pxz, assets, 7, keep_out, budget_ms)
+	if result is Dictionary:
+		return result
+	return {"ok": false}
+
+## 비울 곳. 까닭이 되는 값이 그대로면 앞에서 만든 것을 그대로 쓴다(매 프레임 백 개 넘는 네모를 다시 모으지 않는다)
+func _keep_out(host: Variant, world: Variant, pxz: Vector2) -> Array[Rect2]:
 	# 시작 자리 1.5m에는 아무것도 놓지 않는다(주인공 몸을 뚫는다)
 	if not host.has_meta("start_xz") and host.get("_sim") != null:
 		host.set_meta("start_xz", pxz)
+	var homestead: Variant = host.get_meta("homestead_keep_out") if host.has_meta("homestead_keep_out") else null
+	var trails: Variant = host.get_meta("landmark_trails_keep_out") if host.has_meta("landmark_trails_keep_out") else null
+	var keep_out: Array[Rect2] = []
+	_add_view_keep_out(host, keep_out)
+	var marks: Variant = _world_data(world).get("landmarks", {})
+	var seen: Array = [keep_out.duplicate(), host.get_meta("start_xz") if host.has_meta("start_xz") else null, homestead.size() if homestead is Array else -1, trails.size() if trails is Array else -1, (marks.get("landmarks", {}) as Dictionary).duplicate() if marks is Dictionary and marks.get("landmarks") is Dictionary else {}]
+	var kept: Variant = host.get_meta("scatter_keep_out") if host.has_meta("scatter_keep_out") else null
+	if kept is Array and kept[0] == seen and is_same(kept[2], homestead) and is_same(kept[3], trails):
+		return kept[1]
 	if host.has_meta("start_xz"):
 		keep_out.append(Rect2((host.get_meta("start_xz") as Vector2) - Vector2(1.5, 1.5), Vector2(3.0, 3.0)))
 	var settle: Dictionary = _settlement_center(world)
 	if bool(settle.get("found", false)):
 		var scenter: Vector2 = settle["center"]
 		keep_out.append(Rect2(scenter - Vector2(8.0, 8.0), Vector2(16.0, 16.0)))
-	if host.has_meta("homestead_keep_out"):
-		var homestead: Variant = host.get_meta("homestead_keep_out")
-		if homestead is Array:
-			for rect: Variant in homestead:
-				if rect is Rect2:
-					keep_out.append(rect)
-	var trails: Variant = host.get_meta("landmark_trails_keep_out", [])
+	if homestead is Array:
+		for rect: Variant in homestead:
+			if rect is Rect2:
+				keep_out.append(rect)
 	if trails is Array:
 		for rect: Variant in trails:
 			if rect is Rect2:
 				keep_out.append(rect)
 	_add_facility_keep_out(world, keep_out)
-	var budget_ms: float = 25.0 if first_call else 3.0
-	var result: Variant = view.update(root, world, pxz, assets, 7, keep_out, budget_ms)
-	if result is Dictionary:
-		return result
-	return {"ok": false}
+	if host is Node:  # 부두, 다리, 데크는 길게 뻗어 칸 둘레 네모를 벗어난다
+		keep_out.append_array(Footprints.strips(Footprints.of(host as Node)))
+	host.set_meta("scatter_keep_out", [seen, keep_out, homestead, trails])
+	return keep_out
 
 func _add_view_keep_out(host: Variant, keep_out: Array[Rect2]) -> void:
 	if not host.has_meta("view_stage") or not host.has_meta("view_center"):

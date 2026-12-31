@@ -123,6 +123,7 @@ func _build() -> void:
 		_make("Label_" + action, ACTION_NAMES[i], Vector2(660.0 * s, y), Vector2(170.0 * s, h), 20.0 * s, false, false)
 		_make("Value_" + action, "", Vector2(836.0 * s, y), Vector2(170.0 * s, h), 20.0 * s, false, true)
 		_make("Bind_" + action, "바꾸기", Vector2(1120.0 * s, y), Vector2(120.0 * s, h), 20.0 * s, true, false)
+	_make("Label_crouch", "살금살금   Ctrl (누르는 동안)", Vector2(660.0 * s, 678.0 * s), Vector2(420.0 * s, 26.0 * s), 18.0 * s, false, false)  # 바꿀 수 없는 고정 키
 func _place(control: Control, node_name: String, pos: Vector2, sz: Vector2) -> void:
 	control.name = node_name
 	control.set_anchors_preset(Control.PRESET_TOP_LEFT)

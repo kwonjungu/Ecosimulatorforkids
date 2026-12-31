@@ -38,6 +38,7 @@ const TitleScreen := preload("res://ui/title.gd")
 const SettingsHost := preload("res://ui/settings_host.gd")
 const SettingsPanel := preload("res://ui/settings_panel.gd")
 const PauseMenu := preload("res://ui/pause_menu.gd")
+const MainKeys := preload("res://scenes/main_keys.gd")
 func _ready() -> void:
 	if not has_meta("boot_built"): start_game()  # 있으면 scenes/main_boot.gd가 이미 지었다
 	if _wants_title():
@@ -46,11 +47,16 @@ func _ready() -> void:
 func _headless() -> bool:
 	return DisplayServer.get_name() == "headless"
 func _p(key: Key) -> bool:
-	return Input.is_physical_key_pressed(key)
+	return MainKeys.down(self, key)
+func _wade(xz: Vector2, minute: int, weather: Dictionary) -> Dictionary:
+	return _world.wade_water_at(xz, minute, weather) if _world.has_method("wade_water_at") else _world.water_at(xz, minute, weather)
 func _current_minute() -> int:
 	if _sim.has_method("get_total_minutes"):
-		return int(_sim.get_total_minutes()) % 1440
+		var total: int = int(_sim.get_total_minutes())
+		preload("res://world/water.gd").day_start = total - total % 1440
+		return total % 1440
 	return int(_sim.get_state_view().get("minute_of_day", 0))
+
 func start_game(seed_value: int = 2026) -> Dictionary:
 	_data = GameData.load_data()
 	_world = WorldBuilder.new()
@@ -87,6 +93,7 @@ func start_game(seed_value: int = 2026) -> Dictionary:
 	_world.attach(terrain_root, water_root, settlement_root)
 	var scenery: Dictionary = get_meta("scenery_assets") if has_meta("scenery_assets") else GameData.scenery_assets()
 	if not scenery.is_empty(): set_meta("scenery_assets", scenery); _world.set("_talus_assets", scenery)  # 돌무더기도 같은 것을 쓴다
+	_sim.set_minute(390)  # 첫 물 조각과 날씨를 굽기 전에 시작 시각으로 (00:00 조수로 구웠다가 튀지 않게)
 	var minute: int = _current_minute()
 	var weather: Dictionary = _sim.get_weather()
 	var attempts: int = 0
@@ -119,9 +126,9 @@ func start_game(seed_value: int = 2026) -> Dictionary:
 	_make_lights()
 	_supply_assets()
 	_make_player(spawn)
-	_update_cabin_camera()
 	_setup_effects(seed_value)
 	_setup_settings()
+	_update_cabin_camera()  # 반사가 저장된 화질 단계를 보고 만들어지게 설정 뒤에
 	_setup_homestead(seed_value)
 	set_meta("player_action", preload("res://play/player_action.gd").new())
 	set_meta("action_view", {"active": false, "kind": "", "phase": 0.0, "contact": false, "target": Vector3.ZERO, "payload": {}, "cancelled": false})
@@ -134,9 +141,8 @@ func start_game(seed_value: int = 2026) -> Dictionary:
 func _make_environment() -> void:
 	preload("res://scenes/main_sky.gd").new()._make_environment(self)
 func _make_lights() -> void:
-	if _sim != null:
-		_sim.set_minute(390)
 	preload("res://scenes/main_sky.gd").new()._make_lights(self)
+
 func _make_player(spawn: Vector3) -> void:
 	_player = PlayerScene.instantiate() as CharacterBody3D
 	_player.position = spawn
@@ -166,6 +172,7 @@ func _make_hud() -> void:
 	_hud = HudScene.instantiate() as CanvasLayer
 	add_child(_hud)
 	_hud.craft_requested.connect(_on_craft_requested)
+	_hud.panel_toggled.connect(preload("res://scenes/main_panels.gd").hud_button.bind(self))
 	preload("res://scenes/main_panels.gd").new().add_pause_menu(self)
 
 func _on_craft_requested(id: String) -> void:
@@ -173,7 +180,7 @@ func _on_craft_requested(id: String) -> void:
 func _process(delta: float) -> void:
 	if _sim == null or _player == null:
 		return
-	_update_cabin_camera()
+	_update_cabin_camera(); MainKeys.sync_mouse(self)
 	var settings_open_now: bool = has_meta("settings_open") and bool(get_meta("settings_open"))
 	if not settings_open_now:
 		_time_sec += delta
@@ -198,7 +205,7 @@ func _process(delta: float) -> void:
 	_world.update_stream(xz, _current_minute(), _sim.get_weather(), 1)
 	_world.update_water_params(_current_minute(), _sim.get_weather(), Vector2(1.0, 0.3), null, 0.0, _time_sec)
 	_world.update_structures(float(_current_minute()) / 1440.0 * 24.0, _time_sec)
-	_update_view(delta); preload("res://render/player_tracks.gd").new().update(self, delta)
+	_update_view(delta); preload("res://render/bush_field.gd").new().follow(self); preload("res://render/player_tracks.gd").new().update(self, delta)
 	var butterflies_v: Variant = get_meta("butterflies") if has_meta("butterflies") else null
 	if not (butterflies_v is Object) or not is_instance_valid(butterflies_v) or not (butterflies_v as Object).has_method("update"):
 		butterflies_v = preload("res://render/butterflies.gd").new()
@@ -237,9 +244,11 @@ func _process(delta: float) -> void:
 		_hud_timer = 0.0
 		_refresh_hud()
 	_update_prompt(delta)
+
 func _physics_process(_delta: float) -> void:
 	if _player == null or _sim == null:
 		return
+	var action_view: Dictionary = preload("res://scenes/main_actions.gd").new().update(self, _delta)  # 자국으로 걷기가 주행 방향을 바꾸므로 입력보다 먼저
 	var dir: Vector2 = Vector2.ZERO
 	var sprint: bool = false
 	var yaw: float = _yaw
@@ -250,55 +259,36 @@ func _physics_process(_delta: float) -> void:
 	else:
 		var x_move: float = (1.0 if _p(KEY_D) or _p(KEY_RIGHT) else 0.0) - (1.0 if _p(KEY_A) or _p(KEY_LEFT) else 0.0)
 		var y_move: float = (1.0 if _p(KEY_W) or _p(KEY_UP) else 0.0) - (1.0 if _p(KEY_S) or _p(KEY_DOWN) else 0.0)
-		dir = Vector2(x_move, y_move)
+		dir = MainKeys.move(self, Vector2(x_move, y_move), _delta)
 		if dir.length() > 1.0:
 			dir = dir.normalized()
 		sprint = _p(KEY_SHIFT)
-	var notebook_open: bool = false
-	if has_meta("notebook_panel"):
-		var panel_value: Variant = get_meta("notebook_panel")
-		if panel_value is Control and is_instance_valid(panel_value) and (panel_value as Control).visible:
-			notebook_open = true
-	if notebook_open:
+	if preload("res://scenes/main_panels.gd").window_open(self):  # 창이 열려 있으면 걷지 않는다
 		dir = Vector2.ZERO
 		sprint = false
-	var settings_open: bool = has_meta("settings_open") and bool(get_meta("settings_open"))
-	if settings_open:
-		dir = Vector2.ZERO
-		sprint = false
-	var action_view: Dictionary = preload("res://scenes/main_actions.gd").new().update(self, _delta)
 	if bool(action_view.get("active", false)):
 		dir = Vector2.ZERO
 		sprint = false
+	var push: Vector2 = dir  # 앞을 보는 거리는 뒤로 걷기로 줄이기 전 입력으로 잰다
 	dir *= preload("res://scenes/main_back.gd").pace(_player.get_node_or_null("PlayerVisual") as Node3D, dir, _player.compute_move_direction(dir, yaw), sprint, _delta)
 	var minute: int = _current_minute()
 	var weather: Dictionary = _sim.get_weather()
-	var here: Dictionary = _world.water_at(Vector2(_player.position.x, _player.position.z), minute, weather)
+	var here: Dictionary = _wade(Vector2(_player.position.x, _player.position.z), minute, weather)
 	var cur_depth: float = float(here.get("depth", 0.0))
 	var ahead_depth: float = 0.0
+	var decks := preload("res://scenes/main_deck.gd")  # 잔교, 다리, 습지 데크 위는 물이 아니다
+	var on_deck: bool = decks.surface(self, _player.position, here) != ""
+	if on_deck:
+		cur_depth = 0.0
 	if dir.length() > 0.01:
-		var move: Vector3 = _player.compute_move_direction(dir, yaw)
+		var move: Vector3 = _player.compute_move_direction(push, yaw)
 		var ahead: Vector2 = Vector2(_player.position.x + move.x * 1.2, _player.position.z + move.z * 1.2)
-		ahead_depth = float((_world.water_at(ahead, minute, weather) as Dictionary).get("depth", 0.0))
-	var dock: Node3D = get_node_or_null("SettlementRoot/LM_dock") as Node3D
-	if dock != null and dock.has_meta("dock_plan"):
-		var plan_value: Variant = dock.get_meta("dock_plan")
-		if plan_value is Dictionary:
-			var plan: Dictionary = plan_value as Dictionary
-			if plan.has("deck_y") and plan.has("width_m") and plan.has("length_m"):
-				var feet: Vector3 = _player.position
-				var deck_y: float = float(plan["deck_y"])
-				if feet.y >= deck_y - 0.6:
-					var inverse: Transform3D = dock.transform.affine_inverse()
-					var half: float = float(plan["width_m"]) * 0.5
-					var length: float = float(plan["length_m"])
-					var local: Vector3 = inverse * feet
-					if absf(local.x) <= half and local.z >= 0.0 and local.z <= length:
-						cur_depth = 0.0
-					if dir.length() > 0.01:
-						var step: Vector3 = inverse * (feet + _player.compute_move_direction(dir, yaw) * 1.2)
-						if absf(step.x) <= half and step.z >= 0.0 and step.z <= length:
-							ahead_depth = 0.0
+		var there: Dictionary = _wade(ahead, minute, weather)
+		ahead_depth = 0.0 if decks.surface(self, _player.position + move * 1.2, there, 1.3, on_deck) != "" else float(there.get("depth", 0.0))
+		if not on_deck and ahead_depth > 0.6:
+			var way: Dictionary = preload("res://scenes/main_water_edge.gd").steer(self, push, yaw, cur_depth, ahead_depth, minute, weather, _delta)
+			dir = dir.rotated(way["turn"]) * float(way["pace"])
+			ahead_depth = way["depth"]
 	_player.set_input(dir, sprint, yaw, cur_depth, ahead_depth)
 	preload("res://scenes/main_rain_traces.gd").new().record(self)
 	preload("res://play/idle_hint_clock.gd").new().tick(self, _delta)
@@ -321,11 +311,11 @@ func _input(event: InputEvent) -> void:
 		apply_mouse_look(motion.relative)
 	elif event is InputEventMouseButton:
 		var button: InputEventMouseButton = event as InputEventMouseButton
-		if button.button_index == MOUSE_BUTTON_LEFT and button.pressed and not _headless() and not bool(get_meta("settings_open", false)):
+		if button.button_index == MOUSE_BUTTON_LEFT and button.pressed and not _headless() and not preload("res://scenes/main_panels.gd").window_open(self):
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	elif event is InputEventKey:
-		var key: InputEventKey = event as InputEventKey
-		if key.pressed and not key.echo:
+	elif event is InputEventKey or event is InputEventJoypadButton:
+		var key: InputEventKey = MainKeys.canon(self, event)
+		if key != null and key.pressed and not key.echo:
 			if key.keycode == KEY_ESCAPE:
 				var notebook_open: bool = false
 				if has_meta("notebook_panel"):
@@ -339,6 +329,8 @@ func _input(event: InputEvent) -> void:
 				return
 			if bool(get_meta("settings_open", false)):
 				return
+			if key.keycode in [KEY_E, KEY_F, KEY_G] and preload("res://scenes/main_panels.gd").window_open(self):
+				return  # 창이 열려 있으면 새 동작을 시작하지 않는다
 			if key.keycode == KEY_E:
 				var drink: Dictionary = _drink_target()
 				if bool(drink.get("ok", false)):
@@ -370,13 +362,14 @@ func _input(event: InputEvent) -> void:
 					var ground_f: float = float(_world.height_at(Vector2(_player.position.x, _player.position.z))) if _world != null else _player.position.y
 					var target_f: Vector3 = Vector3(_player.position.x, ground_f + 0.10, _player.position.z)
 					preload("res://scenes/main_actions.gd").new().begin(self, "inspect", target_f, {})
-			elif key.keycode == KEY_G: preload("res://play/farm_actions.gd").new().act(self)
+			elif key.keycode == KEY_G:
+				if not preload("res://scenes/main_actions.gd").new().sip_beside_fishing(self): preload("res://play/farm_actions.gd").new().act(self)
 			elif key.keycode == KEY_F5:
 				save_game()
 			elif key.keycode == KEY_F9:
 				load_game()
 
-func _drink_target() -> Dictionary:
+func _drink_target(peek: bool = false) -> Dictionary:  # peek: 안내문과 G용. 낚시 예정을 건드리지 않는다
 	if _player == null or _sim == null or _world == null:
 		return {"ok": false}
 	var p: Vector3 = _player.position
@@ -387,14 +380,19 @@ func _drink_target() -> Dictionary:
 		return {"ok": false}
 	f = f.normalized()
 	var ahead: Vector2 = Vector2(p.x, p.z) + f * 1.5
-	var water: Dictionary = _world.water_at(ahead, _current_minute(), _sim.get_weather())
+	var water: Dictionary = _wade(ahead, _current_minute(), _sim.get_weather())
 	var kind: String = str(water.get("kind", "DRY"))
-	if kind != "LAKE" and kind != "RIVER":
+	var fishing: bool = preload("res://play/fishing_spot.gd").ready(self) if kind == "LAKE" or kind == "RIVER" else false
+	if not peek: set_meta("fish_first", fishing)
+	var netting: bool = preload("res://play/fishing_spot.gd").netting(self) if kind == "LAKE" or kind == "RIVER" else false
+	if (kind != "LAKE" and kind != "RIVER") or ((fishing or netting) and not peek):
 		return {"ok": false}
-	return {"ok": true, "target": Vector3(ahead.x, float(water.get("surface_y", p.y)), ahead.y)}
+	var sip: Dictionary = {"ok": true, "target": Vector3(ahead.x, float(water.get("surface_y", p.y)), ahead.y)}
+	if peek: sip["fishing"] = fishing; sip["netting"] = netting
+	return sip
 
 func _toggle_panel(panel_name: String, paper: Texture2D = null, sketches: Dictionary = {}) -> Dictionary:
-	return preload("res://scenes/main_panels.gd").new()._toggle_panel(self, panel_name, paper, sketches)
+	return MainKeys.free_mouse(self, preload("res://scenes/main_panels.gd").new()._toggle_panel(self, panel_name, paper, sketches))
 func _update_sky() -> void:
 	preload("res://scenes/main_sky.gd").new()._update_sky(self)
 	preload("res://render/crop_view.gd").new().update(self, _world, _sim)
@@ -408,43 +406,7 @@ func _refresh_hud() -> void:
 	_hud.update_recipes(view.get("recipes", []), view.get("craftable_map", {}), view.get("inventory_slots", []))
 	_hud.update_journal(view.get("journal_entries", {}), _names)
 	poll_hint()
-	var observations: int = 0
-	if _sim.has_method("get_journal"):
-		var journal: Variant = _sim.get_journal()
-		if journal != null and journal.has_method("get_total_observations"):
-			observations = int(journal.get_total_observations())
-	if not has_meta("notebook_seen_observations"):
-		set_meta("notebook_seen_observations", observations)
-	var seen: int = int(get_meta("notebook_seen_observations"))
-	var fresh: bool = observations > seen
-	var badge: Label = null
-	if has_meta("observation_badge"):
-		var badge_value: Variant = get_meta("observation_badge")
-		if badge_value is Label and is_instance_valid(badge_value):
-			badge = badge_value as Label
-	if fresh and badge == null:
-		badge = Label.new()
-		badge.name = "ObservationBadge"
-		badge.text = "새 관찰"
-		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		badge.clip_text = true
-		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_hud.add_child(badge)
-		set_meta("observation_badge", badge)
-	if badge != null:
-		if fresh:
-			var screen: Vector2 = Vector2(1280.0, 720.0)
-			if get_viewport() != null:
-				var vr: Vector2 = get_viewport().get_visible_rect().size
-				if vr.x > 0.0 and vr.y > 0.0 and is_finite(vr.x) and is_finite(vr.y):
-					screen = vr
-			badge.add_theme_font_size_override("font_size", clampi(int(screen.y * 0.022), 4, 16))
-			badge.size = Vector2(screen.x * 0.18, screen.y * 0.18)
-			badge.position = Vector2(screen.x * 0.76, screen.y * 0.76)
-			badge.visible = true
-		else:
-			badge.visible = false
+	preload("res://ui/sight_note.gd").badge(self, _hud)
 	preload("res://audio/nature_mood.gd").new().update(self, view, 0.25)
 func set_drive(dir: Vector2, sprint: bool, yaw: float) -> void:
 	_drive_active = true
@@ -455,7 +417,7 @@ func gather_here() -> Dictionary:
 	if _player == null or _sim == null:
 		return {"ok": false, "code": "NOTHING_HERE", "amount": 0}
 	var cell: Vector2i = Grid.world_to_cell(Vector2(_player.position.x, _player.position.z))
-	var id: int = Grid.cell_id(cell)
+	var id: int = int(get_meta("gather_cell")) if has_meta("gather_cell") else Grid.cell_id(cell)
 	var biomass: Dictionary = _sim.get_plant_biomass_map()
 	var best_id: String = ""
 	var best_amount: float = 0.0
@@ -465,10 +427,11 @@ func gather_here() -> Dictionary:
 		if amount >= 1.0 and amount > best_amount:
 			best_amount = amount
 			best_id = pair[0]
-	if best_id == "":
+	if best_id == "" or (get_meta("fish_first", false) and preload("res://play/fishing_spot.gd").ready(self)):
 		var pxz: Vector2 = Vector2(_player.position.x, _player.position.z); var inv: RefCounted = _sim.get_inventory(); var eco: RefCounted = _sim.get_ecosystem() if inv != null and inv.count_item("fishing_rod") >= 1 and _world != null else null; var activation: RefCounted = _sim.get_activation() if inv != null and inv.count_item("bug_net") >= 1 else null; var fish_id: int = -1; var fish_dist: float = 0.0; var catch_agent_id: int = -1; var catch_home_id: int = -1; var catch_dist: float = 0.0; var _hud_ok: bool = false
 		for off: Vector2i in ([Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(-1, 0), Vector2i(0, 0), Vector2i(1, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1)] if eco != null else []): var cand_cell: Vector2i = Vector2i(cell.x + off.x, cell.y + off.y); var cand_id: int = Grid.cell_id(cand_cell); var center: Vector2 = Grid.cell_center(cand_cell); var dist: float = center.distance_to(pxz); var fish_ok: bool = cand_id >= 0 and dist <= 12.0 and eco.get_cell_count(cand_id, "A04") >= 1 and float(_world.water_at(center, _current_minute(), _sim.get_weather()).get("depth", 0.0)) >= 0.3 and (fish_id < 0 or dist < fish_dist or (dist == fish_dist and cand_id < fish_id)); fish_id = cand_id if fish_ok else fish_id; fish_dist = dist if fish_ok else fish_dist
-		if fish_id >= 0: var fish_result: Dictionary = _sim.try_action({"kind": "fish", "item_id": "koi_fish", "species_id": "A04", "cell_id": fish_id, "amount": 1, "distance": fish_dist}); var fish_shown: Dictionary = fish_result.duplicate(true); fish_shown["item_id"] = "koi_fish"; _hud_ok = _hud != null and _hud.call("show_action_result", fish_shown) == null; return fish_result
+		var swim: Dictionary = preload("res://play/fishing_spot.gd").swimming(self, pxz) if eco != null else {}
+		if fish_id >= 0 or not swim.is_empty(): var fish_result: Dictionary = _sim.try_action({"kind": "fish", "item_id": "koi_fish", "species_id": "A04", "amount": 1}.merged(swim if not swim.is_empty() else {"cell_id": fish_id, "distance": fish_dist})); var fish_shown: Dictionary = fish_result.duplicate(true); fish_shown["item_id"] = "koi_fish"; _hud_ok = _hud != null and _hud.call("show_action_result", fish_shown) == null; return fish_result
 		for entry_v: Variant in (activation.get_active_agents() if activation != null else []): var entry: Dictionary = entry_v as Dictionary if entry_v is Dictionary else {}; var pos_v: Variant = entry.get("position", null); var pos: Vector2 = pos_v as Vector2 if pos_v is Vector2 else Vector2.INF; var agent_id: int = int(entry.get("agent_id", 0)); var agent_dist: float = pos.distance_to(pxz); var agent_ok: bool = entry_v is Dictionary and str(entry.get("species_id", "")) == "A02" and agent_id > 0 and not activation.is_captured(agent_id) and pos_v is Vector2 and agent_dist <= 5.0 and (catch_agent_id < 0 or agent_dist < catch_dist or (agent_dist == catch_dist and agent_id < catch_agent_id)); catch_agent_id = agent_id if agent_ok else catch_agent_id; catch_home_id = int(entry.get("home_cell_id", -1)) if agent_ok else catch_home_id; catch_dist = agent_dist if agent_ok else catch_dist
 		var catch_result: Dictionary = _sim.try_action({"kind": "catch", "item_id": "firefly", "species_id": "A02", "agent_id": catch_agent_id, "cell_id": catch_home_id, "amount": 1, "distance": catch_dist}) if catch_agent_id > 0 else {"ok": false, "code": "NOTHING_HERE", "amount": 0}; var catch_shown: Dictionary = catch_result.duplicate(true).merged({"item_id": "firefly"}, true) if catch_agent_id > 0 else catch_result; _hud_ok = _hud != null and _hud.call("show_action_result", catch_shown) == null; return catch_result
 	var item_ids: Dictionary = {"P04": "fiber", "P03": "berry", "P01": "wood", "P07": "stone"}
@@ -478,6 +441,7 @@ func gather_here() -> Dictionary:
 	shown["item_id"] = item_id
 	_hud.show_action_result(shown)
 	return result
+
 func set_minute(minute: int) -> void:
 	_sim.set_minute(minute)
 	_update_sky()
@@ -532,7 +496,7 @@ func _update_view(delta: float) -> void:
 	var scenery_minute: int = _current_minute() if _sim != null else 720
 	var scenery_weather: Dictionary = _sim.get_weather() if _sim != null else {}
 	preload("res://render/waterside_view.gd").new().update(self, _world, pxz, scenery, scenery_minute, scenery_weather)
-	preload("res://render/flora_view.gd").new().update(self, _sim, _world, pxz, _time_sec, scenery)
+	set_meta("flora_spread", true); preload("res://render/flora_view.gd").new().update(self, _sim, _world, pxz, _time_sec, scenery)
 	if grove.is_empty() and bush.is_empty() and animals.is_empty():
 		return
 	var building: bool = bool(get_meta("view_building", false))
@@ -651,7 +615,7 @@ func _close_title() -> void:
 	remove_meta("title_layer")
 	layer.visible = false
 	layer.queue_free()
-	_set_title_pause(false)
+	_set_title_pause(false); set_meta("mouse_want", true)
 func _on_title_chosen(action: String) -> void:
 	if action == "new":
 		_close_title()
@@ -691,6 +655,8 @@ func _on_title_chosen(action: String) -> void:
 			if not menu.is_connected("setting_changed", Callable(self, "set_setting")):
 				menu.connect("setting_changed", Callable(self, "set_setting"))
 			menu.call("open_menu", get_settings())
+			for dead: String in ["SaveButton", "LoadButton"]:  # 타이틀에서 저장하면 새 섬이 옛 저장을 덮는다
+				if menu.has_node(dead): (menu.get_node(dead) as Button).visible = false
 	else:
 		pass
 func _update_prompt(delta: float) -> void:
@@ -700,6 +666,7 @@ func _setup_settings() -> void:
 	var sound: RefCounted = (get_meta("sound") if has_meta("sound") else null) as RefCounted
 	host.load_saved(sound)
 	set_meta("settings_host", host)
+	set_meta("settings", host.state)
 	set_meta("shake_strength", host.shake_strength())
 	set_meta("settings_open", false)
 func get_settings() -> RefCounted:
@@ -742,8 +709,6 @@ func _toggle_settings() -> Dictionary:
 			if panel_value is Control and is_instance_valid(panel_value):
 				(panel_value as Control).visible = false
 		set_meta("settings_open", false)
-		if not _headless():
-			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		return {"ok": true, "open": false}
 	var panel: Control = null
 	if has_meta("settings_panel"):
@@ -855,7 +820,7 @@ func _grove_build(grove: Dictionary, pxz: Vector2) -> void:
 	var built: Variant = await zone_v.build_tick(new_stage, _world, pxz, grove, 7, _current_minute(), grove_tick)
 	set_meta("view_building", false)
 	if not (built is Dictionary and bool((built as Dictionary).get("ok", false))):
-		_view_clear(zone_v, null)
+		zone_v.call("clear")  # 옛 숲의 거리 단계와 동물은 그대로 둔다
 		if is_instance_valid(new_stage):
 			new_stage.free()
 		return

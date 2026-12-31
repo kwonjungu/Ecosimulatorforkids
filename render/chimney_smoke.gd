@@ -3,13 +3,16 @@ extends RefCounted
 
 const PUFFS: int = 8
 const STEP: float = 0.28
+static var _live: Array = []  # 세워 둔 연기(WeakRef)
 const CODE: String = """shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
+uniform vec2 wind_lean;
 varying float rise;
 void vertex() {
 	rise = fract(UV2.x + TIME * 0.12);
 	VERTEX.y += (rise - UV2.x) * 2.24;
 	VERTEX.x += sin(TIME * 0.7 + rise * 4.0) * 0.12 * rise;
+	VERTEX.xz += wind_lean * rise * 2.24;
 }
 void fragment() {
 	float edge = 1.0 - smoothstep(0.15, 0.5, length(UV - vec2(0.5)));
@@ -57,5 +60,38 @@ static func build(cabin: Node3D) -> Dictionary:
 	smoke.material_override = material
 	smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	smoke.custom_aabb = AABB(top - Vector3(1.0, 0.0, 1.0), Vector3(2.0, 3.5, 2.0))
+	smoke.extra_cull_margin = 7.0
 	cabin.add_child(smoke)
+	_live = _live.filter(func(w: WeakRef) -> bool: return w.get_ref() != null)
+	_live.append(weakref(smoke))
 	return {"ok": true, "puffs": PUFFS}
+
+
+## 연기를 찾으려고 게임 전체를 훑지 않는다. 세울 때 적어 둔 연기 가운데 root 밑의 것만 바꾼다
+static func update(root: Node, wind: Vector2) -> void:
+	if root == null:
+		return
+	for ref: WeakRef in _live:
+		var smoke: MeshInstance3D = ref.get_ref() as MeshInstance3D
+		if smoke == null or not (smoke == root or root.is_ancestor_of(smoke)):
+			continue
+		var material: ShaderMaterial = smoke.material_override as ShaderMaterial
+		if material == null or material.shader == null:
+			continue
+		var existing: Variant = material.get_shader_parameter("wind_lean")
+		var current: Vector2 = existing as Vector2 if existing is Vector2 else Vector2.ZERO
+		var target: Vector2 = Vector2.ZERO
+		if wind.is_finite() and wind.length() > 0.00001:
+			var lean_deg: float = minf(70.0, wind.length() * (70.0 / 1.5))
+			target = _to_local(smoke, wind.normalized()) * tan(deg_to_rad(lean_deg))
+		material.set_shader_parameter("wind_lean", current.lerp(target, 0.12))
+
+## 세상의 바람 방향을 돌아선 오두막의 방향으로 바꾼다
+static func _to_local(smoke: Node3D, dir: Vector2) -> Vector2:
+	var turn: Basis = Basis.IDENTITY
+	var at: Node = smoke
+	while at is Node3D:
+		turn = (at as Node3D).basis * turn
+		at = at.get_parent()
+	var local: Vector3 = turn.orthonormalized().inverse() * Vector3(dir.x, 0.0, dir.y)
+	return Vector2(local.x, local.z)

@@ -7,6 +7,52 @@ const GameData := preload("res://core/game_data.gd")
 
 const Patches := preload("res://world/scatter_patches.gd")
 
+## 바닷물이 드나드는 자리에 있어도 되는 것. 나머지 뭍 식물은 만조선 위에만 난다
+const SHORE: PackedStringArray = ["clump", "lichen_rock", "standing_stone", "shells", "wrack_line", "driftwood_log", "driftwood_small", "log", "reed", "reed_bed", "marsh_plant"]
+const REEDS: PackedStringArray = ["reed", "reed_bed", "cattail"]
+const HIGH_TIDE_MIN := 180
+const FRESH_M: Array[float] = [15.0, 35.0, 60.0]
+
+## 갈대는 민물이 가까운 하구까지, 부들은 소금물이 닿지 않는 곳에만 난다
+static func _reed_fits(world: RefCounted, kind: String, pos: Vector2, biome: String, dirs: Array[Vector2]) -> bool:
+	if biome == "BEACH" or biome == "ROCKY_SHORE":
+		return false
+	var salt: bool = false
+	for reach: float in [4.0, 8.0]:
+		for dir: Vector2 in dirs:
+			salt = salt or String((world.water_at(pos + dir * reach, HIGH_TIDE_MIN, {}) as Dictionary).get("kind", "")) == "OCEAN"
+	if not salt:
+		return true
+	if kind == "cattail":
+		return false
+	for reach: float in FRESH_M:
+		for dir: Vector2 in dirs:
+			if String((world.water_at(pos + dir * reach, 720, {}) as Dictionary).get("kind", "")) in ["RIVER", "LAKE"]:
+				return true
+	return false
+
+## 수련과 개구리밥이 뜰 수 있는 물인가: 만조에도 바닷물이 아니고, 보이는 바닥 위로 물이 있다(12-31: 바다와 모래 위에 수련 잎이 깔려 있었다)
+static func _fresh_pool(world: RefCounted, pos: Vector2, now: Dictionary) -> bool:
+	if String(now.get("kind", "")) == "OCEAN" or String((world.water_at(pos, HIGH_TIDE_MIN, {}) as Dictionary).get("kind", "")) == "OCEAN":
+		return false
+	return float(now.get("surface_y", 0.0)) - float(world.height_at(pos)) > 0.05 and not near_sea(world, pos)
+
+## 만조에 바닷물이 45m 안까지 드는가. 하구와 갯고랑의 민물은 소금기가 있어 수련이 살지 못한다
+static func near_sea(world: RefCounted, pos: Vector2) -> bool:
+	for reach: float in [15.0, 30.0, 45.0]:
+		for i: int in 8:
+			if String((world.water_at(pos + Vector2.from_angle(TAU * i / 8.0) * reach, HIGH_TIDE_MIN, {}) as Dictionary).get("kind", "")) == "OCEAN":
+				return true
+	return false
+
+## 돌의 밑면 둘레가 땅 위로 뜨는 만큼(미터). 이만큼 더 묻는다
+static func _stone_gap(world: RefCounted, pos: Vector2, y: float, tilt: Basis, reach: float) -> float:
+	var gap: float = 0.0
+	for i: int in 8:
+		var rim: Vector3 = tilt * (Vector3(cos(TAU * i / 8.0), 0.0, sin(TAU * i / 8.0)) * reach)
+		gap = maxf(gap, y + rim.y - float(world.height_at(pos + Vector2(rim.x, rim.z))))
+	return gap
+
 func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: int, keep_out: Array = []) -> Dictionary:
 	if world == null or assets.is_empty():
 		return {}
@@ -163,26 +209,27 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 						continue
 					if rng.randf() >= 0.4:
 						continue
+					# 흰 모래에 고사리, 이끼, 그루터기가 번져 떠 보였다. 풀 무더기는 그대로 번진다
+					if cand_biome == "BEACH" and kind in ["forest_patch", "fern", "moss", "moss_cushion", "mushrooms", "mossy_stump", "bracket_log"]:
+						continue
 				var w: Dictionary = world.water_at(pos, 720, {})
 				var depth: float = float(w.get("depth", 0.0))
 				if place_kind == "ground":
 					if depth > 0.05:
 						continue
 				elif place_kind == "float":
-					if depth <= 0.05:
+					if depth <= 0.05 or not _fresh_pool(world, pos, w):
 						continue
-				elif place_kind == "bed":
-					if depth < 0.3 or depth > 4.0:
+				elif place_kind == "bed":  # 칸마다 한 값인 수심 대신 보이는 바닥과 썰물(540분)의 물낯으로 잰다. 마른 모래에 다시마가 서 있었다
+					var ebb: Dictionary = world.water_at(pos, 540, {})
+					depth = minf(depth, minf(float(w.get("surface_y", 0.0)), float(ebb.get("surface_y", 0.0))) - float(world.height_at(pos))) if float(ebb.get("depth", 0.0)) > 0.0 else 0.0
+					if depth < 0.3 or depth > 4.0 or (kind == "pond_weed" and not _fresh_pool(world, pos, w)) or (kind == "kelp" and String(w.get("kind", "")) in ["RIVER", "LAKE", "WETLAND"]):
 						continue
-				if kind == "dune_grass" or kind == "driftwood_root":
-					var tide_minutes: Array[int] = [0, 180, 360, 540]
-					var tide_flooded: bool = false
-					for tm in tide_minutes:
-						if float(world.water_at(pos, tm, {}).get("depth", 0.0)) > 0.05:
-							tide_flooded = true
-							break
-					if tide_flooded:
-						continue
+				if place_kind == "ground" and not SHORE.has(kind) and not Patches.STONE.has(kind) and float((world.water_at(pos, HIGH_TIDE_MIN, {}) as Dictionary).get("depth", 0.0)) > 0.0:
+					continue
+				if (kind == "dune_grass" or kind == "driftwood_root") and [0, 360, 540].any(func(tm: int) -> bool: return float((world.water_at(pos, tm, {}) as Dictionary).get("depth", 0.0)) > 0.05):
+					continue
+				var near_top: float = -INF  # 가까운 물의 수면. 물칸 옆의 마른 칸도 땅이 이보다 낮으면 물에 잠겨 보인다
 				if has_near:
 					var near_found: bool = false
 					for dir_v2 in dirs:
@@ -190,10 +237,15 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 						var w2: Dictionary = world.water_at(nw_pos, 720, {})
 						if float(w2.get("depth", 0.0)) > 0.05:
 							near_found = true
+							near_top = float(w2.get("surface_y", -INF))
 							break
 					if not near_found:
 						continue
+				if REEDS.has(kind) and not _reed_fits(world, kind, pos, cand_biome, dirs):
+					continue
 				var h: float = world.height_at(pos)
+				if kind == "marsh_plant" and near_top - h > 0.15:
+					continue
 				var hx: float = world.height_at(pos + Vector2(1.0, 0.0))
 				var hz: float = world.height_at(pos + Vector2(0.0, 1.0))
 				var grad: Vector2 = Vector2(hx - h, hz - h)
@@ -243,6 +295,9 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 				var fixed_yaw: float = Patches.yaw(kind, pos, world)
 				if not is_nan(fixed_yaw):
 					yaw = fixed_yaw
+				var is_stone: bool = place_kind == "ground" and kind != "standing_stone" and (Patches.STONE.has(kind) or kind == "clump" or kind == "lichen_rock")
+				if is_stone:
+					tilt_v = maxf(tilt_v, 0.75)  # 돌은 비탈에 누워 있다
 				var tilt_basis: Basis
 				if grad_len > 0.001:
 					tilt_basis = Basis(Vector3(-grad.y, 0.0, grad.x).normalized(), atan(grad_len) * tilt_v)
@@ -254,6 +309,13 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 					y = float(w.get("surface_y", h)) - asset_height * s * sink_v
 				else:
 					y = h - asset_height * s * sink_v
+				if is_stone and variant_entry_v is Dictionary:
+					var stone_r: float = float((variant_entry_v as Dictionary).get("radius", 0.0)) * s
+					if stone_r > 0.0:
+						var gap: float = _stone_gap(world, pos, y, tilt_basis, stone_r * 0.8)
+						if gap > asset_height * s * 0.6 + 0.03:  # 벼랑에는 묻어도 뜬다. 놓지 않는다
+							continue
+						y -= gap
 				var xform: Transform3D = Transform3D(basis, Vector3(pos.x, y, pos.y))
 				var custom: Color = Color(rng.randf(), rng.randf(), rng.randf(), range_m_v / 100.0)
 				if not result.has(kind):

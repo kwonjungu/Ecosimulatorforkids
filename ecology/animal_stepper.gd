@@ -3,6 +3,8 @@ extends RefCounted
 
 const Grid: Script = preload("res://core/grid.gd")
 const SquirrelTracker: Script = preload("res://ecology/squirrel_tracker.gd")
+const Activation: Script = preload("res://ecology/activation.gd")
+const Senses: Script = preload("res://ecology/senses.gd")
 
 
 static func _dict_of(v: Variant) -> Dictionary:
@@ -69,6 +71,11 @@ static func _share(queue: Array[Vector2i], go: Dictionary, waited: Dictionary, p
 	for i: int in range(mini(queue.size(), ceili(float(queue.size()) * part))):
 		go[queue[i].y] = float(waited[queue[i].y])
 
+# 일과표가 지금 하려는 일 (eat, rest, call 이면 이동 쪽이 멈춰 선다)
+static func _want(store: Dictionary, id: int) -> String:
+	var day: Variant = _dict_of(_dict_of(store.get("agents", {})).get(id, {})).get("day", null)
+	return str((day as RefCounted).get("_state")) if day is RefCounted else ""
+
 static func step(ctx: Dictionary, dt: float) -> Dictionary:
 	if dt <= 0.0 or not is_finite(dt):
 		return {"ok": false, "moved": [], "plant_changes": 0}
@@ -77,6 +84,17 @@ static func step(ctx: Dictionary, dt: float) -> Dictionary:
 	var activation: Variant = ctx.get("activation", null)
 	if not (store is Dictionary) or not (wander is RefCounted) or not (activation is RefCounted):
 		return {"ok": false, "moved": [], "plant_changes": 0}
+	var at_now: Variant = ctx.get("player_pos", null)
+	var sense: Dictionary = Senses.read(store, at_now if at_now is Vector2 else Vector2.ZERO, dt, _dict_of(ctx.get("waterways", {})), int(ctx.get("minute", 0)), _dict_of(ctx.get("weather", {})))
+	ctx["sense"] = sense
+	# Rust 판: 본체는 native\animals 의 stepper, 흔적 시계와 다람쥐는 아래 GDScript 를 같이 쓴다
+	if wander.get_script() == Wander:
+		var core: Object = wander.rust_core()
+		if core != null:
+			var done: Dictionary = _step_rust(core, ctx, dt, store, wander, activation)
+			if not done.is_empty():
+				return done
+			wander.drop_rust()
 	var catalog: Variant = ctx.get("catalog", null)
 	var ecosystem: Variant = ctx.get("ecosystem", null)
 	var plant_biomass_map: Dictionary = _dict_of(ctx.get("plant_biomass_map", {}))
@@ -89,15 +107,7 @@ static func step(ctx: Dictionary, dt: float) -> Dictionary:
 	var plant_version: int = int(ctx.get("plant_version", 0))
 	var agents: Array = activation.get_active_agents()
 	if agents.is_empty():
-		SquirrelTracker.get_trace_log(store).advance(now_minute)
-		var stored_agents: Variant = store.get("agents", null)
-		if stored_agents is Dictionary:
-			(stored_agents as Dictionary).clear()
-		store["agents"] = {}
-		store["appetites"] = {}
-		store["food_cache"] = {}
-		wander.reset()
-		return {"ok": true, "moved": [], "plant_changes": 0}
+		return _step_empty(store, wander, now_minute)
 	var appetites: Dictionary = _dict_of(store.get("appetites", {}))
 	var food_cache: Dictionary = _dict_of(store.get("food_cache", {}))
 	var diet_cache: Dictionary = _dict_of(store.get("diets", {}))
@@ -169,10 +179,15 @@ static func step(ctx: Dictionary, dt: float) -> Dictionary:
 		agent["hunger"] = hunger
 		before_hunger[key] = hunger
 		if species_id == "A06":
+			agent["want"] = _want(store, key)
 			before_by_id[key] = agent
 		enriched.append(agent)
 	if wander.has_method("set_held"):
 		wander.set_held(held)
+	if wander.has_method("set_sense"):
+		var told: Dictionary = sense.duplicate()
+		told["at"] = player_pos
+		wander.set_sense(told)
 	var moved: Array = wander.step(enriched, dt, waterways, now_minute, weather)
 	wander.sync_to_activation(activation, moved)
 	SquirrelTracker.get_trace_log(store).advance(now_minute)
@@ -233,8 +248,42 @@ static func step(ctx: Dictionary, dt: float) -> Dictionary:
 			turn_last[turn_id] = still
 		moved.append(still)
 	store["turn_last"] = turn_last
+	var plant_changes: int = _tick_squirrels(range(moved.size()), moved, before_by_id, store, dt, now_minute, player_pos, ecosystem, plant_biomass_map)
+	return {"ok": true, "moved": moved, "plant_changes": plant_changes}
+
+
+static func _step_rust(core: Object, ctx: Dictionary, dt: float, store: Dictionary, wander: RefCounted, activation: RefCounted) -> Dictionary:
+	# activation.gd 그대로면 안쪽 목록을 읽기만 해서 사전 200개를 베끼지 않는다
+	var made: Dictionary = core.stepper(ctx, dt, activation.get_script() == Activation, wander._seed_value, wander._decide_hz)
+	if made.is_empty():
+		return {}
+	wander._decide_count += int(core.take_decides())
+	var now_minute: int = int(ctx.get("minute", 0))
+	if made.has("empty"):
+		return _step_empty(store, wander, now_minute)
+	SquirrelTracker.get_trace_log(store).advance(now_minute)
+	var moved: Array = made["moved"]
+	var at: Variant = ctx.get("player_pos", Vector2.ZERO)
+	var changes: int = _tick_squirrels(made["squirrels"], moved, made["before"], store, dt, now_minute, at if at is Vector2 else Vector2.ZERO, ctx.get("ecosystem", null), _dict_of(ctx.get("plant_biomass_map", {})))
+	return {"ok": true, "moved": moved, "plant_changes": changes}
+
+
+static func _step_empty(store: Dictionary, wander: RefCounted, now_minute: int) -> Dictionary:
+	SquirrelTracker.get_trace_log(store).advance(now_minute)
+	var stored_agents: Variant = store.get("agents", null)
+	if stored_agents is Dictionary:
+		(stored_agents as Dictionary).clear()
+	store["agents"] = {}
+	store["appetites"] = {}
+	store["food_cache"] = {}
+	wander.reset()
+	return {"ok": true, "moved": [], "plant_changes": 0}
+
+
+static func _tick_squirrels(indices: Variant, moved: Array, before_by_id: Dictionary, store: Dictionary, dt: float, now_minute: int, player_pos: Vector2, ecosystem: Variant, plant_biomass_map: Dictionary) -> int:
+	var stored_agents_dict: Dictionary = _dict_of(store.get("agents", {}))
 	var plant_changes: int = 0
-	for moved_idx: int in range(moved.size()):
+	for moved_idx: int in indices:
 		var after: Variant = moved[moved_idx]
 		if not (after is Dictionary):
 			continue
@@ -243,6 +292,12 @@ static func step(ctx: Dictionary, dt: float) -> Dictionary:
 		var after_id: Variant = (after as Dictionary).get("agent_id", null)
 		if typeof(after_id) != TYPE_INT or not before_by_id.has(int(after_id)):
 			continue
+		# 판단은 이동 쪽 한 곳: 달아난 뒤에는 먹던 일로 바로 돌아가지 않는다
+		if str((after as Dictionary).get("mind", "")) == "flee":
+			var held_entry: Variant = stored_agents_dict.get(int(after_id), null)
+			if held_entry is Dictionary and (held_entry as Dictionary).get("day", null) is RefCounted:
+				((held_entry as Dictionary)["day"] as RefCounted).set("_state", "travel")
+				((held_entry as Dictionary)["day"] as RefCounted).set("_state_since", now_minute)
 		var tick_result: Dictionary = SquirrelTracker.tick(store, before_by_id[int(after_id)], after, dt, now_minute, player_pos, ecosystem, plant_biomass_map)
 		if bool(tick_result.get("ok", false)):
 			if bool(tick_result.get("plant_changed", false)):
@@ -260,7 +315,7 @@ static func step(ctx: Dictionary, dt: float) -> Dictionary:
 					eating = true
 			(after as Dictionary)["eating"] = eating
 		moved[moved_idx] = after
-	return {"ok": true, "moved": moved, "plant_changes": plant_changes}
+	return plant_changes
 
 const Wander: Script = preload("res://ecology/wander.gd")
 

@@ -137,10 +137,12 @@ static func _make_disk(radii: PackedFloat32Array, depth: float) -> ArrayMesh:
 	var normals: PackedVector3Array = PackedVector3Array()
 	var uvs: PackedVector2Array = PackedVector2Array()
 	var colors: PackedColorArray = PackedColorArray()
+	var depths: PackedVector2Array = PackedVector2Array()  # 물 셰이더는 깊이를 UV2.x에서, 흐름을 UV에서 읽는다
 	var indices: PackedInt32Array = PackedInt32Array()
 	vertices.append(Vector3.ZERO)
 	normals.append(Vector3.UP)
-	uvs.append(Vector2(0.5, 0.5))
+	uvs.append(Vector2.ZERO)
+	depths.append(Vector2(depth, 0.0))
 	colors.append(Color(0.0, 0.0, depth, 1.0))
 	for i in range(SEGMENTS):
 		var angle: float = TAU * float(i) / float(SEGMENTS)
@@ -148,7 +150,8 @@ static func _make_disk(radii: PackedFloat32Array, depth: float) -> ArrayMesh:
 		var s: float = sin(angle)
 		vertices.append(Vector3(c * radii[i], 0.0, s * radii[i]))
 		normals.append(Vector3.UP)
-		uvs.append(Vector2(0.5 + 0.5 * c, 0.5 + 0.5 * s))
+		uvs.append(Vector2.ZERO)
+		depths.append(Vector2(depth, 0.0))
 		colors.append(Color(0.0, 0.0, depth, 1.0))
 	for i in range(SEGMENTS):
 		indices.append(0)
@@ -159,6 +162,7 @@ static func _make_disk(radii: PackedFloat32Array, depth: float) -> ArrayMesh:
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_TEX_UV2] = depths
 	arrays[Mesh.ARRAY_COLOR] = colors
 	arrays[Mesh.ARRAY_INDEX] = indices
 	var mesh: ArrayMesh = ArrayMesh.new()

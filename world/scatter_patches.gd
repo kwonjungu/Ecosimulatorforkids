@@ -87,12 +87,23 @@ static func _zone_center(xz: Vector2, seed_value: int, salt: int) -> Vector2:
 	var wz: float = xz.y + 10.0 * warp.get_noise_2d(xz.x + 317.0, xz.y + 291.0)
 	return Vector2(floorf(wx / 28.0) * 28.0 + 14.0, floorf(wz / 28.0) * 28.0 + 14.0)
 
+# 흩뿌림은 작업 스레드 여럿이 함께 계산하므로 기억장은 잠그고 읽고 쓴다. 만든 노이즈는 다시 고치지 않는다
+static var _made: Dictionary = {}
+static var _made_lock: Mutex = Mutex.new()
+
 static func _make_noise(seed_value: int, frequency: float) -> FastNoiseLite:
-	var noise: FastNoiseLite = FastNoiseLite.new()
-	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	noise.fractal_type = FastNoiseLite.FRACTAL_NONE
-	noise.seed = seed_value
-	noise.frequency = frequency
+	# 노이즈 씨앗은 32비트라 Vector2i에 담아도 구별이 줄지 않는다
+	var key := Vector2i(seed_value, roundi(frequency * 1.0e9))
+	_made_lock.lock()
+	var noise: FastNoiseLite = _made.get(key)
+	if noise == null:
+		noise = FastNoiseLite.new()
+		noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		noise.fractal_type = FastNoiseLite.FRACTAL_NONE
+		noise.seed = seed_value
+		noise.frequency = frequency
+		_made[key] = noise
+	_made_lock.unlock()
 	return noise
 
 static func _index_of(values: PackedStringArray, kind: String) -> int:

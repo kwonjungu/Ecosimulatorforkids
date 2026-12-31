@@ -50,15 +50,33 @@ func update_prompt(can_inspect: bool, can_gather: bool, delta: float, action_or_
 	# 네 번째 인자: 글자면 E 줄의 동작 이름, 참/거짓이면 밭 가꾸기(G) 여부
 	var action_name: String = action_or_farm if action_or_farm is String else String(get_meta("tool_name", ""))  # 베기, 심기
 	var can_farm: bool = action_or_farm is bool and bool(action_or_farm)
-	var active: bool = can_inspect or can_gather or action_name != "" or can_farm
+	var sip: bool = bool(get_meta("sip", false))
+	var host := get_parent()
+	if host is CanvasLayer:
+		host = host.get_parent()
+	if host != null and host.has_method("_drink_target"):
+		var player: Variant = host.get("_player")
+		if player is Object and player.get("swimming") == true:
+			can_inspect = false
+			can_gather = false
+			action_name = ""
+			if sip:
+				can_farm = false
+			sip = false
+			_text = ""
+			_alpha = 0.0
+			visible = false
+	var active: bool = can_inspect or can_gather or action_name != "" or can_farm or sip
 	if active:
 		var lines: PackedStringArray = PackedStringArray()
 		if can_inspect:
-			lines.append("F 흔적 살피기")
+			lines.append(String(get_meta("inspect_key", "F")) + " 흔적 살피기")
 		if can_gather or action_name != "":
 			var e_name: String = action_name if action_name != "" else "줍기"
-			lines.append("E " + e_name)
-		if can_farm:
+			lines.append(String(get_meta("gather_key", "E")) + " " + e_name)
+		if sip:
+			lines.append("G 물 마시기")
+		elif can_farm:
 			lines.append("G 밭 가꾸기")
 		_text = "\n".join(lines)
 		_alpha = 1.0

@@ -110,7 +110,13 @@ static func try_action(action: Dictionary, inv: RefCounted, ecosystem: RefCounte
 		"gather", "chop":
 			return _do_gather_chop(kind, item_id, amount, cell_id, action, inv)
 		"fish":
-			return _do_fish(item_id, amount, cell_id, species_id, action, inv, ecosystem)
+			if agent_id <= 0:
+				return _do_fish(item_id, amount, cell_id, species_id, action, inv, ecosystem)
+			# 곁의 물고기는 개체로 깨어나 있다. 잡는 길은 반딧불이와 같다
+			var caught: Dictionary = _do_catch(item_id, amount, cell_id, species_id, agent_id, inv, ecosystem, activation)
+			if bool(caught.get("ok", false)):
+				caught["events"][0]["type"] = "fish"
+			return caught
 		"catch":
 			return _do_catch(item_id, amount, cell_id, species_id, agent_id, inv, ecosystem, activation)
 		"release":

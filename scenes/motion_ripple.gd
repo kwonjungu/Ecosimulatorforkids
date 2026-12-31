@@ -10,6 +10,10 @@ const RADIUS_MAX_M: float = 1.2
 const ROOT_NAME: String = "MotionRippleRoot"
 const ROOT_META: String = "motion_ripple_root"
 const STATE_META: String = "motion_ripple_state"
+const FISH_RING_M: float = 0.24      # 반지름. 지름이 몸길이(0.2m)의 2.4배
+const FISH_RING_SEC: float = 1.1
+const FISH_TURN_RAD: float = 0.7     # 0.3초 안에 이만큼 꺾으면 물낯이 인다
+var _fx: Object = null               # 주인공 물보라(render/water_fx.gd). 있으면 그 부드러운 고리를 쓴다
 
 
 func tick(host: Variant, delta: float) -> Dictionary:
@@ -45,6 +49,12 @@ func tick(host: Variant, delta: float) -> Dictionary:
 	if root == null:
 		return {"ok": false}
 	_age_ripples(root, delta)
+	_fx = host_node.get_meta("water_fx") if host_node.has_meta("water_fx") else null
+	var species: Dictionary = {}
+	if host_node.has_meta("animal_renderer"):
+		var known: Variant = (host_node.get_meta("animal_renderer") as Object).get("_species")
+		if known is Dictionary:
+			species = known
 	var state: Dictionary = {}
 	if host_node.has_meta(STATE_META):
 		var state_value: Variant = host_node.get_meta(STATE_META)
@@ -56,7 +66,16 @@ func tick(host: Variant, delta: float) -> Dictionary:
 		animals_last = animals_value as Dictionary
 	var spawned: int = 0
 	var player_xz: Vector2 = Vector2(player.position.x, player.position.z)
-	var player_result: Array = _step_actor(world_value, root, player_xz, state.get("player_xz", null), minute, weather)
+	var player_surface: float = player.position.y
+	var player_water_value: Variant = world_value.water_at(player_xz, minute, weather)
+	if player_water_value is Dictionary:
+		var player_surface_value: Variant = (player_water_value as Dictionary).get("surface_y", player.position.y)
+		if _is_number(player_surface_value):
+			player_surface = float(player_surface_value)
+	var player_result: Array = [0, null]
+	# 주인공의 물결은 발 닿음을 보는 motion_wade가 있으면 거기서 낸다
+	if not host_node.has_meta("water_fx") and player.position.y <= player_surface + 0.5:
+		player_result = _step_actor(world_value, root, player_xz, state.get("player_xz", null), minute, weather)
 	spawned += int(player_result[0])
 	var player_anchor: Variant = player_result[1]
 	var views: Dictionary = {}
@@ -65,6 +84,8 @@ func tick(host: Variant, delta: float) -> Dictionary:
 		if views_value is Dictionary:
 			views = views_value as Dictionary
 	var new_animals: Dictionary = {}
+	var fish_last: Dictionary = state.get("fish", {})
+	var fish_next: Dictionary = {}
 	for key_value: Variant in views.keys():
 		var view_value: Variant = views.get(key_value, null)
 		if view_value == null or not (view_value is Node3D) or not is_instance_valid(view_value):
@@ -73,18 +94,31 @@ func tick(host: Variant, delta: float) -> Dictionary:
 		var animal_xz: Vector2 = Vector2(view_node.position.x, view_node.position.z)
 		if not _finite_vec2(animal_xz):
 			continue
+		if _fx != null and str(species.get(str(key_value), "")) == "A04":
+			# 물고기는 헤엄만으로는 고리를 안 남긴다. 물낯 바로 밑에서 꺾거나 튈 때만
+			var turned: Array = _fish_turn(view_node, fish_last.get(str(key_value), {}), delta)
+			fish_next[str(key_value)] = turned[1]
+			spawned += int(turned[0])
+			continue
+		var animal_surface: float = view_node.position.y
+		var animal_water_value: Variant = world_value.water_at(animal_xz, minute, weather)
+		if animal_water_value is Dictionary:
+			var animal_surface_value: Variant = (animal_water_value as Dictionary).get("surface_y", view_node.position.y)
+			if _is_number(animal_surface_value):
+				animal_surface = float(animal_surface_value)
+		if view_node.position.y > animal_surface + 0.5:
+			continue
 		var key: String = str(key_value)
 		var result: Array = _step_actor(world_value, root, animal_xz, animals_last.get(key, null), minute, weather)
 		spawned += int(result[0])
 		var new_anchor: Variant = result[1]
 		if new_anchor is Vector2:
 			new_animals[key] = new_anchor
-	var new_state: Dictionary = {"animals": new_animals}
+	var new_state: Dictionary = {"animals": new_animals, "fish": fish_next}
 	if player_anchor is Vector2:
 		new_state["player_xz"] = player_anchor
 	host_node.set_meta(STATE_META, new_state)
 	return {"ok": true, "ripples": _live_count(root), "spawned": spawned}
-
 
 func _step_actor(world_value: Variant, root: Node3D, xz: Vector2, anchor_value: Variant, minute: int, weather: Dictionary) -> Array:
 	if not _finite_vec2(xz):
@@ -114,6 +148,27 @@ func _step_actor(world_value: Variant, root: Node3D, xz: Vector2, anchor_value: 
 		return [0, anchor]
 	_spawn(root, xz, float(surface_value))
 	return [1, xz]
+
+func _fish_turn(fish: Node3D, last: Dictionary, delta: float) -> Array:
+	var ahead := Vector2(-fish.basis.z.x, -fish.basis.z.z).normalized()
+	var from: Vector2 = last.get("from", ahead)
+	var since: float = float(last.get("since", 0.0)) + delta
+	var rings: Array = []
+	for age: float in last.get("rings", []):
+		if age + delta < FISH_RING_SEC:
+			rings.append(age + delta)
+	var made: int = 0
+	var resting: bool = str(fish.get("_current_clip")) == "sleep"
+	if not resting and rings.size() < 2 and (rings.is_empty() or rings[-1] > 0.35) and absf(from.angle_to(ahead)) > FISH_TURN_RAD:
+		_fx.call("ring_at", fish.position + Vector3(0.0, 0.035, 0.0), 0.05, FISH_RING_M, FISH_RING_SEC, 0.9)
+		rings.append(0.0)
+		made = 1
+		from = ahead
+		since = 0.0
+	elif since > 0.3:
+		from = ahead
+		since = 0.0
+	return [made, {"from": from, "since": since, "rings": rings}]
 
 func _ensure_root(host_node: Node3D) -> Node3D:
 	if host_node.has_meta(ROOT_META):
@@ -158,9 +213,8 @@ func _age_ripples(root: Node3D, delta: float) -> void:
 		if mat_value is StandardMaterial3D:
 			var mat: StandardMaterial3D = mat_value as StandardMaterial3D
 			var col: Color = mat.albedo_color
-			col.a = 0.55 * (1.0 - frac)
+			col.a = 0.20 * (1.0 - frac) * (1.0 - frac)
 			mat.albedo_color = col
-
 
 func _live_count(root: Node3D) -> int:
 	var count: int = 0
@@ -171,6 +225,9 @@ func _live_count(root: Node3D) -> int:
 
 
 func _spawn(root: Node3D, xz: Vector2, surface_y: float) -> void:
+	if _fx != null:
+		_fx.call("ring_at", Vector3(xz.x, surface_y, xz.y), 0.05, FISH_RING_M, 1.0, 0.8)
+		return
 	var inst: MeshInstance3D = MeshInstance3D.new()
 	inst.name = "MotionRipple"
 	inst.mesh = _ring_mesh()
@@ -178,7 +235,7 @@ func _spawn(root: Node3D, xz: Vector2, surface_y: float) -> void:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.albedo_color = Color(0.92, 0.97, 1.0, 0.55)
+	mat.albedo_color = Color(0.62, 0.74, 0.82, 0.20)
 	inst.material_override = mat
 	inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	inst.position = Vector3(xz.x, surface_y + 0.01, xz.y)
@@ -187,10 +244,9 @@ func _spawn(root: Node3D, xz: Vector2, surface_y: float) -> void:
 	inst.set_meta("motion_ripple_age", 0.0)
 	root.add_child(inst)
 
-
 func _ring_mesh() -> ArrayMesh:
 	var segments: int = 32
-	var inner: float = 0.85
+	var inner: float = 0.94
 	var outer: float = 1.0
 	var verts: PackedVector3Array = PackedVector3Array()
 	var normals: PackedVector3Array = PackedVector3Array()
@@ -219,7 +275,6 @@ func _ring_mesh() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
-
 
 func _is_number(value: Variant) -> bool:
 	if value is int or value is float:

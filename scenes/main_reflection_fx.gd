@@ -81,7 +81,12 @@ func update(host: Variant) -> Dictionary:
 			if is_finite(vr.x) and is_finite(vr.y) and vr.x >= 2.0 and vr.y >= 2.0:
 				win_size = Vector2i(int(vr.x), int(vr.y))
 
-	var upd: Dictionary = pr.update(camera, water_y, win_size, quality)
+	var upd: Dictionary = {}
+	# 한 번도 안 그렸으면 시야와 상관없이 그린다(물 재질에 그림이 있어야 한다)
+	if pr.is_active() and not PlanarReflection.water_in_view(world, camera, float(win_size.x) / float(win_size.y)):
+		pr.rest()
+	else:
+		upd = pr.update(camera, water_y, win_size, quality)
 	var updated: bool = bool(upd.get("updated", false))
 	var render_count: int = int(pr.get_render_count()) if pr.has_method("get_render_count") else 0
 

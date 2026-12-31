@@ -230,6 +230,8 @@ func _make_material(textures: Dictionary) -> StandardMaterial3D:
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_texture = textures.get("ground_soil_albedo", null) as Texture2D
 	mat.vertex_color_use_as_albedo = true
+	# 흙 그림은 젖은 흙처럼 거의 검다. 밟혀 마른 흙의 밝기로 올리고 밑의 땅이 조금 비치게 한다
+	mat.albedo_color = Color(1.8, 2.1, 2.1, 0.82)
 	for prop_v: Variant in mat.get_property_list():
 		if String((prop_v as Dictionary).get("name", "")) == "texture_repeat":
 			mat.set("texture_repeat", 1)

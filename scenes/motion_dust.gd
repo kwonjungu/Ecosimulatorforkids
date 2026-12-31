@@ -125,8 +125,8 @@ func tick(host: Variant, delta: float) -> Dictionary:
 		if float(depth_v) > 0.05:
 			continue
 		var biome: String = String(world.call("biome_at", xz))
-		if biome == "OCEAN":
-			continue
+		if biome in ["OCEAN", "RIDGE", "ROCKY_SHORE"] or String(weather.get("kind", "")) in ["RAIN", "STORM"] or float(weather.get("rain_mm_h", 0.0)) > 0.0:
+			continue  # 바위와 젖은 땅에서는 먼지가 나지 않는다
 		var next_v: Variant = next.get(key, 0.0)
 		var next_time: float = 0.0
 		if _is_number(next_v):
@@ -178,21 +178,57 @@ func _make_puff(host: Variant, biome: String, position: Vector3) -> GPUParticles
 		(host as Node3D).add_child(root as Node3D)
 		host.set_meta("motion_dust_root", root)
 
-	var color: Color = Color(0.86, 0.71, 0.46, 0.55)
+	var color: Color = Color(0.72, 0.62, 0.48, 0.30)
 	if biome == "MEADOW" or biome == "LOWLAND_FOREST":
-		color = Color(0.42, 0.55, 0.22, 0.60)
+		color = Color(0.45, 0.47, 0.33, 0.26)
 
+	# 재질, 그림, 모양은 색마다 한 번만 만들어 나눠 쓴다
+	var key: int = color.to_rgba32()
+	if not _shared.has(key):
+		_shared[key] = _puff_parts(color)
+	var parts: Array = _shared[key]
+	var puff: GPUParticles3D = GPUParticles3D.new()
+	puff.name = "MotionDustPuff"
+	puff.amount = 12
+	puff.lifetime = 0.8
+	puff.one_shot = true
+	puff.explosiveness = 1.0
+	puff.preprocess = 0.0
+	puff.process_material = parts[0]
+	puff.draw_pass_1 = parts[1]
+	puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	(root as Node3D).add_child(puff)
+	puff.position = position
+	puff.emitting = true
+	return puff
+
+static var _shared: Dictionary = {}
+
+func _puff_parts(color: Color) -> Array:
 	var pm: ParticleProcessMaterial = ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	pm.emission_sphere_radius = 0.25
+	pm.emission_sphere_radius = 0.10
 	pm.direction = Vector3(0.0, 1.0, 0.0)
-	pm.spread = 25.0
+	pm.spread = 60.0
 	pm.gravity = Vector3(0.0, -0.18, 0.0)
-	pm.initial_velocity_min = 0.4
-	pm.initial_velocity_max = 1.0
-	pm.scale_min = 0.08
-	pm.scale_max = 0.16
+	pm.initial_velocity_min = 0.10
+	pm.initial_velocity_max = 0.40
+	pm.scale_min = 0.35
+	pm.scale_max = 0.80
 	pm.color = color
+	# 옅게 피었다가 퍼지면서 사라진다(예전에는 0.8초 뒤 한꺼번에 없어졌다)
+	var fade: Gradient = Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0, 0.15, 1.0])
+	fade.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 1), Color(1, 1, 1, 0)])
+	var ramp: GradientTexture1D = GradientTexture1D.new()
+	ramp.gradient = fade
+	pm.color_ramp = ramp
+	var grow: Curve = Curve.new()
+	grow.add_point(Vector2(0.0, 0.4))
+	grow.add_point(Vector2(1.0, 1.0))
+	var widen: CurveTexture = CurveTexture.new()
+	widen.curve = grow
+	pm.scale_curve = widen
 
 	var img: Image = Image.create_empty(32, 32, false, Image.FORMAT_RGBA8)
 	for y: int in 32:
@@ -207,25 +243,14 @@ func _make_puff(host: Variant, biome: String, position: Vector3) -> GPUParticles
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(color.r, color.g, color.b, 0.55)
+	mat.billboard_keep_scale = true  # 이것이 없으면 입자 크기가 무시되어 알마다 18cm 솜뭉치가 된다
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	mat.albedo_color = Color(1.0, 1.0, 1.0, 0.6)
 	mat.albedo_texture = ImageTexture.create_from_image(img)
 
 	var mesh: QuadMesh = QuadMesh.new()
-	mesh.size = Vector2(0.18, 0.18)
+	mesh.size = Vector2(0.14, 0.14)
 	mesh.material = mat
-
-	var puff: GPUParticles3D = GPUParticles3D.new()
-	puff.name = "MotionDustPuff"
-	puff.amount = 12
-	puff.lifetime = 0.8
-	puff.one_shot = true
-	puff.explosiveness = 1.0
-	puff.preprocess = 0.0
-	puff.process_material = pm
-	puff.draw_pass_1 = mesh
-	(root as Node3D).add_child(puff)
-	puff.position = position
-	puff.emitting = true
-	return puff
-
+	return [pm, mesh]

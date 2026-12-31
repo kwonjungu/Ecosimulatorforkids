@@ -7,6 +7,8 @@ const Water := preload("res://world/water.gd")
 const MAX_3D_VOICES := 12
 const MAX_VOICE_DISTANCE_M := 48.0
 const AMBIENCE_FADE_RATE := 0.8
+const SHELTERED_GAIN := 0.6
+const SHELTER_FADE_SEC := 0.5
 const MIN_DB := -60.0
 const FISH_REFERENCE := 20.0
 const CALL_BASE_RATE := {"A02": 0.16, "A05": 0.10, "A06": 0.14, "A07": 0.08, "A08": 0.12, "A09": 0.06, "A10": 0.05}
@@ -27,6 +29,7 @@ var _voice_species: Array[String] = []
 var _voice_counter: int = 0
 var _amb_players: Dictionary = {}
 var _amb_levels: Dictionary = {"wind": 0.0, "rain": 0.0, "waves": 0.0, "water": 0.0}
+var _shelter_gain: float = 1.0
 var _step_player: AudioStreamPlayer = null
 var _master: float = 1.0
 var _ambience: float = 1.0
@@ -36,6 +39,7 @@ var _call_counts: Dictionary = {}
 var _call_cursor: Dictionary = {}
 var _time_sec: float = 0.0
 var _step_accum: float = 0.0
+var _wade_sound: bool = false
 var _step_count: int = 0
 var _last_surface: String = "dirt"
 
@@ -144,6 +148,7 @@ func clear() -> void:
 			p.free()
 	_amb_players.clear()
 	_amb_levels = {"wind": 0.0, "rain": 0.0, "waves": 0.0, "water": 0.0}
+	_shelter_gain = 1.0
 	if is_instance_valid(_step_player):
 		if _step_player.get_parent() != null:
 			_step_player.get_parent().remove_child(_step_player)
@@ -174,6 +179,10 @@ func update(state: Dictionary, delta: float, cam_pos: Vector3, time_sec: float =
 		_time_sec += d
 	var cur_focus: float = clampf(float(_ear.get("focus", 0.0)), 0.0, 1.0)
 	var speed: float = -1.0
+	var cam_jump: float = 0.0
+	if _ear.has("last_cam_pos") and _ear["last_cam_pos"] is Vector3:
+		var jump_prev: Vector3 = _ear["last_cam_pos"]
+		cam_jump = Vector2(jump_prev.x, jump_prev.z).distance_to(Vector2(cam_pos.x, cam_pos.z))
 	if state.has("player_speed"):
 		speed = maxf(0.0, _num_or(state.get("player_speed", 0.0), 0.0))
 	elif _ear.has("last_cam_pos") and d > 0.0001 and _ear["last_cam_pos"] is Vector3:
@@ -183,6 +192,18 @@ func update(state: Dictionary, delta: float, cam_pos: Vector3, time_sec: float =
 		var target_focus: float = 1.0 if speed <= 0.25 else 0.0
 		var rate_f: float = 0.8 if target_focus > cur_focus else 2.5
 		cur_focus = move_toward(cur_focus, target_focus, rate_f * d)
+	var startle: float = clampf(float(_ear.get("startle", 0.0)), 0.0, 1.0)
+	if speed >= 0.0 and cam_jump <= 5.0:
+		var startle_target: float = 0.0
+		var startle_rate: float = 0.85 / 8.0
+		if speed >= 4.4:
+			startle_target = 0.85
+			startle_rate = 0.85 / 0.4
+		elif speed > 0.25:
+			startle_target = 0.5
+			startle_rate = 0.5 / 1.5
+		startle = move_toward(startle, startle_target, startle_rate * d)
+	_ear["startle"] = clampf(startle, 0.0, 1.0)
 	_ear["focus"] = clampf(cur_focus, 0.0, 1.0)
 	_ear["last_cam_pos"] = cam_pos
 	if state.has("cam_yaw"):
@@ -234,6 +255,19 @@ func update(state: Dictionary, delta: float, cam_pos: Vector3, time_sec: float =
 	else:
 		targets["water"] = water_prox * 0.35
 	targets["water"] = targets["water"] + rain_v * 0.25
+	var sheltered_value: Variant = state.get("sheltered", false)
+	var sheltered: bool = false
+	if sheltered_value is bool:
+		sheltered = sheltered_value
+	elif sheltered_value is int or sheltered_value is float:
+		sheltered = float(sheltered_value) > 0.0
+	elif sheltered_value is String:
+		sheltered = String(sheltered_value).to_lower() == "true"
+	var shelter_target: float = SHELTERED_GAIN if sheltered else 1.0
+	var shelter_rate: float = (1.0 - SHELTERED_GAIN) / SHELTER_FADE_SEC
+	_shelter_gain = clampf(move_toward(_shelter_gain, shelter_target, shelter_rate * d), SHELTERED_GAIN, 1.0)
+	targets["rain"] = float(targets["rain"]) * _shelter_gain
+	targets["wind"] = float(targets["wind"]) * _shelter_gain
 	for k in targets.keys():
 		var cur: float = float(_amb_levels.get(k, 0.0))
 		_amb_levels[k] = move_toward(cur, float(targets[k]), AMBIENCE_FADE_RATE * d)
@@ -385,6 +419,9 @@ func update_footsteps(distance_moved: float, surface: String) -> int:
 	if steps <= 0:
 		return 0
 	_step_accum -= float(steps) * stride
+	if norm == "water" and _wade_sound:
+		_step_count += steps  # 물소리는 play_wade가 발 닿는 때에 낸다
+		return steps
 	if not _ear.has("step_wavs") or not _ear["step_wavs"] is Dictionary:
 		_ear["step_wavs"] = {}
 	var step_wavs: Dictionary = _ear["step_wavs"]
@@ -402,14 +439,42 @@ func update_footsteps(distance_moved: float, surface: String) -> int:
 	_step_count += steps
 	return steps
 
+## 발이 물에 닿는 때의 소리. 깊을수록 낮고, 빠를수록 크다
+func play_wade(depth: float, strength: float) -> void:
+	_wade_sound = true
+	if _step_player == null:
+		return
+	if not _ear.has("step_wavs") or not _ear["step_wavs"] is Dictionary:
+		_ear["step_wavs"] = {}
+	var step_wavs: Dictionary = _ear["step_wavs"]
+	if not (step_wavs.get("water") is AudioStreamWAV):
+		step_wavs["water"] = Synth.make_footstep("water", _seed + 67)
+	_step_player.stream = step_wavs["water"]
+	_ear["wade_strength"] = clampf(strength, 0.0, 1.0)
+	_apply_step_volume("water")
+	if _master * _effects * 0.9 > 0.0005:
+		_step_player.volume_db = clampf(_step_player.volume_db + lerpf(-4.0, 4.0, clampf(strength, 0.0, 1.0)), MIN_DB, 0.0)
+	_step_player.pitch_scale = lerpf(1.15, 0.7, clampf(depth, 0.0, 1.0)) * (0.95 + 0.1 * float((_step_count * 7919 + 13) % 11) / 10.0)
+	_step_player.play()
+	_step_count += 1
+
 func set_volumes(master: float, ambience: float, effects: float) -> void:
 	_master = _vol(master)
 	_ambience = _vol(ambience)
 	_effects = _vol(effects)
 	_apply_ambience_db()
 	if _step_player != null:
-		_apply_step_volume(_last_surface if STRIDES.has(_last_surface) else "dirt")
+		var steps: Variant = _ear.get("step_wavs")
+		if _ear.has("wade_strength") and steps is Dictionary and _step_player.stream is AudioStreamWAV and _step_player.stream == steps.get("water"):
+			_apply_step_volume("water")
+			if _master * _effects * 0.9 > 0.0005:
+				var offset: float = lerpf(-4.0, 4.0, float(_ear["wade_strength"]))
+				_step_player.volume_db = clampf(_step_player.volume_db + offset, MIN_DB, 0.0)
+		else:
+			_apply_step_volume(_last_surface if STRIDES.has(_last_surface) else "dirt")
 	var fx_gain: float = clampf(_master * _effects, 0.0, 1.0)
+	if is_instance_valid(_craft_player):
+		_craft_player.volume_db = MIN_DB if fx_gain <= 0.0005 else clampf(linear_to_db(fx_gain), MIN_DB, 0.0)
 	var cam_pos: Vector3 = Vector3.ZERO
 	var has_cam_pos: bool = false
 	var last_cam_pos: Variant = _ear.get("last_cam_pos", null)
@@ -445,7 +510,10 @@ func set_volumes(master: float, ambience: float, effects: float) -> void:
 		if has_cam_pos:
 			dist = cam_pos.distance_to(p.position)
 		var dist_factor: float = clampf(1.0 - dist / (max_dist + 0.001), min_df, 1.0)
-		var v: float = fx_gain * dist_factor * gain
+		var hush_gain: float = 1.0
+		if _voice_species[i] == "A05" or _voice_species[i] == "A07":
+			hush_gain = 1.0 - clampf(float(_ear.get("startle", 0.0)), 0.0, 1.0)
+		var v: float = fx_gain * dist_factor * gain * hush_gain
 		p.volume_db = MIN_DB if v <= 0.0005 else clampf(linear_to_db(v), MIN_DB, 0.0)
 
 func get_master_volume() -> float:
@@ -604,7 +672,10 @@ func _trigger_call(id: String, nearby: Array, cam_pos: Vector3) -> void:
 	p.pitch_scale = 1.0
 	var dist: float = cam_pos.distance_to(pos)
 	var dist_factor: float = clampf(1.0 - dist / (max_dist + 0.001), 0.08, 1.0)
-	var v: float = clampf(_master * _effects, 0.0, 1.0) * dist_factor * focus_gain
+	var hush_gain: float = 1.0
+	if id == "A05" or id == "A07":
+		hush_gain = 1.0 - clampf(float(_ear.get("startle", 0.0)), 0.0, 1.0)
+	var v: float = clampf(_master * _effects, 0.0, 1.0) * dist_factor * focus_gain * hush_gain
 	p.volume_db = MIN_DB if v <= 0.0005 else clampf(linear_to_db(v), MIN_DB, 0.0)
 	p.play()
 	_voice_active[idx] = 1
@@ -656,6 +727,8 @@ func reset() -> void:
 			p.stop()
 	if is_instance_valid(_step_player):
 		_step_player.stop()
+	if is_instance_valid(_craft_player):
+		_craft_player.stop()
 	for i in _voice_active.size():
 		_voice_active[i] = 0
 	for i in _voice_until.size():
@@ -675,6 +748,7 @@ func reset() -> void:
 	_ear.clear()
 	for k in _amb_levels.keys():
 		_amb_levels[k] = 0.0
+	_shelter_gain = 1.0
 	_apply_ambience_db()
 
 func play_action(kind: String, stage: String, position: Vector3) -> Dictionary:

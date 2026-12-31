@@ -4,6 +4,7 @@ extends RefCounted
 const SettingsState := preload("res://ui/settings_state.gd")
 const SaveFile := preload("res://core/save_file.gd")
 const SLOT := "settings"
+const SettingsIo := preload("res://ui/settings_io.gd")
 
 var state: RefCounted = null
 
@@ -28,6 +29,8 @@ func load_saved(sound: RefCounted = null) -> Dictionary:
 		if bool(read_dict.get("ok", false)) and saved is Dictionary:
 			fresh.apply(saved)
 			loaded = true
+	if not loaded:  # 예전 settings.cfg 만 있는 저장도 읽는다. 없거나 깨졌으면 기본값이다
+		fresh = SettingsIo.load_state()
 	state = fresh
 	var sound_ok: bool = false
 	if sound != null:

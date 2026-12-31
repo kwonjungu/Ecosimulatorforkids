@@ -28,6 +28,8 @@ func capture(host: Variant) -> Dictionary:
 func apply(host: Variant, data: Variant) -> bool:
 	if host == null or not (host is Object):
 		return false
+	host.remove_meta("idle_hint_key")
+	host.set_meta("hint_walk_seconds", 0.0)
 	var case_obj: Variant = null
 	var has_case: bool = false
 	if host.has_meta("case"):
@@ -51,3 +53,4 @@ func apply(host: Variant, data: Variant) -> bool:
 	if has_case:
 		host.set_meta("hints_case", case_obj)
 	return false
+

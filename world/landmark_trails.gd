@@ -117,6 +117,7 @@ func build(parent: Node3D, world: RefCounted, assets: Dictionary = {}, textures:
 	var groups: Dictionary = {}
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = seed_value
+	var rooms: Array = preload("res://world/footprints.gd").rooms(parent.get_parent())
 	if not variants.is_empty():
 		for key in TRAIL_KEYS:
 			var pts: PackedVector2Array = paths[key] as PackedVector2Array
@@ -124,7 +125,7 @@ func build(parent: Node3D, world: RefCounted, assets: Dictionary = {}, textures:
 				var yaw: float = (pts[i + 1] - pts[i]).angle() if i + 1 < pts.size() else 0.0
 				var lateral: Vector2 = Vector2(-sin(yaw), cos(yaw)) * rng.randf_range(-0.35, 0.35)
 				var xz: Vector2 = pts[i] + lateral
-				if cabin_rect.has_point(xz) or not _ground_ok(world, xz):
+				if cabin_rect.has_point(xz) or preload("res://world/footprints.gd").inside(rooms, xz, 0.3) or not _ground_ok(world, xz):
 					continue
 				var variant: int = int(variants[rng.randi_range(0, variants.size() - 1)])
 				var entry: Dictionary = (assets["clover_patch"] as Array)[variant] as Dictionary

@@ -4,8 +4,11 @@ extends RefCounted
 const TIDE_PERIOD_MIN := 720.0
 const TIDE_AMPLITUDE_M := 0.85
 
+## 화면 쪽은 하루 안의 분(0~1439)을 넘긴다. 달 위상을 시뮬레이션과 맞추려고 오늘이 시작한 분을 더한다(main이 적는다)
+static var day_start: int = 0
+
 static func tide_height(minute: int) -> float:
-	var amplitude: float = TIDE_AMPLITUDE_M - 0.02 * pow(sin(PI * lunar_phase(float(minute))), 2.0)
+	var amplitude: float = TIDE_AMPLITUDE_M - 0.02 * pow(sin(PI * lunar_phase(float(minute + day_start if minute < 1440 else minute))), 2.0)
 	return amplitude * sin(TAU * float(posmod(minute, 720)) / TIDE_PERIOD_MIN)
 
 static func water_at_cell(cell_id: int, minute: int, weather: Dictionary, waterways: Dictionary) -> Dictionary:

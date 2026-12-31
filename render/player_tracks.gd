@@ -1,11 +1,15 @@
 # file: render/player_tracks.gd
 extends RefCounted
 
+const PrintArt := preload("res://render/print_art.gd")
+const StepGround := preload("res://render/step_ground.gd")
+
 const MAX_PRINTS: int = 64
 const STEP_DISTANCE: float = 0.75
 const JUMP_DISTANCE: float = 2.0
 const LIFT: float = 0.015
-const PRINT_SIZE: Vector2 = Vector2(0.11, 0.25)
+const PRINT_SIZE: Vector2 = Vector2(0.13, 0.29)
+const FOOT_APART: float = 0.085  # 걷는 선에서 한 발까지
 
 
 func update(host: Variant, delta: float) -> Dictionary:
@@ -69,8 +73,8 @@ func _ensure_root(host_node: Node, host_obj: Object) -> Node3D:
 
 
 func _is_sand(host_obj: Object, world: Object, xz: Vector2) -> bool:
-	var result: Variant = world.call("biome_at", xz)
-	if str(result) != "BEACH":
+	# 군계 이름이 아니라 보이는 땅으로 가른다. 눈앞의 모래밭 칸이 "숲"이라 발자국이 하나도 안 남던 것(12-31)
+	if not StepGround.at(world, xz) in ["sand", "mud"]:
 		return false
 	if not world.has_method("water_at"):
 		return true
@@ -80,8 +84,8 @@ func _is_sand(host_obj: Object, world: Object, xz: Vector2) -> bool:
 	var minute: int = sim.call("get_total_minutes")
 	var weather: Dictionary = sim.call("get_weather")
 	var water: Dictionary = world.call("water_at", xz, minute, weather)
-	return float(water.get("depth", 0.0)) <= 0.0
-
+	var ground: float = float(world.height_at(xz))
+	return is_finite(ground) and (String(water.get("kind", "")) == "DRY" or float(water["surface_y"]) <= ground)
 
 func _add_print(root: Node3D, host_obj: Object, world: Object, xz: Vector2, dir: Vector2, fallback_y: float) -> void:
 	var mesh: PlaneMesh = PlaneMesh.new()
@@ -97,13 +101,14 @@ func _add_print(root: Node3D, host_obj: Object, world: Object, xz: Vector2, dir:
 	host_obj.set_meta("player_tracks_next", next_number + 1)
 	mi.mesh = mesh
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var foot: Vector2 = xz + Vector2(-dir.y, dir.x) * (FOOT_APART if next_number % 2 == 1 else -FOOT_APART)  # 왼발 오른발
 	var ground_y: float = fallback_y
-	var height_value: Variant = world.call("height_at", xz)
+	var height_value: Variant = world.call("height_at", foot)
 	if height_value is float or height_value is int:
 		var h: float = float(height_value)
 		if is_finite(h):
 			ground_y = h
-	mi.position = Vector3(xz.x, ground_y + LIFT, xz.y)
+	mi.position = Vector3(foot.x, ground_y + LIFT, foot.y)
 	mi.rotation = Vector3(0.0, atan2(-dir.x, -dir.y), 0.0)
 	root.add_child(mi)
 	while root.get_child_count() > MAX_PRINTS:
@@ -112,31 +117,5 @@ func _add_print(root: Node3D, host_obj: Object, world: Object, xz: Vector2, dir:
 		oldest.free()
 
 
-func _print_material(host_obj: Object) -> StandardMaterial3D:
-	if host_obj.has_meta("player_tracks_material"):
-		var stored: Variant = host_obj.get_meta("player_tracks_material")
-		if stored is StandardMaterial3D:
-			return stored as StandardMaterial3D
-	var img: Image = Image.create(64, 32, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.0, 0.0, 0.0, 0.0))
-	var ink: Color = Color(0.24, 0.17, 0.11, 0.85)
-	_ellipse(img, 32, 20, 10, 9, ink)
-	_ellipse(img, 24, 8, 4, 4, ink)
-	_ellipse(img, 31, 5, 4, 4, ink)
-	_ellipse(img, 38, 7, 4, 4, ink)
-	var tex: ImageTexture = ImageTexture.create_from_image(img)
-	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_texture = tex
-	host_obj.set_meta("player_tracks_material", mat)
-	return mat
-
-
-func _ellipse(img: Image, cx: int, cy: int, rx: int, ry: int, col: Color) -> void:
-	for y: int in range(img.get_height()):
-		for x: int in range(img.get_width()):
-			var vx: float = float(x - cx) / float(rx)
-			var vy: float = float(y - cy) / float(ry)
-			if vx * vx + vy * vy <= 1.0:
-				img.set_pixel(x, y, col)
+func _print_material(_host_obj: Object) -> ShaderMaterial:
+	return PrintArt.material("boot")

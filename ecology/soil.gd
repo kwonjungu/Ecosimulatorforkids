@@ -5,7 +5,9 @@ const DECOMP_RATE_PER_DAY := 0.12
 const RAIN_GAIN_PER_MM := 0.008
 const NUTRIENT_YIELD := 1.0
 const FIELD_CAPACITY := 0.55
-const DRAINAGE_PER_DAY := 0.8
+const DRAINAGE_PER_DAY := 3.0 # 포장 용수량을 넘는 물은 하루이틀이면 빠진다
+# 흙 영양분 상한. 식물 효과는 5에서 이미 가득 차므로 생태는 그대로이고, 끝없이 쌓이는 것만 막는다.
+const NUTRIENT_CAP := 50.0
 
 
 static func drain(moisture: float, dt_days: float) -> float:

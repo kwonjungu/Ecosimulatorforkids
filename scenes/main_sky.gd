@@ -140,7 +140,9 @@ func _update_sky(host: Variant) -> void:
 		var horizon_a: Color = SkyLib.horizon_color(str(blend.get("preset_a", "DAY")))
 		var horizon_b: Color = SkyLib.horizon_color(str(blend.get("preset_b", "DAY")))
 		var sky_horizon: Color = horizon_a.lerp(horizon_b, clampf(float(blend.get("blend", 0.0)), 0.0, 1.0))
-		host._env.fog_light_color = sky_horizon.lerp(Color(0.55, 0.57, 0.61), overcast * 0.85)
+		# 흐림 회색도 해가 지면 어두워진다. 하늘 셰이더의 night_dim과 같은 때에 바뀌고, 해가 떠 있으면 예전 색 그대로다
+		var fog_gray: Color = Color(0.10, 0.13, 0.20).lerp(Color(0.55, 0.57, 0.61), smoothstep(-0.30, 0.0, elevation))
+		host._env.fog_light_color = sky_horizon.lerp(fog_gray, overcast * 0.85)
 		host._env.fog_light_energy = 1.0
 		host._env.fog_aerial_perspective = float(fog.get("aerial_perspective", 0.65))
 		host._env.fog_sky_affect = float(fog.get("sky_affect", 0.14))

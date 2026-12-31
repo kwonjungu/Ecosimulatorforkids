@@ -2,6 +2,7 @@
 extends Control
 
 var _pages: Array = []
+var _tags: Array = []
 var _current: int = 0
 var _paper: Texture2D = null
 var _sketches: Dictionary = {}
@@ -26,11 +27,26 @@ func open_pages(pages: Array, paper: Texture2D, sketches: Dictionary, pixels: Ve
 				_pages = []
 				_current = 0
 				return {"ok": false}
+	var previous: int = -1
+	var previous_id: String = ""
+	if _current >= 0 and _current < _pages.size():
+		previous = int(_pages[_current].get("page", -1))
+		previous_id = str(_tags[_current]) if _current < _tags.size() else ""
 	_pages = pages
+	_tags = get_meta("page_tags", [])
+	remove_meta("page_tags")
 	_paper = paper
 	_sketches = sketches
 	_pixels = pixels
 	_current = 0
+	var same: int = -1
+	for i in _pages.size():
+		if previous_id != "" and i < _tags.size() and str(_tags[i]) == previous_id:
+			same = i
+			break
+		if same < 0 and int(_pages[i].get("page", -1)) == previous:
+			same = i  # 이름표가 없는 쪽은 번호로
+	_current = maxi(same, 0)
 	set_anchors_preset(Control.PRESET_TOP_LEFT)
 	position = Vector2.ZERO
 	size = pixels
@@ -38,7 +54,6 @@ func open_pages(pages: Array, paper: Texture2D, sketches: Dictionary, pixels: Ve
 	_show_current()
 	var first_data: Dictionary = _pages[0]
 	return {"ok": true, "page": int(first_data.get("page", 0))}
-
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not visible:
@@ -160,7 +175,15 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var key_event: InputEventKey = event as InputEventKey
 		if key_event.pressed and not key_event.echo:
-			if key_event.keycode == KEY_ESCAPE or key_event.keycode == KEY_J:
+			var code: int = int(key_event.keycode)
+			var host: Node = self
+			while host != null and not host.has_method("get_settings"):
+				host = host.get_parent()
+			if host != null:
+				var mapped: InputEventKey = preload("res://scenes/main_keys.gd").canon(host, key_event)
+				if mapped != null:
+					code = int(mapped.keycode)
+			if key_event.keycode == KEY_ESCAPE or code == KEY_J:
 				visible = false
 			elif key_event.keycode == KEY_RIGHT:
 				if not _pages.is_empty() and _current < _pages.size() - 1:
@@ -175,3 +198,4 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton:
 		if get_viewport() != null:
 			get_viewport().set_input_as_handled()
+

@@ -21,6 +21,10 @@ func record(host: Variant, animals: Array, minute: int, first_minute_frame: bool
 	if typeof(ppos) != TYPE_VECTOR3 or not ppos.is_finite():
 		return {"ok": false}
 	var player_xz: Vector2 = Vector2(ppos.x, ppos.z)
+	if first_minute_frame and log.has_method("guard"):
+		var case_v: Variant = host.get_meta("case") if host.has_meta("case") else null
+		var trail_of: String = String((case_v as Object).call("get_state").get("actor", "")) if case_v is Object and is_instance_valid(case_v) and (case_v as Object).has_method("get_state") else ""
+		log.guard(int(trail_of) if trail_of.is_valid_int() else -1, player_xz)
 	var moves: int = 0
 	var forages: int = 0
 	var kills: int = 0
@@ -74,7 +78,15 @@ func record(host: Variant, animals: Array, minute: int, first_minute_frame: bool
 			e["xz"] = xz
 		if not bool(e.get("moved", false)) and dist >= 0.5:
 			var cell: int = Grid.cell_id(Grid.world_to_cell(xz))
-			if cell >= 0 and log.record("move", sid, cell, minute, p3, cum, Vector3.UP, aid):
+			var submerged := false
+			var world: Variant = host.get("_world")
+			if cell >= 0 and world is Object and world.has_method("water_at") and world.has_method("height_at"):
+				var water: Variant = world.water_at(xz, minute)
+				if water is Dictionary and water.get("kind", "") not in ["", "DRY"]:
+					var surface: float = float(water["surface_y"]) if water.get("surface_y") is float or water.get("surface_y") is int else NAN
+					var ground: float = world.height_at(xz)
+					submerged = is_finite(surface) and is_finite(ground) and surface - ground > 0.05
+			if cell >= 0 and not submerged and log.record("move", sid, cell, minute, p3, cum, Vector3.UP, aid):
 				e["moved"] = true
 				moves += 1
 		if bool(e.get("ate", false)) and not bool(e.get("fed", false)):
@@ -87,7 +99,29 @@ func record(host: Variant, animals: Array, minute: int, first_minute_frame: bool
 	var eco: Variant = null
 	if sim.has_method("get_ecosystem"):
 		eco = sim.get_ecosystem()
-	if eco == null or not eco.has_method("get_ledger") or not eco.has_method("get_recent_predation_cells"):
+	if eco == null:
+		return {"ok": true, "moves": moves, "forages": forages, "kills": kills}
+	if not eco.has_method("take_kills"):
+		return _record_by_ledger(host, eco, log, animals, minute, player_xz, moves, forages)
+	# 생태계가 틱 안에서 모은 (잡힌 종, 칸, 잡은 종)을 그대로 적는다. 틱마다 한 번만 나온다
+	for kill: Array in eco.take_kills():
+		var c: int = kill[1]
+		if c < 0 or c >= Grid.SIZE * Grid.SIZE:
+			continue
+		var center: Vector2 = Grid.cell_center(Grid.id_to_cell(c))
+		if not center.is_finite() or center.distance_to(player_xz) > 60.0:
+			continue
+		var spot: Vector3 = Vector3(center.x, _ground_y(host, center), center.y)
+		if log.record("kill", kill[0], c, minute, spot, Vector2.ZERO, Vector3.UP, _actor_for(animals, kill[2], center)):
+			kills += 1
+			if log.has_method("name_hunter"):
+				log.name_hunter(minute, c, kill[0], kill[2])
+	return {"ok": true, "moves": moves, "forages": forages, "kills": kills}
+
+# take_kills 가 없는 생태계(계약 시험 C465 의 가짜)만 쓰는 옛 방식: 장부의 증가와 최근 칸
+func _record_by_ledger(host: Variant, eco: Variant, log: Variant, animals: Array, minute: int, player_xz: Vector2, moves: int, forages: int) -> Dictionary:
+	var kills: int = 0
+	if not eco.has_method("get_ledger") or not eco.has_method("get_recent_predation_cells"):
 		return {"ok": true, "moves": moves, "forages": forages, "kills": kills}
 	var prev: Dictionary = {}
 	if host.has_meta("wildlife_predation_deaths"):
@@ -118,13 +152,13 @@ func record(host: Variant, animals: Array, minute: int, first_minute_frame: bool
 		var spot: Vector3 = Vector3(center.x, _ground_y(host, center), center.y)
 		for victim in victims:
 			var vic: String = str(victim)
-			if log.record("kill", vic, c, minute, spot, Vector2.ZERO, Vector3.UP, _actor_for(animals, vic, center)):
+			if log.record("kill", vic, c, minute, spot, Vector2.ZERO, Vector3.UP, _predator_near(animals, vic, center)):
 				kills += 1
 	return {"ok": true, "moves": moves, "forages": forages, "kills": kills}
 
 func _entry_for(state: Dictionary, aid: int, sid: String) -> Dictionary:
 	var got: Variant = state.get(aid, null)
-	if typeof(got) == TYPE_DICTIONARY:
+	if typeof(got) == TYPE_DICTIONARY and got.get("sid") == sid:
 		return got
 	var e: Dictionary = {"sid": sid, "dist": 0.0, "delta": Vector2.ZERO, "moved": false, "ate": false, "pos3": Vector3.ZERO, "xz": Vector2.ZERO, "fed": false}
 	state[aid] = e
@@ -150,7 +184,28 @@ func _ground_y(host: Variant, center: Vector2) -> float:
 		return h
 	return 0.0
 
-func _actor_for(animals: Array, victim: String, center: Vector2) -> int:
+# 그 칸에서 잡은 종의 가장 가까운 개체. 가까이(60m) 없으면 -1
+func _actor_for(animals: Array, killer: String, center: Vector2) -> int:
+	var actor: int = -1
+	var best: float = 0.0
+	for row in animals:
+		if typeof(row) != TYPE_DICTIONARY or killer == "" or str(row.get("species_id", "")) != killer:
+			continue
+		var pos_v: Variant = row.get("position", null)
+		if typeof(pos_v) != TYPE_VECTOR2 or not pos_v.is_finite():
+			continue
+		var d: float = pos_v.distance_to(center)
+		if d > 60.0:
+			continue
+		var aid_v: Variant = row.get("agent_id", null)
+		if typeof(aid_v) != TYPE_INT or aid_v < 0:
+			continue
+		if actor < 0 or d < best or (d == best and aid_v < actor):
+			actor = aid_v
+			best = d
+	return actor
+
+func _predator_near(animals: Array, victim: String, center: Vector2) -> int:
 	var actor: int = -1
 	var best: float = 0.0
 	for row in animals:

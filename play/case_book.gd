@@ -136,7 +136,13 @@ func restore(data: Dictionary) -> bool:
 			return false
 		var last_record: Dictionary = normalized_records[normalized_records.size() - 1]
 		var last_state: Dictionary = last_record["state"]
-		if not _dict_equal(last_state, case_state):
+		var previous: Array = last_state["seen"]
+		var current: Array = case_state["seen"]
+		if current.slice(0, previous.size()) != previous:
+			return false
+		var expected: Dictionary = last_state.duplicate()
+		expected["seen"] = current
+		if not _dict_equal(expected, case_state):
 			return false
 	var new_case: RefCounted = CaseScript.new()
 	if not new_case.restore(case_dict):
@@ -145,7 +151,6 @@ func restore(data: Dictionary) -> bool:
 	_records = normalized_records
 	_closed = closed_bool
 	return true
-
 
 func _is_int_value(v: Variant) -> bool:
 	if typeof(v) == TYPE_INT:

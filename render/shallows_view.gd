@@ -184,8 +184,11 @@ func update(host: Variant) -> Dictionary:
 			var asset_height: float = 0.0
 			if entry.has("height") and _is_finite_number(entry["height"]):
 				asset_height = float(entry["height"])
-			if kind_name == "kelp" and depth < 0.9:
-				continue
+			if kind_name == "kelp":  # 칸마다 한 값인 수심이 아니라 보이는 바닥과 썰물(540분)의 물낯으로 잰다. 물 위로 솟지 않게
+				var low: Dictionary = world.water_at(pos, 540, weather)
+				depth = float(low.get("surface_y", 0.0)) - float(h)
+				if String(low.get("kind", "")) != "OCEAN" or depth < 0.9:
+					continue
 			if kind_name == "kelp" and asset_height > 0.0:
 				var fit: float = (depth - 0.05) / (asset_height * 0.9)
 				if fit < scale_min:

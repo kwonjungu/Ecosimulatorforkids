@@ -13,6 +13,7 @@ var _attached: Dictionary = {}
 var _baked: Dictionary = {}
 var _materials: Dictionary = {}
 
+const SUN_COLOR := Color(1.0, 0.92, 0.78)  # water.gdshader의 sun_color 기본값
 static func _make_normal_texture(seed_value: int, freq: float, strength: float) -> Texture2D:
 	var clean_freq: float = clampf(freq, 0.001, 0.25) if not is_nan(freq) and not is_inf(freq) else 0.035
 	var clean_strength: float = clampf(strength, 0.0, 32.0) if not is_nan(strength) and not is_inf(strength) else 8.0
@@ -398,6 +399,8 @@ func apply_params(params: Dictionary, planar_tex: Texture2D = null) -> void:
 		mat.set_shader_parameter("sun_direction", sun_direction_clean)
 		mat.set_shader_parameter("sunset_color", sunset_color_clean)
 		mat.set_shader_parameter("sunset_strength", sunset_strength_clean)
+		# 해 반짝임: 낮게 걸린 해에서는 노을빛. 한낮(세기 0)은 셰이더 기본색 그대로
+		mat.set_shader_parameter("sun_color", SUN_COLOR.lerp(sunset_color_clean, sunset_strength_clean))
 		mat.set_shader_parameter("shallow_color", params.get("shallow_color", Color(0.14, 0.48, 0.50)))
 		mat.set_shader_parameter("deep_color", params.get("deep_color", Color(0.03, 0.14, 0.24)))
 		mat.set_shader_parameter("wave_normal_a", texs.get("wave_normal_a"))

@@ -36,10 +36,10 @@ func _copy_agent(rec: Dictionary) -> Dictionary:
 	return rec.duplicate()
 
 func _spawn_offset(cid: int, aid: int) -> Vector2:
-	var h: int = hash([cid, aid])
-	var ang: float = float(h & 0xfff) / 4096.0 * TAU
-	var rad: float = float((h >> 12) & 0xff) / 255.0 * 4.0
-	return Vector2(cos(ang) * rad, sin(ang) * rad)
+	# 해바라기 씨 꼴: 간격은 지키면서 한 원 위에 줄 서지 않는다. 가장 먼 자리도 16m 칸 안이다
+	var k: float = float(posmod(aid, 16))
+	var angle: float = k * 2.399963 + float(posmod(hash(cid), 4096)) * TAU / 4096.0
+	return Vector2.from_angle(angle) * 7.0 * sqrt((k + 0.5) / 16.0)
 
 func _cell_center_w(cx: int, cy: int) -> Vector2:
 	return Vector2(_grid_origin.x + (float(cx) + 0.5) * Grid.CELL, _grid_origin.y + (float(cy) + 0.5) * Grid.CELL)

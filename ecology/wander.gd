@@ -4,21 +4,24 @@ extends RefCounted
 const Grid := preload("res://core/grid.gd")
 const Water := preload("res://world/water.gd")
 const Agents := preload("res://ecology/agents.gd")
+const FleeCover := preload("res://ecology/flee_cover.gd")
 
 const DECIDE_HZ := 6.0
 const MAX_CLIFF_SLOPE := 0.85
 const DEFAULT_TURN_RATE := 4.5
 const PREDATOR_THREAT_RANGE_M := 22.0
+const WET_M := 0.1  # 땅 동물이 발을 들이지 않는 실제 수심(물낯 - 그 자리 보이는 땅)
+const NO_WATER := -1000000000.0
 const SPECIES_PROFILES := {
 	"A01": {"loco": "air", "walk": 0.0, "run": 0.0, "fly": 3.5, "swim": 0.0, "rest_min": 4.0, "rest_max": 12.0, "flight_y": 25.0, "predator": false, "prey": [], "active_hours": [[6, 19]]},
-	"A02": {"loco": "land", "walk": 1.2, "run": 2.4, "fly": 0.0, "swim": 0.0, "rest_min": 3.0, "rest_max": 10.0, "flight_y": 0.0, "predator": false, "prey": [], "active_hours": [[19, 24], [0, 5]]},
-	"A03": {"loco": "land", "walk": 0.8, "run": 1.6, "fly": 0.0, "swim": 0.0, "rest_min": 5.0, "rest_max": 15.0, "flight_y": 0.0, "predator": false, "prey": [], "active_hours": [[6, 18]]},
-	"A04": {"loco": "water", "walk": 0.0, "run": 0.0, "fly": 0.0, "swim": 2.2, "rest_min": 4.0, "rest_max": 10.0, "flight_y": 0.0, "predator": true, "prey": ["A02"], "active_hours": [[6, 20]]},
-	"A05": {"loco": "amphibious", "walk": 1.6, "run": 3.2, "fly": 0.0, "swim": 1.6, "rest_min": 5.0, "rest_max": 15.0, "flight_y": 0.0, "predator": false, "prey": [], "active_hours": [[5, 12], [16, 20]]},
-	"A06": {"loco": "land", "walk": 4.5, "run": 9.0, "fly": 0.0, "swim": 0.0, "rest_min": 5.0, "rest_max": 16.0, "flight_y": 0.0, "predator": false, "prey": [], "active_hours": [[19, 24], [0, 4], [5, 10]]},
-	"A07": {"loco": "land", "walk": 0.5, "run": 1.0, "fly": 0.0, "swim": 0.0, "rest_min": 5.0, "rest_max": 14.0, "flight_y": 0.0, "predator": true, "prey": ["A01", "A02"], "active_hours": [[17, 24], [0, 6]], "shore": true, "hop_s": 1.5, "sit_s": 4.0},
+	"A02": {"wary": true, "shy": [4.0, 2.0, 5.0], "loco": "land", "walk": 1.2, "run": 2.4, "fly": 0.0, "swim": 0.0, "rest_min": 3.0, "rest_max": 10.0, "flight_y": 0.0, "predator": false, "prey": [], "active_hours": [[19, 24], [0, 5]]},
+	"A03": {"wary": true, "shy": [7.0, 4.0, 6.0], "loco": "land", "walk": 0.8, "run": 1.6, "fly": 0.0, "swim": 0.0, "rest_min": 5.0, "rest_max": 15.0, "flight_y": 0.0, "predator": false, "prey": [], "active_hours": [[6, 18]]},
+	"A04": {"wary": true, "shy": [7.0, 5.0, 4.0], "loco": "water", "walk": 0.0, "run": 0.0, "fly": 0.0, "swim": 2.2, "rest_min": 4.0, "rest_max": 10.0, "flight_y": 0.0, "predator": true, "prey": ["A02"], "active_hours": [[6, 20]]},
+	"A05": {"wary": true, "shy": [12.0, 7.0, 8.0], "loco": "amphibious", "walk": 1.6, "run": 3.2, "fly": 0.0, "swim": 1.6, "rest_min": 5.0, "rest_max": 15.0, "flight_y": 0.0, "predator": false, "prey": [], "active_hours": [[5, 12], [16, 20]]},
+	"A06": {"wary": true, "cover": true, "loco": "land", "walk": 4.5, "run": 9.0, "fly": 0.0, "swim": 0.0, "rest_min": 5.0, "rest_max": 16.0, "flight_y": 0.0, "predator": false, "prey": [], "active_hours": [[19, 24], [0, 4], [5, 10]]},
+	"A07": {"wary": true, "shy": [5.0, 2.0, 10.0], "loco": "land", "walk": 0.5, "run": 1.0, "fly": 0.0, "swim": 0.0, "rest_min": 5.0, "rest_max": 14.0, "flight_y": 0.0, "predator": true, "prey": ["A01", "A02"], "active_hours": [[17, 24], [0, 6]], "shore": true, "hop_s": 1.5, "sit_s": 4.0},
 	"A08": {"loco": "air", "walk": 0.0, "run": 0.0, "fly": 15.0, "swim": 0.0, "rest_min": 4.0, "rest_max": 11.0, "flight_y": 30.0, "predator": true, "prey": ["A03", "A04", "A07"], "active_hours": [[6, 18]]},
-	"A09": {"loco": "land", "walk": 6.0, "run": 12.0, "fly": 0.0, "swim": 0.0, "rest_min": 6.0, "rest_max": 18.0, "flight_y": 0.0, "predator": true, "prey": ["A05", "A06"], "active_hours": [[7, 18]]},
+	"A09": {"wary": true, "shy": [14.0, 0.0, 5.0], "loco": "land", "walk": 6.0, "run": 12.0, "fly": 0.0, "swim": 0.0, "rest_min": 6.0, "rest_max": 18.0, "flight_y": 0.0, "predator": true, "prey": ["A05", "A06"], "active_hours": [[7, 18]]},
 	"A10": {"loco": "air", "walk": 0.0, "run": 0.0, "fly": 22.0, "swim": 0.0, "rest_min": 4.0, "rest_max": 12.0, "flight_y": 28.0, "predator": true, "prey": ["A04", "A05", "A06"], "active_hours": [[5, 19]]},
 }
 
@@ -26,7 +29,21 @@ var _decide_hz: float = DECIDE_HZ
 var _decide_count: int = 0
 var _shore_stale: bool = true
 var _seed_value: int = 0
-var _runtime: Dictionary = {}
+# Rust 판(native\animals)이 있으면 계산과 runtime 을 그쪽이 맡는다. 없거나 못 읽히면 이 파일의 GDScript 로 돈다.
+# runtime 은 밖에서 _runtime 을 읽는 순간 사전으로 돌려받고, 다음 step 에 다시 넘긴다(저장 모양은 그대로)
+const RUST_CLASS := &"BionAnimals"
+static var use_rust := true  # 두 판을 견줄 때만 끈다
+static var _told := false  # 어느 판인지 로그에 한 번만 찍는다
+var _rs: Object = null
+var _rs_live: bool = false
+var _rs_wait: bool = false  # 아직 안 만듦
+static var off_main := false  # 불러오는 화면의 뒤 스레드에서 짓는 동안 참(main_boot). 거기서 Rust 를 만들거나 부르면 게임이 죽는다
+var _runtime: Dictionary = {}:
+	get:
+		if _rs_live:
+			_rs_live = false
+			_runtime = _rs.export_runtime()
+		return _runtime
 var _cell_cache: Dictionary = {}
 var _cache_valid: bool = false
 var _cache_minute: int = -1
@@ -41,6 +58,10 @@ var _step_cs: float = 16.0
 var _step_half: float = 1024.0
 var _step_waterways: Dictionary = {}
 var _held: Array = []
+var _ground := Callable()  # 보이는 땅 높이(world.height_at). 없으면 옛 칸 수심으로 잰다
+var _flee: RefCounted = null
+var _corners: Dictionary = {}  # 보이는 땅의 4m 꼭짓점 높이(한 번만 묻는다)
+var _dry: bool = false  # 지금 옮기는 동물이 물을 피하는 땅 동물인가
 
 static func _num(v: Variant, fallback: float = 0.0) -> float:
 	if typeof(v) == TYPE_FLOAT or typeof(v) == TYPE_INT:
@@ -112,17 +133,168 @@ static func sync_to_activation(activation: RefCounted, moved_agents: Array) -> v
 
 const Soundscape := preload("res://audio/soundscape.gd")
 
+func _init() -> void:
+	_rs_wait = use_rust and ClassDB.class_exists(&"BionAnimals")
+	_make_rust()
+
+func _make_rust() -> void:
+	if off_main:
+		return
+	if _rs_wait:
+		_rs_wait = false
+		_rs = ClassDB.instantiate(&"BionAnimals")
+		_rs.configure(SPECIES_PROFILES)
+		_hook_rust()
+	if not _told:
+		_told = true
+		print("animals: Rust version (BionAnimals)" if _rs != null else "animals: gdscript version")
+
+## main 이 보이는 땅과 숨을 곳을 알려 준다
+func set_world(ground: Callable, cover: Callable) -> void:
+	_ground = ground
+	_corners.clear()
+	_flee = FleeCover.new()
+	_flee.set("cover", cover)
+	_hook_rust()
+
+func has_world() -> bool:
+	return _ground.is_valid()
+
+func _hook_rust() -> void:
+	if _rs != null and _flee != null and _rs.has_method("set_hooks"):
+		_rs.set_hooks(_ground, Callable(_flee, "step"))
+
+## 그 자리를 덮는 물낯 높이. 칸 가운데가 뭍이어도 곁에 바다가 있으면 낮은 땅은 잠긴다
+static func water_level(pos: Vector2, minute: int, weather: Dictionary, ways: Dictionary) -> float:
+	var n: int = int(ways.get("size", 128))
+	var cs: float = float(ways.get("cell_size", 16.0))
+	var gx: int = floori((pos.x + float(n) * cs * 0.5) / cs)
+	var gy: int = floori((pos.y + float(n) * cs * 0.5) / cs)
+	var tide: float = Water.tide_height(minute)
+	if gx < 0 or gy < 0 or gx >= n or gy >= n:
+		return tide
+	if not ways.has("ocean_mask") or not ways.has("coast_mask") or not ways.has("lake_mask") or not ways.has("river_mask") or not ways.has("wetland_mask") or not ways.has("river_surface"):
+		return NO_WATER
+	var id: int = gy * n + gx
+	var ocean: PackedByteArray = ways["ocean_mask"]
+	var coast: PackedByteArray = ways["coast_mask"]
+	var inter: Variant = ways.get("intertidal_mask", null)
+	if ocean[id] == 1:
+		return tide
+	if (ways["lake_mask"] as PackedByteArray)[id] == 1 or (ways["river_mask"] as PackedByteArray)[id] == 1:
+		return float((ways["river_surface"] as PackedFloat32Array)[id])
+	var salt: bool = false
+	for dy: int in range(-1, 2):
+		for dx: int in range(-1, 2):
+			var x: int = gx + dx
+			var y: int = gy + dy
+			if x < 0 or y < 0 or x >= n or y >= n:
+				continue
+			var k: int = y * n + x
+			if ocean[k] == 1 or coast[k] == 1 or (inter is PackedByteArray and k < (inter as PackedByteArray).size() and (inter as PackedByteArray)[k] == 1):
+				salt = true
+	if (ways["wetland_mask"] as PackedByteArray)[id] == 1:
+		var rain: float = maxf(0.0, float(weather.get("rain_mm_h", 0.0)))
+		if not is_finite(rain):
+			rain = 0.0
+		var wet: float = 0.25 + clampf(rain * 0.015, 0.0, 0.35)
+		return maxf(wet, tide) if salt else wet
+	return tide if salt else NO_WATER
+
+func _depth_at(pos: Vector2, minute: int, weather: Dictionary) -> float:
+	var level: float = water_level(pos, minute, weather, _step_waterways)
+	if level <= NO_WATER:
+		return 0.0
+	return maxf(0.0, level - _feet(pos))
+
+func _corner(ix: int, iz: int) -> float:
+	var key: int = iz * 100000 + ix
+	var h: Variant = _corners.get(key)
+	if h == null:
+		h = float(_ground.call(Vector2(float(ix) * 4.0 - 1024.0, float(iz) * 4.0 - 1024.0)))
+		_corners[key] = h
+	return h
+
+## world.height_at 과 같은 삼각형 위의 높이
+func _feet(pos: Vector2) -> float:
+	var gx: float = clampf((float(pos.x) + 1024.0) / 4.0, 0.0, 512.0)
+	var gz: float = clampf((float(pos.y) + 1024.0) / 4.0, 0.0, 512.0)
+	var ix: int = mini(int(gx), 511)
+	var iz: int = mini(int(gz), 511)
+	var fx: float = gx - float(ix)
+	var fz: float = gz - float(iz)
+	var b: float = _corner(ix + 1, iz)
+	var c: float = _corner(ix, iz + 1)
+	if fx + fz <= 1.0:
+		var a: float = _corner(ix, iz)
+		return a + (b - a) * fx + (c - a) * fz
+	var d: float = _corner(ix + 1, iz + 1)
+	return d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fz)
+
+## 물에 든 땅 동물이 나갈 쪽: 가까운 거리부터 여덟 갈래에서 마른 곳(그중 집에 가까운 쪽), 없으면 가장 얕은 쪽
+func _shallow_dir(pos: Vector2, home: Vector2, minute: int, weather: Dictionary) -> Vector2:
+	var low_dir: Vector2 = Vector2.ZERO
+	var low: float = _depth_at(pos, minute, weather)
+	for radius: float in [2.0, 6.0, 16.0, 48.0]:
+		var best: Vector2 = Vector2.ZERO
+		var best_home: float = INF
+		for k: int in range(8):
+			var dir: Vector2 = Vector2.from_angle(float(k) * TAU / 8.0)
+			var at: Vector2 = pos + dir * radius
+			if _slope_fast(at) > MAX_CLIFF_SLOPE:
+				continue
+			var depth: float = _depth_at(at, minute, weather)
+			if depth <= WET_M and at.distance_to(home) < best_home:
+				best_home = at.distance_to(home)
+				best = dir
+			if depth < low:
+				low = depth
+				low_dir = dir
+		if best != Vector2.ZERO:
+			return best
+	if low_dir != Vector2.ZERO:
+		return low_dir
+	return (home - pos).normalized()
+
+# Rust 쪽에 지금 runtime 을 넘기고 그 객체를 돌려준다. 없으면 null
+func rust_core() -> Object:
+	if off_main:
+		return null
+	if _rs_wait:
+		_make_rust()
+	if _rs != null and not _rs_live:
+		_rs.import_runtime(_runtime)
+		_rs_live = true
+	return _rs
+
+# Rust 가 실패하면 상태를 돌려받고 GDScript 로 계속한다
+func drop_rust() -> void:
+	if _rs == null:
+		return
+	var kept: Dictionary = _runtime
+	_rs = null
+	_runtime = kept
+	push_warning("BionAnimals 가 실패해 gdscript 판으로 돌아감")
+
 func setup(seed_value: int = 0, decide_hz: float = DECIDE_HZ) -> void:
 	_seed_value = seed_value
 	_decide_hz = clampf(decide_hz if is_finite(decide_hz) else DECIDE_HZ, 5.0, 10.0)
 	_decide_count = 0
+	if _rs != null:
+		_rs.setup()
+	_rs_live = false
 	_runtime.clear()
 	_cache_valid = false
 	_cell_cache.clear()
 	_shore_stale = true
+	if _flee != null:
+		_flee.clear()
 
 func reset() -> void:
 	_decide_count = 0
+	if _rs != null:
+		_rs.reset()
+	_rs_live = false
 	_runtime.clear()
 	_cache_valid = false
 	_cell_cache.clear()
@@ -273,6 +445,8 @@ func _is_forbidden(pos: Vector2, loco: String, minute: int, weather: Dictionary)
 	if _slope_fast(pos) > MAX_CLIFF_SLOPE:
 		return true
 	if loco == "land":
+		if _dry and _ground.is_valid():
+			return _depth_at(pos, minute, weather) > WET_M
 		return _cell_sample(pos, minute, weather).y > 0.2
 	return false
 
@@ -305,6 +479,11 @@ func _desired_speed(p: Dictionary, loco: String, action: String) -> float:
 	var w: float = maxf(0.0, float(p.get("walk", 0.0)))
 	return w if w > 0.0 else maxf(0.0, float(p.get("run", 0.0)))
 
+var _sense: Dictionary = {}
+
+func set_sense(sense: Dictionary) -> void:
+	_sense = sense
+
 func step(agents: Array, dt: float, waterways: Dictionary = {}, minute: int = 0, weather: Dictionary = {}, grid_override: Dictionary = {}) -> Array:
 	_ensure_cache(minute, weather, waterways)
 	_step_waterways = waterways
@@ -313,6 +492,13 @@ func step(agents: Array, dt: float, waterways: Dictionary = {}, minute: int = 0,
 	_step_half = float(_step_n) * _step_cs * 0.5
 	var hv: Variant = waterways.get("heights", null)
 	_step_arr = hv if hv is PackedFloat32Array else PackedFloat32Array()
+	var core: Object = rust_core()
+	if core != null:
+		var fast: Array = core.step(agents, dt, waterways, minute, weather, _held, _seed_value, _decide_hz)
+		_decide_count += int(core.take_decides())
+		if not fast.is_empty() or agents.is_empty():
+			return fast
+		drop_rust()
 	var interval: float = 1.0 / maxf(1.0, _decide_hz)
 	var preds: Array = []
 	for o: Variant in agents:
@@ -347,6 +533,7 @@ func step(agents: Array, dt: float, waterways: Dictionary = {}, minute: int = 0,
 		var p: Dictionary = _profile(sid)
 		var loco: String = String(p.get("loco", "land")) if not p.is_empty() else "land"
 		var is_pred: bool = bool(p.get("predator", false)) if not p.is_empty() else false
+		_dry = loco == "land" and not p.has("shore")
 		var rt: Dictionary = _runtime.get(aid, {})
 		if rt.is_empty():
 			rt = {"timer": 0.0, "heading": 0.0, "speed_mps": 0.0, "decision": {}, "wander_target": pos + Vector2(30.0, 0.0), "wp_idx": 0, "retry_left": 0.0, "stopped": false, "active_prev": true, "force_decide": false, "prev_action": "", "stuck_time": 0.0, "food_skip": []}
@@ -453,14 +640,56 @@ func step(agents: Array, dt: float, waterways: Dictionary = {}, minute: int = 0,
 		var sitting: bool = false
 		if p.has("hop_s") and action != "FLEE" and action != "REST":
 			var clock: float = float(rt.get("hop_clock", float(posmod(aid, 11)) * 0.5)) + dt_cap
-			rt["hop_clock"] = clock
+			_set_hop(rt, clock)
 			sitting = fposmod(clock, float(p["hop_s"]) + float(p["sit_s"])) >= float(p["hop_s"])
 			if sitting:
 				desired = 0.0
-		var cur_speed: float = float(rt.get("speed_mps", 0.0)) + clampf(desired - float(rt.get("speed_mps", 0.0)), -4.0 * dt_cap, 4.0 * dt_cap)
+		# 알아챔: 알아채는 종만. 결정은 여기 한 곳에서 한다
+		var mind: Dictionary = {}
+		var mode: String = ""
+		# 성격 있는 종은 40m 안이거나 이미 알아챈 것만 잰다
+		if p.has("wary") and not _sense.is_empty() and (not p.has("shy") or rt.has("alert") or pos.distance_to(_sense.get("at", Vector2.ZERO)) <= 40.0):
+			mind = _sense
+			mode = _notice(rt, pos, dt_cap, mind, minute, weather, p.get("shy", []))
+		var accel: float = 4.0
+		var covered: Vector3 = Vector3.ZERO
+		var hides: bool = mode == "flee" and p.has("cover") and _flee != null
+		if hides:
+			covered = _flee.step(aid, pos, Vector2(float(rt.get("mind_x", pos.x)), float(rt.get("mind_y", pos.y))), home, dt_cap)
+			if covered.z <= 0.0:  # 멈춰서 돌아본다
+				mode = "look"
+		if mode == "flee":
+			action = "FLEE"
+			desired = maxf(0.0, float(p["run"]))
+			target = _escape_target(pos, rt, loco, minute, weather)
+			# 물가 종: 물이 사람 반대쪽이면 물로, 아니면 반대쪽으로 크게 뛴다
+			var from: Vector2 = mind.get("at", Vector2.ZERO)
+			if wet_at != Vector2.INF and wet_at.distance_to(from) > pos.distance_to(from) + 1.0:
+				target = wet_at
+			if hides:
+				var goal := Vector2(covered.x, covered.y)
+				if not _is_forbidden(pos + (goal - pos).limit_length(3.0), loco, minute, weather) and not _is_forbidden(goal, loco, minute, weather):
+					target = goal
+				desired *= covered.z
+			accel = 30.0
+		elif mode == "look" or (not mind.is_empty() and _stays(String(src.get("want", "")), action, pos.distance_to(target))):
+			action = "REST"
+			desired = 0.0
+			accel = 40.0
+		elif not mind.is_empty() and pos.distance_to(mind.get("at", Vector2.ZERO)) < _room(p.get("shy", [])):
+			# 가만히 선 사람은 돌아서 간다
+			var by: Vector2 = mind.get("at", Vector2.ZERO)
+			target = _escape_target(pos, {"mind_x": by.x, "mind_y": by.y, "heading": rt.get("heading", 0.0)}, loco, minute, weather)
+		var cur_speed: float = float(rt.get("speed_mps", 0.0)) + clampf(desired - float(rt.get("speed_mps", 0.0)), -accel * dt_cap, accel * dt_cap)
 		rt["speed_mps"] = cur_speed
 		var heading: float = float(rt.get("heading", 0.0))
 		var turn_rate: float = clampf(18.0 / maxf(cur_speed, 4.0), 0.9, 4.5)
+		if mode == "flee":
+			turn_rate = 10.0
+		if mode == "look":
+			var watch: Vector2 = Vector2(float(rt.get("mind_x", pos.x)), float(rt.get("mind_y", pos.y)))
+			if watch != pos:
+				heading += clampf(wrapf((watch - pos).angle() - heading, -PI, PI), -6.0 * dt_cap, 6.0 * dt_cap)
 		if target != pos and action != "REST":
 			var delta: float = wrapf((target - pos).angle() - heading, -PI, PI)
 			heading += clampf(delta, -turn_rate * dt_cap, turn_rate * dt_cap)
@@ -469,7 +698,16 @@ func step(agents: Array, dt: float, waterways: Dictionary = {}, minute: int = 0,
 		var adv_ate: bool = false
 		var adv_hunger: float = float(src.get("hunger", 0.0))
 		var already_forbidden: bool = dt_cap > 0.0 and _is_forbidden(pos, loco, minute, weather)
-		if already_forbidden:
+		if already_forbidden and _dry and _ground.is_valid() and _depth_at(pos, minute, weather) > WET_M:
+			# 물에 들어 있으면 쉬던 참이라도 걸어 나온다
+			cur_speed = maxf(cur_speed, maxf(0.0, float(p.get("walk", 0.0))))
+			rt["speed_mps"] = cur_speed
+			var out_dir: Vector2 = _shallow_dir(pos, home, minute, weather)
+			if out_dir != Vector2.ZERO:
+				heading = out_dir.angle()
+				rt["heading"] = heading
+			new_pos = pos + out_dir * (cur_speed * dt_cap)
+		elif already_forbidden:
 			if loco == "land":
 				new_pos = _escape_land(pos, cur_speed * dt_cap, minute, weather)
 			else:
@@ -491,6 +729,13 @@ func step(agents: Array, dt: float, waterways: Dictionary = {}, minute: int = 0,
 				else:
 					new_pos = pos
 		rt["prev_action"] = action
+		if not mind.is_empty() and mode == "flee" and dt_cap > 0.0:
+			var went: float = pos.distance_to(new_pos)
+			var block: float = float(rt.get("block_time", 0.0)) + dt_cap if went < 0.3 * cur_speed * dt_cap or went <= 0.0 else 0.0
+			if block >= 0.4:
+				rt["detour"] = int(rt.get("detour", 0)) + 1
+				block = 0.0
+			rt["block_time"] = block
 		var ate: bool = adv_ate and new_pos.distance_to(target) <= 2.0
 		var wander_stuck_now: bool = not sitting and action == "WANDER" and dt_cap > 0.0 and new_pos == pos
 		var food_stuck: bool = not sitting and (action == "GRAZE" or action == "CHASE") and dt_cap > 0.0 and new_pos == pos and not ate
@@ -532,6 +777,11 @@ func step(agents: Array, dt: float, waterways: Dictionary = {}, minute: int = 0,
 		out["delta"] = new_pos - pos
 		out["hunger"] = adv_hunger if ate else float(src.get("hunger", 0.0))
 		out["ate"] = ate
+		if _dry and _ground.is_valid():
+			out["wet"] = _depth_at(new_pos, minute, weather) > 0.02
+		if not mind.is_empty():
+			out["alert"] = float(rt.get("alert", 0.0))
+			out["mind"] = mode
 		result.append(out)
 	var keys: Array = _runtime.keys()
 	for k: Variant in keys:
@@ -560,6 +810,9 @@ func restore(state: Dictionary) -> bool:
 	_decide_hz = hz
 	_decide_count = int(state["decide_count"])
 	_seed_value = int(state.get("seed", 0))
+	if _rs != null:
+		_rs.clear_cache()
+	_rs_live = false
 	_runtime.clear()
 	for k in (state["runtime"] as Dictionary).keys():
 		var r: Dictionary = ((state["runtime"] as Dictionary)[k] as Dictionary).duplicate(true)
@@ -650,3 +903,129 @@ func _escape_open(pos: Vector2, loco: String, distance: float, minute: int, weat
 	if best_dist <= distance:
 		return best_center
 	return pos + (best_center - pos) * (distance / best_dist)
+
+## 0~1 알아챔. 0.25 귀, 0.5 멈춰 보기, 0.8 달아나기(1.5초 이상). 돌려주는 값은 "", "ear", "look", "flee"
+func _notice(rt: Dictionary, pos: Vector2, dt: float, sense: Dictionary, minute: int, weather: Dictionary, shy: Array) -> String:
+	if not rt.has("alert"):
+		rt.merge({"alert": 0.0, "mind_x": float(pos.x), "mind_y": float(pos.y), "mind_age": 99.0, "flee_left": 0.0, "detour": 0, "block_time": 0.0})
+	var at: Vector2 = sense.get("at", Vector2.ZERO)
+	var speed: float = float(sense.get("speed", 0.0))
+	var away: float = pos.distance_to(at)
+	# 가만히 있으면 절반, 달리면 두 배 거리에서 알아챈다
+	var k: float = 2.0 if speed > 4.0 else (0.5 if speed < 0.3 else 1.0)  # 살금살금의 절반 거리는 senses.gd 가 speed 0 으로 알려 준다
+	var reach: float = maxf(5.0, float(sense.get("sight", 2.0)) * 2.0) if shy.is_empty() else float(shy[0]) * k * 1.3
+	var seen: bool = away < reach and not _hidden(pos, at, minute, weather)
+	var level: float = 0.0
+	if seen and not shy.is_empty():
+		var flee: float = float(shy[1])
+		if float(sense.get("still", 0.0)) > float(shy[2]):
+			level = 1.0 if flee > 0.0 and away <= 1.2 else 0.0
+		elif flee > 0.0 and away <= flee * k:
+			level = 1.0
+		elif away <= float(shy[0]) * k:
+			level = 0.6
+		else:
+			level = 0.3
+	elif seen:
+		var vel: Vector2 = sense.get("vel", Vector2.ZERO)
+		var closing: float = vel.x * ((pos.x - at.x) / maxf(away, 0.01)) + vel.y * ((pos.y - at.y) / maxf(away, 0.01))
+		if away <= 2.0 or (closing > 2.0 and away < 10.0):
+			level = 1.0
+		elif away < float(sense.get("sight", 2.0)):
+			level = 0.6
+		elif speed > 0.5:
+			level = 0.3
+	var noise: float = float(sense.get("noise", 0.0))
+	var heard: bool = noise > 0.0 and away <= noise
+	if heard:
+		# 성격 있는 종은 소리만으로는 달아나지 않고 본다. 큰 포식자는 발소리에 비키지 않는다
+		level = maxf(level, 0.9 if shy.is_empty() and speed > 4.0 and away < noise * 0.35 else 0.65)
+		if not shy.is_empty() and float(shy[1]) <= 0.0:
+			level = minf(level, 0.6)
+		# 소리는 한 번만 나도 고개가 번쩍 든다
+		if level > float(rt.get("alert", 0.0)):
+			rt["alert"] = level
+			rt["mind_x"] = at.x
+			rt["mind_y"] = at.y
+			rt["mind_age"] = 0.0
+	if seen and away < 6.0:
+		rt["mind_x"] = at.x
+		rt["mind_y"] = at.y
+	var alert: float = float(rt.get("alert", 0.0))
+	if level > 0.0 and level >= alert - 0.05:
+		alert = minf(level, alert + dt * 2.5) if level > alert else level
+		rt["mind_x"] = at.x
+		rt["mind_y"] = at.y
+		rt["mind_age"] = 0.0
+	else:
+		var age: float = float(rt.get("mind_age", 0.0)) + dt
+		rt["mind_age"] = age
+		if age > 3.0:
+			alert = maxf(level, alert - dt * 0.2)
+	var fleeing: float = float(rt.get("flee_left", 0.0))
+	if fleeing > 0.0:
+		fleeing = maxf(0.0, fleeing - dt)
+		# 위험이 남아 있으면 더 달리고, 0.3 아래로 2.5초 지나면 경계로 돌아온다
+		if level >= 0.3:
+			fleeing = maxf(fleeing, 2.5)
+		if fleeing == 0.0:
+			alert = minf(alert, 0.6)
+			rt["mind_age"] = 0.0
+	elif alert >= 0.8:
+		fleeing = 1.5
+		rt["detour"] = 0
+		rt["block_time"] = 0.0
+	rt["alert"] = alert
+	rt["flee_left"] = fleeing
+	if fleeing > 0.0:
+		return "flee"
+	if alert >= 0.5:
+		return "look"
+	return "ear" if alert >= 0.25 else ""
+
+## 땅이 눈높이 선을 가리면 지금 자리를 모른다
+
+func _hidden(pos: Vector2, at: Vector2, minute: int, weather: Dictionary) -> bool:
+	if _step_arr.is_empty():
+		return false
+	var mine: float = _snap_y(pos, {}, "land", minute, weather) + 0.3
+	var theirs: float = _snap_y(at, {}, "land", minute, weather) + 1.5
+	for i: int in range(1, 6):
+		var f: float = float(i) / 6.0
+		if _snap_y(pos.lerp(at, f), {}, "land", minute, weather) > lerpf(mine, theirs, f):
+			return true
+	return false
+
+## 마지막으로 안 자리의 반대쪽부터 몇 갈래를 본다. 막히면 detour 가 다음 갈래로 넘긴다
+func _escape_target(pos: Vector2, rt: Dictionary, loco: String, minute: int, weather: Dictionary) -> Vector2:
+	var from: Vector2 = Vector2(float(rt.get("mind_x", pos.x - 1.0)), float(rt.get("mind_y", pos.y)))
+	var base: float = (pos - from).angle() if pos != from else float(rt.get("heading", 0.0))
+	var skip: int = int(rt.get("detour", 0)) % 7
+	var turns: Array[float] = [0.0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1]
+	for i: int in range(7):
+		var dir: Vector2 = Vector2.from_angle(base + turns[(i + skip) % 7])
+		if not _is_forbidden(pos + dir * 3.0, loco, minute, weather) and not _is_forbidden(pos + dir * 8.0, loco, minute, weather):
+			return pos + dir * 12.0
+	return pos + Vector2.from_angle(base + turns[skip]) * 12.0
+
+## 먹고 쉬고 우는 동안은 선다. 다만 배고파 다른 칸의 먹이로 가는 길은 멈추지 않는다
+static func _stays(want: String, action: String, to_food: float) -> bool:
+	return want in ["eat", "rest", "call"] and not (action == "GRAZE" and to_food > 12.0)
+
+## 가만히 선 사람을 돌아가는 거리
+static func _room(shy: Array) -> float:
+	if shy.is_empty():
+		return 6.0
+	return 8.0 if float(shy[1]) <= 0.0 else clampf(float(shy[1]) * 0.7, 2.5, 6.0)
+
+## Rust 판의 저장 순서(뜀 시계 다음에 알아챔)를 지킨다
+static func _set_hop(rt: Dictionary, clock: float) -> void:
+	if rt.has("hop_clock") or not rt.has("alert"):
+		rt["hop_clock"] = clock
+		return
+	var later: Dictionary = {}
+	for key: String in ["alert", "mind_x", "mind_y", "mind_age", "flee_left", "detour", "block_time"]:
+		later[key] = rt[key]
+		rt.erase(key)
+	rt["hop_clock"] = clock
+	rt.merge(later)

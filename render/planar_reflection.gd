@@ -4,6 +4,7 @@ extends RefCounted
 const MAX_DISTANCE_M := 120.0
 const WATER_LAYER_BIT := 1 << 19
 const UNDERWATER_LAYER_BIT := 1 << 18
+const VIEW_MARGIN_DEG := 10.0
 
 var _parent: Node = null
 var _viewport: SubViewport = null
@@ -52,6 +53,59 @@ static func compute_viewport_size(window_size: Vector2i) -> Vector2i:
 
 static func compute_reflection_cull_mask(base_mask: int, water_layer_mask: int = WATER_LAYER_BIT, underwater_layer_mask: int = UNDERWATER_LAYER_BIT) -> int:
 	return base_mask & (~(water_layer_mask | underwater_layer_mask))
+
+## 10도 넓힌 시야의 네 옆면. [바깥쪽 법선, 법선·카메라 자리]
+static func view_planes(cam: Transform3D, fov_deg: float, aspect: float) -> Array:
+	var half_v: float = deg_to_rad(fov_deg * 0.5)
+	var half_h: float = atan(tan(half_v) * aspect) + deg_to_rad(VIEW_MARGIN_DEG)
+	half_v += deg_to_rad(VIEW_MARGIN_DEG)
+	var planes: Array = []
+	for local: Vector3 in [Vector3(cos(half_h), 0.0, sin(half_h)), Vector3(-cos(half_h), 0.0, sin(half_h)), Vector3(0.0, cos(half_v), sin(half_v)), Vector3(0.0, -cos(half_v), sin(half_v))]:
+		var normal: Vector3 = cam.basis.orthonormalized() * local
+		planes.append([normal, normal.dot(cam.origin)])
+	return planes
+
+static func box_in_view(box: AABB, planes: Array) -> bool:
+	var half: Vector3 = box.size * 0.5
+	var center: Vector3 = box.position + half
+	for plane: Array in planes:
+		var normal: Vector3 = plane[0]
+		if normal.dot(center) - normal.abs().dot(half) > float(plane[1]):
+			return false
+	return true
+
+## 물 조각이나 갯바위 웅덩이가 하나라도 시야에 걸리는가. 알 수 없으면 참(그린다)
+static func water_in_view(world: Object, camera: Camera3D, aspect: float) -> bool:
+	if world == null or camera == null or not camera.is_inside_tree() or not world.has_method("get_water_view"):
+		return true
+	var view: Variant = world.call("get_water_view")
+	var chunks: Variant = view.get("_attached") if view is Object else null
+	var terrain: Variant = world.get("_terrain_nodes")
+	if not (chunks is Dictionary) or not (terrain is Dictionary):
+		return true
+	var planes: Array = view_planes(camera.global_transform, camera.fov, aspect)
+	for root: Variant in (chunks as Dictionary).values():
+		if root is Node and is_instance_valid(root) and _any_mesh_in_view(root as Node, planes):
+			return true
+	for coord: Variant in (terrain as Dictionary):
+		var mi: Variant = (terrain as Dictionary)[coord]
+		if mi is Node and is_instance_valid(mi):
+			var pools: Node = (mi as Node).get_node_or_null("TidePools_%d_%d" % [coord.x, coord.y])
+			if pools != null and _any_mesh_in_view(pools, planes):
+				return true
+	return false
+
+static func _any_mesh_in_view(root: Node, planes: Array) -> bool:
+	for child: Node in root.get_children():
+		var mesh: MeshInstance3D = child as MeshInstance3D
+		if mesh != null and mesh.is_inside_tree() and box_in_view(mesh.global_transform * mesh.get_aabb(), planes):
+			return true
+	return false
+
+## 물이 화면에 없는 동안: 그리지 않고, 다시 보이면 그 프레임에 새로 그린다
+func rest() -> void:
+	_set_update_mode(SubViewport.UPDATE_DISABLED)
+	_cache_valid = false
 
 func _set_update_mode(mode: int) -> void:
 	if _viewport != null and is_instance_valid(_viewport):

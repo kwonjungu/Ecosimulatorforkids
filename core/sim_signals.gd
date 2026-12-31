@@ -21,6 +21,26 @@ static func should_emit_tide(prev_tide: float, current_tide: float) -> bool:
 	return absf(current_tide - prev_tide) > TIDE_EPSILON
 
 
+## 시간을 되돌리면 밤송꼬리의 상태, 허기, 먹이 캐시에 남은 미래 시각을 지금으로 당긴다
+static func rewind_agents(squirrel: Dictionary, minute: int) -> void:
+	for name: String in ["agents", "appetites"]:
+		var table: Variant = squirrel.get(name, null)
+		if not table is Dictionary:
+			continue
+		for entry: Variant in (table as Dictionary).values():
+			if not entry is Dictionary:
+				continue
+			for key: String in ["minute", "state_since", "last_threat"]:
+				if (entry as Dictionary).has(key) and int(entry[key]) > minute:
+					entry[key] = maxi(0, minute - 1) if name == "agents" else minute
+					if name == "agents": (entry as Dictionary).erase("day")
+	var food: Variant = squirrel.get("food_minute", null)
+	if food is Dictionary:
+		for id: Variant in (food as Dictionary).keys():
+			food[id] = mini(int(food[id]), minute)
+	if squirrel.has("turn_minute"):
+		squirrel["turn_minute"] = mini(int(squirrel["turn_minute"]), minute)
+
 static func rewind_trace_log(squirrel: Dictionary, minute: int) -> bool:
 	if minute < 0 or not squirrel.has("log"):
 		return false

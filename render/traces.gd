@@ -14,6 +14,32 @@ var _textures: Dictionary = {}
 
 const TrackShapes := preload('res://render/track_shapes.gd')
 const Wander := preload("res://ecology/wander.gd")
+const KillSites := preload("res://render/kill_sites.gd")
+const PrintArt := preload("res://render/print_art.gd")
+
+var _kills: Node3D = null
+const LOOKS: int = 32  # 한 번에 새로 재는 자국 수
+var _ground: Dictionary = {}  # 2cm 자리 -> Vector4(땅 기울기, 높이)
+var _looks: int = 0
+
+
+## 자국 한가운데의 땅(기울기, 높이). 땅을 모르거나 이번 몫을 다 썼으면 w가 NAN
+func _land(world: Object, x: float, z: float) -> Vector4:
+	var key := Vector2i(roundi(x * 50.0), roundi(z * 50.0))
+	if _ground.has(key):
+		return _ground[key]
+	if world == null or _looks >= LOOKS:
+		return Vector4(0.0, 1.0, 0.0, NAN)
+	_looks += 1
+	var h: float = float(world.call("height_at", Vector2(x, z)))
+	var slant := Vector3(h - float(world.call("height_at", Vector2(x + 0.2, z))), 0.2, h - float(world.call("height_at", Vector2(x, z + 0.2)))).normalized()
+	if not is_finite(h) or not slant.is_finite():
+		return Vector4(0.0, 1.0, 0.0, NAN)
+	if _ground.size() > 6000:
+		_ground.clear()
+	var land := Vector4(slant.x, slant.y, slant.z, h)
+	_ground[key] = land
+	return land
 
 func _color(pattern: int, freshness: float) -> Color:
 	var a: float = clampf(freshness, 0.0, 1.0)
@@ -56,10 +82,12 @@ func _texture(pattern: int) -> Texture2D:
 		else:
 			for t: int in range(2 + pattern % 3):
 				_ellipse(img, 22 + t * 7, 7, 4, 4, col)
-	elif pattern == 11:
-		for i: int in range(12):
-			for k: int in range(20):
-				img.set_pixel(6 + i * 4 + k / 3, 4 + k, Color(0.8, 0.8, 0.75, 0.85))
+	elif pattern == 11:  # 눌린 자리에 흩어진 짧은 올. 털, 깃, 비늘은 kill_sites 가 그린다
+		for i: int in range(22):
+			var x: int = 12 + (i * 23) % 40
+			var y: int = 7 + (i * 11) % 18
+			for k: int in range(5):
+				img.set_pixel(x + k, y + (k * ((i % 5) - 2)) / 3, Color(0.7, 0.66, 0.55, 0.45))
 	elif pattern == 12:
 		for i: int in range(10):
 			for k: int in range(26):
@@ -94,6 +122,9 @@ func _ensure(pattern: int) -> void:
 	inst.name = "Trace%d" % pattern
 	inst.multimesh = mm
 	inst.visible = true
+	inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if pattern <= 10:  # 발자국은 땅을 눌러 어둡게 하는 재질로 그린다. 위의 그림은 셰이더가 없는 곳의 예비다
+		inst.material_override = PrintArt.material("A%02d" % pattern)
 	add_child(inst)
 	_instances[pattern] = inst
 	_multimeshes[pattern] = mm
@@ -159,6 +190,11 @@ func refresh(source: RefCounted, cam_pos: Vector3) -> void:
 	if source != null and source.has_method("events"):
 		evs = source.events()
 	var total: int = 0
+	_looks = 0
+	var parent: Node = get_parent()
+	var world: Variant = parent.get("_world") if parent != null else null
+	if not (world is Object) or not is_instance_valid(world) or not (world as Object).has_method("height_at"):
+		world = null
 	for idx: int in range(evs.size() - 1, -1, -1):
 		if total >= MAX_INSTANCES:
 			break
@@ -167,7 +203,9 @@ func refresh(source: RefCounted, cam_pos: Vector3) -> void:
 		if kind == "rain":
 			continue
 		var pos: Vector3 = ev.get("position", Vector3.ZERO)
-		if cam_pos.distance_to(pos) > VIEW_DISTANCE:
+		# 줄의 끝은 멀어도 앞쪽 자국은 눈앞에 있을 수 있다. 줄 길이만큼 더 보고, 자국마다 다시 잰다
+		var reach: float = Vector2(ev.get("delta", Vector2.ZERO)).length() if kind == "move" else 0.0
+		if cam_pos.distance_to(pos) > VIEW_DISTANCE + reach:
 			continue
 		var normal: Vector3 = ev.get("normal", Vector3.UP)
 		if normal.length() <= 0.0:
@@ -231,14 +269,32 @@ func refresh(source: RefCounted, cam_pos: Vector3) -> void:
 				var lat: float = spacing * 0.5 * side
 				dx += right.x * lat
 				dz += right.y * lat
+			if reach > 0.0 and cam_pos.distance_to(pos + Vector3(dx, 0.0, dz)) > VIEW_DISTANCE + 0.1:
+				continue
 			var y: float = pos.y - (normal.x * dx + normal.z * dz) / normal.y
-			_append(data, Basis(b.x * size_scale, b.y, b.z * size_scale), Vector3(pos.x + dx, y, pos.z + dz) + normal * LIFT, col)
+			var turned: Basis = b
+			var up: Vector3 = normal
+			if kind == "move":  # 끝점 높이 하나로 줄 전체를 놓으면 비탈에서 앞 자국이 뜨거나 묻힌다
+				var land: Vector4 = _land(world, pos.x + dx, pos.z + dz)
+				if not is_nan(land.w):
+					y = land.w
+					up = Vector3(land.x, land.y, land.z)
+					turned = _basis(up, direction)
+			_append(data, Basis(turned.x * size_scale, turned.y, turned.z * size_scale), Vector3(pos.x + dx, y, pos.z + dz) + up * LIFT, col)
 			total += 1
 		var prev: PackedFloat32Array = buffers[pattern]
 		prev.append_array(data)
 		buffers[pattern] = prev
 	for p: int in range(1, 15):
 		_upload_multimesh(_multimeshes[p], buffers[p])
+	if _kills == null:
+		_kills = KillSites.new()
+		add_child(_kills)
+	var host: Node = get_parent()
+	if host != null and host.has_method("get_sun"):
+		PrintArt.light_from(host.get_sun())
+	var sim: Variant = host.get("_sim") if host != null else null
+	_kills.refresh(source, cam_pos, host.get("_world") if host != null else null, int(sim.get_total_minutes()) if sim != null else 0, sim.get_weather() if sim != null else {})
 
 func read_trace(pos: Vector3, radius: float) -> Dictionary:
 	if _last_source == null or not _last_source.has_method("events"):

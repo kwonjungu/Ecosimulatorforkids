@@ -126,10 +126,10 @@ func build(parent: Node3D, world: RefCounted, assets: Dictionary) -> Dictionary:
 				if not (wv is Dictionary):
 					continue
 				var wd2: Dictionary = wv as Dictionary
-				if String(wd2.get("kind", "")) != "DRY" or float(wd2.get("depth", 0.0)) > 0.0:
-					continue
 				var e: float = 0.5
 				var h0: float = float(world.height_at(xz))
+				if String(wd2.get("kind", "")) != "DRY" and float(wd2["surface_y"]) > h0:
+					continue
 				var hxp: float = float(world.height_at(xz + Vector2(e, 0.0)))
 				var hxm: float = float(world.height_at(xz - Vector2(e, 0.0)))
 				var hzp: float = float(world.height_at(xz + Vector2(0.0, e)))
@@ -224,6 +224,7 @@ func build(parent: Node3D, world: RefCounted, assets: Dictionary) -> Dictionary:
 		var range_m: float = float(ginfo["range"])
 		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
 		mmi.multimesh = mm
+		mmi.set_meta("solid_kind", gkind)
 		mmi.visibility_range_end = range_m
 		mmi.visibility_range_end_margin = range_m * 0.1
 		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
@@ -231,3 +232,4 @@ func build(parent: Node3D, world: RefCounted, assets: Dictionary) -> Dictionary:
 		root.add_child(mmi)
 		total += mm.instance_count
 	return {"ok": true, "root": root, "instances": total, "props": props}
+

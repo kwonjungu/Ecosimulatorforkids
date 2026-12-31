@@ -58,6 +58,7 @@ func act(host: Variant) -> Dictionary:
 		var created_v: Variant = sim.create_farm_plot(PLOT_ID)
 		if not (created_v is Dictionary) or not bool((created_v as Dictionary).get("ok", false)):
 			return {"ok": false}
+		_farm_note(host, "밭을 일구었다")
 		return {"ok": true, "code": "CREATED", "plot_id": PLOT_ID, "stage": "EMPTY"}
 	var plot_ids: Array[String] = []
 	for key_v: Variant in plots.keys():
@@ -75,16 +76,28 @@ func act(host: Variant) -> Dictionary:
 		if inv == null or not (inv is Object) or not (inv as Object).has_method("count_item"):
 			return {"ok": false}
 		if int(inv.count_item(SEED_ITEM_ID)) < 1:
+			_farm_note(host, "심을 야생열매가 없다")
 			return {"ok": false}
 		var planted_v: Variant = sim.plant_crop(plot_id, SEED_ITEM_ID, SPECIES_ID)
 		if not (planted_v is Dictionary) or not bool((planted_v as Dictionary).get("ok", false)):
 			return {"ok": false}
+		_farm_note(host, "야생열매를 심었다")
 		return {"ok": true, "code": "PLANTED", "plot_id": plot_id, "stage": "GROWING"}
 	if stage == "READY":
 		if not (sim as Object).has_method("harvest_crop"):
 			return {"ok": false}
 		var harvested_v: Variant = sim.harvest_crop(plot_id, YIELD_ITEM_ID, YIELD_AMOUNT)
 		if not (harvested_v is Dictionary) or not bool((harvested_v as Dictionary).get("ok", false)):
+			if harvested_v is Dictionary and harvested_v.get("code") == "NO_SPACE":
+				_farm_note(host, "가방이 가득 찼다")
 			return {"ok": false}
+		_farm_note(host, "야생열매 %d개를 거두었다" % int(harvested_v["amount"]))
 		return {"ok": true, "code": "HARVESTED", "plot_id": plot_id, "stage": "EMPTY"}
+	if stage == "GROWING":
+		_farm_note(host, "아직 자라는 중이다")
 	return {"ok": false}
+
+func _farm_note(host: Variant, message: String) -> void:
+	var hud: Variant = host.get("_hud")
+	if is_instance_valid(hud) and hud.has_method("show_action_result"):
+		hud.show_action_result({"ok": message in ["밭을 일구었다", "야생열매를 심었다"] or message.ends_with("거두었다"), "code": message, "amount": 0})

@@ -4,6 +4,9 @@ extends RefCounted
 const REQUIRED := ["settlement", "dock", "farmland", "lookout", "camp", "wetland_view"]
 const Water := preload("res://world/water.gd")
 const Pathfinder := preload("res://world/pathfinder.gd")
+const LEVEL_BANKS_M: float = 2.0  # 다리 양쪽 둑의 높이 차이
+const LOW_BANK_M: float = 3.0  # 물길 바닥에서 둑까지
+const BRIDGE_GAP_M: float = 90.0  # 가운데 다리는 다른 다리와 이만큼 떨어질 때만 놓는다
 
 static func _bytes(v: Variant) -> PackedByteArray:
 	if v is PackedByteArray:
@@ -435,11 +438,24 @@ static func generate(waterways: Dictionary, biomes: Dictionary, seed_value: int 
 		if side.size() == 2:
 			crossings.append(idx)
 			banks[idx] = side
+	# 협곡이나 비탈에 다리를 걸면 한쪽 끝이 벼랑 아래로 꺼진다. 양쪽 둑이 고르고 물에서 높지 않은 곳만 남긴다
+	var level: Array[int] = []
+	for idx: int in crossings:
+		var bank_a: float = heights[int(banks[idx][0])]
+		var bank_b: float = heights[int(banks[idx][1])]
+		if absf(bank_a - bank_b) <= LEVEL_BANKS_M and maxf(bank_a, bank_b) - heights[idx] <= LOW_BANK_M:
+			level.append(idx)
+	if level.size() >= 2:
+		crossings = level
 	var picked: Array[int] = []
 	if crossings.size() >= 2:
 		picked = [crossings[crossings.size() / 4], crossings[crossings.size() * 3 / 4]]
 		var middle: int = crossings[crossings.size() / 2]
-		if not picked.has(middle):
+		var apart: bool = not picked.has(middle)
+		for other: int in picked:
+			if Vector2(middle % n - other % n, middle / n - other / n).length() * cell_size < BRIDGE_GAP_M:
+				apart = false
+		if apart:
 			picked.append(middle)
 	else:
 		picked = crossings.duplicate()

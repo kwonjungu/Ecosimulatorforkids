@@ -9,6 +9,7 @@ const MODULES: Array = [
 	"res://scenes/motion_breath.gd", "res://scenes/motion_ripple.gd", "res://scenes/motion_swim.gd",
 	"res://scenes/motion_frog.gd", "res://scenes/motion_notice.gd",
 	"res://scenes/motion_dust.gd", "res://scenes/motion_fish.gd", "res://scenes/motion_camp.gd",
+	"res://scenes/motion_wade.gd",
 ]
 
 var _modules: Array = []
@@ -50,6 +51,7 @@ func _load_modules() -> void:
 	for path: String in MODULES:
 		var res: Resource = GameData._asset(path)
 		if res == null:
+			push_warning("MainMotion: 모듈 파일이 없음 " + path)  # PATCH_one_pose_order가 모두 있는지 본다
 			continue
 		if not (res is Script):
 			continue
@@ -77,10 +79,39 @@ func _process(delta: float) -> void:
 	var host: Node = get_parent()
 	if host == null:
 		return
+	if host.has_method("_set_title_pause") and not host.is_processing():
+		return  # 시작 화면에서는 몸짓도 멈춘다
+	var late: Array = []  # 목과 머리는 몸통, 팔 다음에
 	for module: Variant in _modules:
 		if module is Object:
 			var obj: Object = module as Object
 			if not _fits.has(obj):
-				_fits[obj] = obj.has_method("tick") and _can_call_tick_with_two(obj)
-			if _fits[obj]:
-				obj.call("tick", host, delta)
+				_fits[obj] = _kind_of(obj)
+			match int(_fits[obj]):
+				1: obj.call("tick", host, delta)
+				2: late.append(obj)
+				3: _call_frog(obj, host, delta)
+	for obj: Object in late:
+		obj.call("tick", host, delta)
+
+## 0 부를 수 없음, 1 tick(host, delta), 2 늦게 부름, 3 개구리(인자 여섯)
+func _kind_of(obj: Object) -> int:
+	if not obj.has_method("tick"):
+		return 0
+	if _can_call_tick_with_two(obj):
+		return 2 if obj.get_script() != null and (obj.get_script() as Script).get_script_constant_map().get("LATE", false) else 1
+	for method: Dictionary in obj.get_method_list():
+		if String(method.get("name", "")) == "tick" and (method.get("args", []) as Array).size() == 6:
+			return 3
+	return 0  # motion_fish는 main_extras가 따로 부른다
+
+func _call_frog(obj: Object, host: Node, delta: float) -> void:
+	var views: Variant = (host.get_meta("animal_views") if host.has_meta("animal_views") else null)
+	var renderer: Variant = (host.get_meta("animal_renderer") if host.has_meta("animal_renderer") else null)
+	var world: Variant = host.get("_world")
+	var sim: Variant = host.get("_sim")
+	if not (views is Dictionary) or not (renderer is Object) or not (world is Object) or not (sim is Object):
+		return
+	var species: Variant = (renderer as Object).get("_species")
+	if species is Dictionary:
+		obj.call("tick", views, species, world, int((sim as Object).call("get_total_minutes")), (sim as Object).call("get_weather"), delta)

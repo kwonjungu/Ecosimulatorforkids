@@ -53,6 +53,9 @@ void vertex() {
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	v_extra_w = vec3(CUSTOM0.x, CUSTOM0.y, CUSTOM0.z);
 	v_custom_a = CUSTOM0.a;
+	// 메시에 접선이 없으면 엔진이 -X로 채워 요철이 뒤집힌다(볼록이 오목으로). 그림은 xz로 입히므로 +X가 맞다
+	TANGENT = normalize(vec3(1.0, 0.0, 0.0) - NORMAL * NORMAL.x + vec3(0.0, 0.0, 0.0001));
+	BINORMAL = cross(NORMAL, TANGENT);
 }
 uniform vec3 far_grass_tint = vec3(2.4, 1.9, 0.9);
 uniform float height_mix_k : hint_range(1.0, 40.0) = 8.0;
@@ -60,12 +63,20 @@ uniform float height_mix_k : hint_range(1.0, 40.0) = 8.0;
 uniform float dusk : hint_range(0.0, 1.0) = 0.0;
 uniform float cloud_shadow_strength : hint_range(0.0, 0.6) = 0.22;
 
+// 정수로 섞는다. sin(...)*43758 식은 이웃 칸끼리 반올림이 어긋나 칸 경계에 곧은 금이 보인다
+float cell_hash(ivec2 c) {
+	uint h = uint(c.x) * 374761393u + uint(c.y) * 668265263u;
+	h = (h ^ (h >> 13u)) * 1274126177u;
+	h = h ^ (h >> 16u);
+	return float(h & 65535u) / 65535.0;
+}
+
 float vnoise(vec2 p) {
 	vec2 i = floor(p);
-	vec2 f = fract(p);
+	vec2 f = p - i;
 	f = f * f * (3.0 - 2.0 * f);
-	vec4 h = fract(sin(vec4(dot(i, vec2(127.1, 311.7)), dot(i + vec2(1.0, 0.0), vec2(127.1, 311.7)), dot(i + vec2(0.0, 1.0), vec2(127.1, 311.7)), dot(i + vec2(1.0, 1.0), vec2(127.1, 311.7)))) * 43758.5453);
-	return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
+	ivec2 c = ivec2(i);
+	return mix(mix(cell_hash(c), cell_hash(c + ivec2(1, 0)), f.x), mix(cell_hash(c + ivec2(0, 1)), cell_hash(c + ivec2(1, 1)), f.x), f.y);
 }
 
 // d1, d2는 uv1, uv2의 화면 미분 (xy = dFdx, zw = dFdy)
@@ -76,7 +87,7 @@ vec3 sample_layer(sampler2D alb_t, sampler2D nrm_t, sampler2D hra_t, vec2 uv1, v
 	return alb;
 }
 
-vec3 sample_rock_triplanar(vec3 p, vec3 n_abs, float scale, vec3 px, vec3 py, out vec3 out_n, out vec3 out_hra) {
+vec3 sample_rock_triplanar(vec3 p, vec3 n, vec3 n_abs, float scale, vec3 px, vec3 py, out vec3 out_n, out vec3 out_hra) {
 	vec3 w = pow(n_abs, vec3(triplanar_sharpness));
 	w /= max(dot(w, vec3(1.0)), 0.0001);
 	vec3 alb = textureGrad(rock_cliff_albedo, p.zy * scale, px.zy * scale, py.zy * scale).rgb * w.x + textureGrad(rock_cliff_albedo, p.xz * scale, px.xz * scale, py.xz * scale).rgb * w.y + textureGrad(rock_cliff_albedo, p.xy * scale, px.xy * scale, py.xy * scale).rgb * w.z;
@@ -87,6 +98,13 @@ vec3 sample_rock_triplanar(vec3 p, vec3 n_abs, float scale, vec3 px, vec3 py, ou
 	dn *= scale;
 	out_n = textureGrad(rock_cliff_normal, uv_n * scale, dn.xy, dn.zw).rgb;
 	out_hra = textureGrad(rock_cliff_hra, uv_n * scale, dn.xy, dn.zw).rgb;
+	if (!side_y) {
+		// 옆면은 그림을 zy나 xy로 입힌다. 요철을 땅과 같은 접선 축으로 옮겨야 빛 방향이 맞는다
+		vec2 bump = out_n.xy * 2.0 - 1.0;
+		vec3 tilt = (side_x ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)) * bump.x - vec3(0.0, 1.0, 0.0) * bump.y;
+		vec3 along_x = normalize(vec3(1.0, 0.0, 0.0) - n * n.x + vec3(0.0, 0.0, 0.0001));
+		out_n.xy = vec2(dot(tilt, along_x), dot(tilt, cross(n, along_x))) * 0.5 + 0.5;
+	}
 	return alb;
 }
 float triplanar_sample(vec3 p, vec3 n_abs, float scale) {
@@ -95,7 +113,7 @@ float triplanar_sample(vec3 p, vec3 n_abs, float scale) {
 	return texture(noise_tex, p.zy * scale).r * w.x + texture(noise_tex, p.xz * scale).r * w.y + texture(noise_tex, p.xy * scale).r * w.z;
 }
 void fragment() {
-	if (v_custom_a < 0.5 && (CAMERA_VISIBLE_LAYERS & (1u << 19u)) == 0u) discard;
+	if (v_custom_a < 0.999 && (CAMERA_VISIBLE_LAYERS & (1u << 19u)) == 0u) discard;
 	vec4 macro_s = texture(noise_tex, v_world_pos.xz * noise_scale_macro);
 	vec3 n = normalize(v_world_normal);
 	vec3 n_abs = abs(n);
@@ -113,6 +131,9 @@ void fragment() {
 		w[4] = v_extra_w.y + wetness * 0.6 * (1.0 - 0.8 * forest);
 		w[5] = v_extra_w.z + slope * 0.5;
 		w[6] = bw.a + smoothstep(cliff_slope_start, cliff_slope_end, slope) + smoothstep(ridge_rock_height * 0.7, ridge_rock_height, v_world_pos.y) * 0.5;
+		// 바위 말고는 그림을 위에서 내리찍어 입히므로 벼랑에서는 세로로 늘어난 줄이 된다. 벼랑에는 바위만 남긴다
+		float cliff = smoothstep(0.30, 0.52, slope);
+		for (int i = 0; i < 6; i++) w[i] *= 1.0 - 0.94 * cliff;
 		float wsum = max(w[0] + w[1] + w[2] + w[3] + w[4] + w[5] + w[6], 0.0001);
 		for (int i = 0; i < 7; i++) w[i] /= wsum;
 		int top_idx[3] = int[3](-1, -1, -1);
@@ -156,7 +177,7 @@ void fragment() {
 			vec3 fn = vec3(0.5, 0.5, 1.0);
 			vec3 fhra = vec3(0.0);
 			if (li == 6 && slope > cliff_slope_start) {
-				fa = sample_rock_triplanar(v_world_pos, n_abs, triplanar_scale * 2.0, pos_dx, pos_dy, fn, fhra);
+				fa = sample_rock_triplanar(v_world_pos, n, n_abs, triplanar_scale * 2.0, pos_dx, pos_dy, fn, fhra);
 			} else if (li == 0) {
 				fa = sample_layer(ground_grass_albedo, ground_grass_normal, ground_grass_hra, uv1, uv2, d1, d2, mix_f, fn, fhra);
 			} else if (li == 1) {
@@ -179,9 +200,34 @@ void fragment() {
 			acc_n = mix(acc_n, fn, bf);
 			acc_w += tw;
 		}
+		if (cliff > 0.0) {
+			// 바위 그림은 2m마다 되풀이되어 멀리서는 한 가지 색이 된다. 비스듬한 지층과 세로 틈을 크게 넣는다
+			float along = v_world_pos.x * n_abs.z + v_world_pos.z * n_abs.x;
+			float high = v_world_pos.y + along * 0.12 + 1.6 * vnoise(vec2(along * 0.07, v_world_pos.y * 0.10));
+			float band = vnoise(vec2(high * 0.55, along * 0.03)) * 0.6 + vnoise(vec2(high * 1.7, along * 0.10 + 9.0)) * 0.4;
+			float split = vnoise(vec2(along * 0.42 + 3.0, v_world_pos.y * 0.06));
+			acc *= mix(1.0, (0.62 + 0.70 * band) * (0.74 + 0.26 * smoothstep(0.16, 0.34, split)), cliff);
+		}
 		// 풀이 그려지지 않는 먼 곳의 풀밭 땅은 풀잎 색에 잇는다
 		float far_f = smoothstep(35.0, 75.0, distance(CAMERA_POSITION_WORLD.xz, v_world_pos.xz));
-		acc = mix(acc, acc * far_grass_tint, far_f * clamp(w[0] * 1.6, 0.0, 1.0));
+		if (far_f > 0.0) {
+			// 멀리서는 풀, 덤불, 자갈이 그려지지 않는다. 그 자리를 무더기만 한 얼룩과 그늘로 대신한다
+			vec2 fp = v_world_pos.xz;
+			float px = max(length(pos_dx.xz), length(pos_dy.xz));
+			float tuft = mix(0.5, vnoise(fp * 0.85), 1.0 - smoothstep(0.4, 1.2, px));
+			float bush = mix(0.5, vnoise(fp * 0.27 + 11.0), 1.0 - smoothstep(1.5, 4.0, px));
+			float wide = vnoise(fp * 0.045 + 5.0);
+			float tone = tuft * 0.5 + bush * 0.5;
+			// 푸른 풀밭 사이에 마른 풀 자리가 있다
+			vec3 tint = mix(far_grass_tint * vec3(0.68, 0.92, 0.80), far_grass_tint, smoothstep(0.45, 0.72, wide * 0.6 + bush * 0.4));
+			acc = mix(acc, acc * tint * (0.62 + 0.76 * tone), far_f * clamp(w[0] * 1.6, 0.0, 1.0));
+			// 산등성이의 자갈과 바위 땅: 히스와 마른 풀이 덮은 자리. 바닷가 자갈과 벼랑은 뺀다
+			float heath = clamp((w[1] + w[3] + w[5] + w[6]) * 1.4, 0.0, 1.0) * smoothstep(6.0, 14.0, v_world_pos.y) * (1.0 - smoothstep(0.22, 0.42, slope));
+			vec3 low_plants = mix(vec3(0.105, 0.120, 0.045), vec3(0.330, 0.245, 0.105), smoothstep(0.32, 0.68, wide * 0.45 + tuft * 0.55));
+			// 무더기(4m)가 모여 넓은 자리(22m)를 이룬다. 높이 오를수록 성겨진다
+			float cover = bush * 0.45 + wide * 0.30 + tuft * 0.25 - 0.10 * smoothstep(40.0, 90.0, v_world_pos.y);
+			acc = mix(acc, low_plants * (0.55 + 0.90 * tuft), far_f * heath * smoothstep(0.30, 0.47, cover) * 0.92);
+		}
 		float wet = clamp(moisture * 0.6 + (slope < cliff_slope_start ? step(0.7, macro_s.a) * 0.4 : 0.0), 0.0, 1.0);
 		ALBEDO = acc * (0.85 + 0.3 * macro_s.g) * (1.0 - wet * 0.35) * (1.0 - wetness_darken * (0.25 + 0.20 * (1.0 - slope))) * 0.80;
 		NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), acc_n, normal_strength);
@@ -195,19 +241,27 @@ void fragment() {
 		// 그림 읽기 수를 늘리지 않으려고 무늬는 계산한 값 잡음으로 만든다
 		vec3 n_patch = vec3(vnoise(wp * 0.11), vnoise(wp * 0.19 + 7.3), vnoise(wp * 0.13 + 19.1));
 		vec2 n_pool = vec2(vnoise(wp * 0.38 + 31.7), vnoise(wp * 1.3 + 3.9));
-		float flat_low = (1.0 - smoothstep(0.7, 1.5, v_world_pos.y)) * smoothstep(-0.5, -0.1, v_world_pos.y) * (1.0 - smoothstep(0.05, 0.16, slope));
+		float flat_low = (1.0 - smoothstep(0.7, 1.5, v_world_pos.y)) * smoothstep(-0.5, -0.1, v_world_pos.y) * (1.0 - smoothstep(0.05, 0.16, slope)) * (1.0 - smoothstep(0.08, 0.40, forest)) * (1.0 - smoothstep(0.25, 0.60, w[0] + w[2]));  // 숲 바닥과 풀밭에는 펄 물결을 깔지 않는다
 		// 낮고 평평한 맨흙(풀, 낙엽, 모래가 아닌 곳)은 젖은 회갈색 펄: 붉은 기를 빼고 조금 어둡게, 하늘빛이 살짝 비치게
-		float muddy = (1.0 - smoothstep(1.3, 2.8, v_world_pos.y)) * smoothstep(-0.5, -0.1, v_world_pos.y) * (1.0 - smoothstep(0.08, 0.24, slope)) * (1.0 - smoothstep(0.30, 0.70, w[0] + w[2] + w[3]));
-		vec3 mud_grey = vec3(dot(ALBEDO, vec3(0.3, 0.59, 0.11))) * vec3(0.93, 0.95, 0.91);
+		float high_bank = (1.0 - smoothstep(4.0, 6.0, v_world_pos.y)) * (1.0 - smoothstep(0.05, 0.40, forest)) * smoothstep(0.02, 0.15, v_extra_w.y);
+		float muddy = max(1.0 - smoothstep(1.3, 2.8, v_world_pos.y), high_bank) * (1.0 - smoothstep(0.30, 0.55, slope)) * (1.0 - smoothstep(0.55, 0.85, w[0] + w[2] + w[3]));
+		vec3 mud_grey = vec3(dot(ALBEDO, vec3(0.3, 0.59, 0.11))) * vec3(1.52, 1.44, 1.26);  // 앞의 어둡게 하기가 겹쳐 검은 판이 되지 않게
+		// 물이끼가 낀 자리와 마른 자리가 섞여 펄이 한 가지 색이 아니다
+		float algae = smoothstep(0.50, 0.70, n_patch.b * 0.65 + n_pool.y * 0.35);
+		mud_grey *= mix(vec3(0.88 + 0.24 * n_patch.g), vec3(0.80, 0.94, 0.68), algae * 0.75);
 		ALBEDO += (mud_grey - ALBEDO) * 0.72 * muddy;
+		// 숲 바닥 흙과 낙엽의 붉은 기를 조금 낮춘다
+		ALBEDO.r -= max(ALBEDO.r - ALBEDO.g, 0.0) * 0.32;
 		ROUGHNESS *= 1.0 - 0.25 * muddy;
 		SPECULAR = mix(SPECULAR, 0.36, muddy);
 		if (flat_low > 0.01) {
 			float cam_d = distance(CAMERA_POSITION_WORLD, v_world_pos);
-			float ripple = sin(dot(wp, vec2(0.94, 0.34)) * 13.0 + n_patch.g * 14.0 + n_pool.y * 2.0);
+			float phase = dot(wp, vec2(0.94, 0.34)) * 13.0 + n_patch.g * 14.0 + n_pool.y * 2.0;
+			float crest = sin(phase);  // 마루는 말라 밝고 골은 젖어 어둡다
 			float ripple_a = flat_low * smoothstep(0.42, 0.66, n_patch.r) * (1.0 - smoothstep(25.0, 55.0, cam_d));
-			NORMAL_MAP.xy += vec2(0.94, 0.34) * ripple * 0.16 * ripple_a;
-			ALBEDO *= 1.0 + ripple * 0.10 * ripple_a;
+			NORMAL_MAP.xy += vec2(-0.94, 0.34) * cos(phase) * 0.13 * ripple_a;
+			ALBEDO *= 1.0 + crest * 0.13 * ripple_a;
+			ROUGHNESS *= 1.0 - 0.22 * ripple_a * (0.5 - 0.5 * crest);
 			float pool_n = n_pool.x * 0.75 + n_pool.y * 0.25;
 			float rim = flat_low * smoothstep(0.60, 0.82, pool_n);
 			float pool = flat_low * smoothstep(0.73, 0.88, pool_n);
@@ -251,17 +305,10 @@ void fragment() {
 		AO = 1.0 - 0.2 * detail_s.b * wet;
 	}
 	vec2 cloud_p = (v_world_pos.xz - vec2(1.4, 0.55) * TIME) / 60.0;
-	vec2 cloud_i = floor(cloud_p);
-	vec2 cloud_f = fract(cloud_p);
-	cloud_f = cloud_f * cloud_f * (3.0 - 2.0 * cloud_f);
-	float cloud_a = fract(sin(dot(cloud_i, vec2(127.1, 311.7))) * 43758.5453);
-	float cloud_b = fract(sin(dot(cloud_i + vec2(1.0, 0.0), vec2(127.1, 311.7))) * 43758.5453);
-	float cloud_c = fract(sin(dot(cloud_i + vec2(0.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
-	float cloud_d = fract(sin(dot(cloud_i + vec2(1.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
-	float cloud = smoothstep(0.45, 0.72, mix(mix(cloud_a, cloud_b, cloud_f.x), mix(cloud_c, cloud_d, cloud_f.x), cloud_f.y));
+	float cloud = smoothstep(0.45, 0.72, vnoise(cloud_p));
 	ALBEDO *= 1.0 - cloud_shadow_strength * cloud;
 	// 어스름: 분홍 하늘 되비침을 줄이고 흙색 빛을 얹는다
 	SPECULAR *= 1.0 - 0.6 * dusk;
-	EMISSION = ALBEDO * vec3(0.20, 0.15, 0.04) * dusk;
+	EMISSION = (ALBEDO * vec3(1.20, 0.92, 0.60) + vec3(0.020, 0.014, 0.008)) * dusk;
 }
 

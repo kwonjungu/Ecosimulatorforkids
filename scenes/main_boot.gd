@@ -6,12 +6,19 @@ const GameData := preload("res://core/game_data.gd")
 const Zone := preload("res://grove/zone.gd")
 const ScatterBoot := preload("res://render/scatter_boot.gd")
 const SEED: int = 7
+const Wander := preload("res://ecology/wander.gd")
 
 signal _go
 var _zone_override: RefCounted = null
 
 # 불러오는 화면(실행판의 boot.gd)이 뒤 스레드에서, 놀이 장면을 장면 나무에 붙이기 전에 부른다. 첫 프레임이 할 무거운 일까지 미리 해 둔다
 func work(host: Node3D, step: Callable) -> Dictionary:
+	Wander.off_main = true
+	var made: Dictionary = _work(host, step)
+	Wander.off_main = false
+	return made
+
+func _work(host: Node3D, step: Callable) -> Dictionary:
 	host.set_meta("boot_built", true)
 	var made: Dictionary = host.call("start_game")
 	if not bool(made.get("ok", false)):
@@ -22,6 +29,7 @@ func work(host: Node3D, step: Callable) -> Dictionary:
 	var sim: RefCounted = host.get("_sim") as RefCounted
 	if sim != null and sim.has_method("step_animals"):
 		sim.call("step_animals", 0.001)
+	host.set_meta("fx_warm", preload("res://render/particles.gd").new().warm())  # 비, 물보라, 반딧불이가 처음 나타날 때 멈칫하지 않게
 	step.call("plants", 1.0)
 	host.ready.connect(Callable(host, "_update_sky"), CONNECT_ONE_SHOT)  # 하늘은 장면 나무 안에서만 맞출 수 있다
 	return made
@@ -40,6 +48,7 @@ func plant(host: Node3D, step: Callable) -> void:
 	# 숲은 자기 부모의 부모(평소에는 main)에게서 바닥에 깔 에셋을 찾는다. 뒤에서 짓는 동안에는 이 임시 마디가 그 자리를 대신한다
 	var yard: Node3D = Node3D.new()
 	yard.set_meta("scenery_assets", (host.get_meta("view_assets") as Dictionary).get("scenery", {}))
+	yard.set_meta("rooms", preload("res://world/footprints.gd").rooms(host))  # 임시 마디에는 시설이 없으므로 자리를 적어 준다
 	var bed: Node3D = Node3D.new()
 	yard.add_child(bed)
 	var box: Dictionary = {}
@@ -69,6 +78,9 @@ func plant(host: Node3D, step: Callable) -> void:
 	yard.free()
 	step.call("plants", 0.9)
 	host.call("_update_view", 0.0)
+	var solids: Variant = player.get("_solids")
+	if solids != null:
+		solids.prepare(host, at)
 
 # build_tick은 6ms마다 신호를 기다린다. 이 스레드가 그 신호를 보내므로 이어지는 일도 이 스레드에서 돈다.
 # 묶음을 그래픽 서버에 넘기는 동안에는 사이사이 쉬어("rest") 그리는 쪽이 밀린 일을 나눠 받게 한다. 한꺼번에 넘기면 화면이 0.15초 멈춘다

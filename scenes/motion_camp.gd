@@ -11,8 +11,15 @@ const FLAME_FREQS: Array[float] = [7.0, 11.0, 16.0, 23.0, 31.0]
 const FLAME_PHASES: Array[float] = [0.0, 1.3, 2.6, 4.0, 5.1]
 const FLAME_WIDTHS: Array[float] = [1.00, 0.85, 1.15, 0.90, 0.75]
 const SMOKE_JITTERS: Array[Vector2] = [Vector2(0.0, 0.0), Vector2(0.05, 0.03), Vector2(-0.04, 0.05), Vector2(0.03, -0.04), Vector2(-0.05, -0.02), Vector2(0.02, 0.06), Vector2(-0.03, -0.05), Vector2(0.04, -0.03)]
+const RAIN_FULL_MM_H: float = 8.0
+const RAIN_RECOVER_SEC: float = 20.0
+const RAIN_MAX_DIM: float = 0.4
+const RAIN_SMOKE_GROW: float = 0.18
+const RAIN_SMOKE_RISE: float = 0.1
+const RAIN_SMOKE_FADE: float = 0.1
 
 var _flames: Node = null  # 한 번 찾은 야영지 불꽃. 장면 전체를 매 프레임 뒤지면 1ms가 든다
+var _fire_light: Light3D = null  # 한 번 찾은 모닥불 빛. 비에 맞춰 세기만 바꾼다
 
 func tick(host: Variant, delta: float) -> Dictionary:
 	if host == null or not (host is Object) or not is_instance_valid(host) or not (host is Node): return {"ok": false}
@@ -47,16 +54,28 @@ func tick(host: Variant, delta: float) -> Dictionary:
 		host_node.set_meta("camp_motion_elapsed", elapsed)
 	var wind_vec: Vector3 = _read_wind(host_node)
 	var inv_basis: Basis = Basis.IDENTITY if is_zero_approx(camp_root.global_transform.basis.determinant()) else camp_root.global_transform.basis.inverse()
+	var rain_mm_h: float = _read_rain_mm_h(host_node)
+	var rain_target: float = clampf(rain_mm_h / RAIN_FULL_MM_H, 0.0, 1.0)
+	var rain_amount: float = _read_rain_amount(host_node)
+	if rain_target > rain_amount:
+		rain_amount = rain_target
+	elif rain_target < rain_amount:
+		rain_amount = move_toward(rain_amount, rain_target, delta / RAIN_RECOVER_SEC)
+	host_node.set_meta("camp_motion_rain", rain_amount)
+	var flame_scale: float = 1.0 - RAIN_MAX_DIM * rain_amount
+	var smoke_scale: float = 1.0 + RAIN_SMOKE_GROW * rain_amount
+	var smoke_rise: float = 1.0 + RAIN_SMOKE_RISE * rain_amount
+	var smoke_fade: float = 1.0 - RAIN_SMOKE_FADE * rain_amount
 	for i: int in FLAME_COUNT:
 		var flame: Node3D = motion.get_node("Flame%d" % i) as Node3D
 		var width: float = FLAME_WIDTHS[i]
 		flame.position = FLAME_OFFSETS[i]
-		flame.scale = Vector3(width, FLAME_BASES[i] * (0.82 + 0.28 * sin(elapsed * FLAME_FREQS[i] + FLAME_PHASES[i])), width)
+		flame.scale = Vector3(width * flame_scale, FLAME_BASES[i] * (0.82 + 0.28 * sin(elapsed * FLAME_FREQS[i] + FLAME_PHASES[i])) * flame_scale, width * flame_scale)
 	var smoke_top_m: float = -INF
 	for i: int in SMOKE_COUNT:
 		var smoke: Node3D = motion.get_node("Smoke%d" % i) as Node3D
 		var a: float = fposmod(elapsed / 3.2 + float(i) / float(SMOKE_COUNT), 1.0)
-		var h: float = 0.35 + 2.45 * a
+		var h: float = (0.35 + 2.45 * a) * smoke_rise
 		var lean: Vector3 = wind_vec * (0.18 * h * h)
 		if lean.length() > 1.6:
 			lean = lean.normalized() * 1.6
@@ -64,9 +83,10 @@ func tick(host: Variant, delta: float) -> Dictionary:
 		var jitter: Vector2 = SMOKE_JITTERS[i]
 		if active or smoke.position == Vector3.ZERO:
 			smoke.position = Vector3(local_lean.x + jitter.x, h, local_lean.z + jitter.y)
-		smoke.scale = Vector3.ONE * lerpf(0.55, 1.9, a)
-		(smoke as GeometryInstance3D).transparency = maxf(clampf(1.0 - a / 0.1, 0.0, 1.0), clampf((a - 0.55) / 0.45, 0.0, 1.0))
+		smoke.scale = Vector3.ONE * lerpf(0.55, 1.9, a) * smoke_scale
+		(smoke as GeometryInstance3D).transparency = maxf(clampf(1.0 - a / 0.1, 0.0, 1.0), clampf((a - 0.55) / 0.45, 0.0, 1.0)) * smoke_fade
 		smoke_top_m = maxf(smoke_top_m, smoke.global_position.y - fire_pos.y)
+	_apply_fire_light(camp_root, flame_scale)
 	return {"ok": true, "active": active, "elapsed": elapsed, "flames": FLAME_COUNT, "smoke_top_m": smoke_top_m}
 
 func _ensure_motion(camp_root: Node3D, fire_glow: Node) -> Node3D:
@@ -150,6 +170,49 @@ func _read_wind(host_node: Node) -> Vector3:
 		if (typeof(speed_value) == TYPE_INT or typeof(speed_value) == TYPE_FLOAT) and is_finite(float(speed_value)):
 			strength = clampf(float(speed_value) / 10.0, 0.0, 1.5)
 	return Vector3(dir.x, 0.0, dir.y) * strength
+
+
+func _read_rain_mm_h(host_node: Node) -> float:
+	var sim: Variant = host_node.get("_sim")
+	if sim == null or not (sim is Object) or not is_instance_valid(sim) or not (sim as Object).has_method("get_weather"):
+		return 0.0
+	var raw: Variant = (sim as Object).call("get_weather")
+	if not (raw is Dictionary):
+		return 0.0
+	var value: Variant = (raw as Dictionary).get("rain_mm_h", null)
+	if typeof(value) != TYPE_FLOAT and typeof(value) != TYPE_INT:
+		return 0.0
+	var rain: float = float(value)
+	return rain if is_finite(rain) and rain > 0.0 else 0.0
+
+
+func _read_rain_amount(host_node: Node) -> float:
+	if not host_node.has_meta("camp_motion_rain"):
+		return 0.0
+	var raw: Variant = host_node.get_meta("camp_motion_rain")
+	if typeof(raw) != TYPE_FLOAT and typeof(raw) != TYPE_INT:
+		return 0.0
+	var val: float = float(raw)
+	return clampf(val, 0.0, 1.0) if is_finite(val) else 0.0
+
+
+func _apply_fire_light(camp_root: Node3D, factor: float) -> void:
+	if _fire_light == null or not is_instance_valid(_fire_light) or not camp_root.is_ancestor_of(_fire_light):
+		_fire_light = camp_root.get_node_or_null("FireLight") as Light3D
+	if _fire_light == null or not is_instance_valid(_fire_light):
+		return
+	var light: Light3D = _fire_light
+	var current: float = light.light_energy
+	var base: float = current
+	if light.has_meta("camp_motion_light_base") and light.has_meta("camp_motion_light_written"):
+		var written: float = float(light.get_meta("camp_motion_light_written"))
+		if is_equal_approx(current, written):
+			base = float(light.get_meta("camp_motion_light_base"))
+	var energy: float = base * factor
+	light.light_energy = energy
+	light.set_meta("camp_motion_light_base", base)
+	light.set_meta("camp_motion_light_written", energy)
+
 
 func _add_pole(st: SurfaceTool, a: Vector3, b: Vector3, radius: float, segs: int) -> void:
 	var axis: Vector3 = (b - a).normalized()

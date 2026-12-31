@@ -4,6 +4,53 @@ const Population := preload("res://ecology/population.gd")
 const CACHE_GATHER_FRACTION := 0.25
 const CACHE_DECAY_DAYS := 23.0
 
+# Rust(BionEco)가 step() 의 반복을 같은 순서, 같은 작업 단위로 대신 돈다. 배열을 그 자리에서 고치고 phase, cursor 도 같아서
+# 조각 사이의 저장, 잡기, 캐기가 그대로다. 아래 GDScript 는 정답지이자 DLL 이 없을 때의 길이다.
+const NATIVE_SLICE_USEC := 1000 # 한 프레임에 Rust 가 쓰는 시간
+const NATIVE_TABLES := ["width", "total", "np", "na", "nr", "seed", "biome_ids", "flooded", "land_cells", "region", "p_suit", "p_growth", "p_mort", "p_water", "p_pollinated", "p_dispersed", "a_cap", "cache_days", "a_food", "a_prey", "a_birth", "a_death", "a_weight", "a_cellcap", "a_regcap", "diet_plants", "diet_prey", "diet_size", "pollinates", "disperses"]
+const NATIVE_ARRAYS := ["moisture", "nutrients", "detritus", "bio", "fruit", "cache", "poll", "disp", "r_starv", "r_birth", "r_nat", "sup", "req", "eat", "r_pred", "prey_fill", "prey_best", "cd", "cnt", "tot", "led", "rn", "moved", "recent", "mv_from", "mv_to", "mv_amt", "kills"]
+const NATIVE_NUMS := ["phase", "cursor", "mig_sp", "mig_stage", "tick_index", "total_minutes", "p_minutes"]
+const NATIVE_READ := ["out", "p_rain", "p_evap"]
+const NATIVE_CONSTS := {"cell_cap_p": CELL_CAP_P, "browse_rate": BROWSE_RATE, "refuge_p": REFUGE_P, "refuge_d": REFUGE_D, "prey_half": PREY_HALF, "diet_switch": DIET_SWITCH, "max_take": MAX_TAKE, "move_rate": MOVE_RATE, "density_mix": DENSITY_MIX, "fruit_rate": FRUIT_RATE, "hunger_rate": Population.HUNGER_RATE_PER_DAY, "gather": CACHE_GATHER_FRACTION, "cache_decay": CACHE_DECAY_DAYS, "decomp": Soil.DECOMP_RATE_PER_DAY, "rain_gain": Soil.RAIN_GAIN_PER_MM, "field_capacity": Soil.FIELD_CAPACITY, "drainage": Soil.DRAINAGE_PER_DAY, "nutrient_cap": Soil.NUTRIENT_CAP, "mig_plan": MIG_PLAN, "mig_apply": MIG_APPLY}
+var use_rust := true
+var _native: Object = null
+var _native_ready := false
+
+func initialize(world: Dictionary, plants_data: Array, animals_data: Array, seed_value: int) -> void:
+	_native_ready = false # 표를 새로 만들므로 다시 넘긴다
+	super(world, plants_data, animals_data, seed_value)
+
+func restore(snapshot: Dictionary) -> bool:
+	_native_ready = false
+	return super(snapshot)
+
+func _fields(keys: Array) -> Dictionary:
+	var d := {}
+	for key in keys:
+		d[key] = get("_" + key)
+	return d
+
+# 한 작업 수를 돌려준다. Rust 가 맡지 않으면 -1.
+func _step_native(budget_usec: int) -> int:
+	if not use_rust or _phase == PHASE_IDLE or not ClassDB.class_exists(&"BionEco"):
+		return -1
+	if _native == null:
+		_native = ClassDB.instantiate(&"BionEco")
+	if not _native_ready:
+		_native_ready = _native.set_tables(_fields(NATIVE_TABLES).merged({"consts": NATIVE_CONSTS}))
+	var processed := -1
+	if _native_ready:
+		var d: Dictionary = _fields(NATIVE_ARRAYS + NATIVE_NUMS + NATIVE_READ)
+		for key in NATIVE_ARRAYS: # 여기서 놓아야 Rust 가 복사 없이 그 자리에서 고친다
+			set("_" + key, PackedFloat32Array() if d[key] is PackedFloat32Array else PackedInt32Array())
+		processed = _native.step(d, mini(budget_usec, NATIVE_SLICE_USEC) if budget_usec > 0 else 0)
+		for key in NATIVE_ARRAYS + NATIVE_NUMS:
+			set("_" + key, d[key])
+	if processed < 0:
+		push_warning("BionEco 가 틱을 계산하지 못해 섬의 원래 계산으로 돌아간다")
+		use_rust = false
+	return processed
+
 func begin_tick(minutes: int, rain_mm_h: float = 0.0, evaporation: float = 0.08) -> void:
 	if _phase != PHASE_IDLE or _total == 0 or minutes <= 0:
 		return
@@ -15,6 +62,7 @@ func begin_tick(minutes: int, rain_mm_h: float = 0.0, evaporation: float = 0.08)
 	_eat.fill(0.0)
 	_rn.fill(0)
 	_recent = PackedInt32Array()
+	_kills = PackedInt32Array()
 	_phase = PHASE_SOIL
 	_cursor = 0
 
@@ -39,7 +87,7 @@ func _do_soil_cell(cid: int, dt_days: float, rain_add: float) -> void:
 	var dec: float = d0 * clampf(1.0 - exp(-Soil.DECOMP_RATE_PER_DAY * (0.25 + 0.75 * nm) * dt_days), 0.0, 1.0)
 	_moisture[cid] = nm
 	_detritus[cid] = maxf(0.0, d0 - dec)
-	_nutrients[cid] = _nutrients[cid] + dec
+	_nutrients[cid] = minf(_nutrients[cid] + dec, Soil.NUTRIENT_CAP)
 
 func _do_plant_cell(cid: int, dt_days: float, grow: float) -> void:
 	var bid: int = _biome_ids[cid]
@@ -92,7 +140,8 @@ func _do_predation(dt_days: float) -> void:
 	for s in _na:
 		for j in _diet_prey[s]:
 			var fill: float = minf(1.0, float(_tot[j]) / maxf(1.0, PREY_HALF * _a_cap[j]))
-			want[j] += float(_tot[s]) * _a_prey[s] * dt_days * fill / float(_diet_size[s])
+			# 드물어진 먹이는 포식자가 덜 찾는다(제곱). 곧은 비례면 한 마리당 위험이 안 줄어 드문 종이 사라진다.
+			want[j] += float(_tot[s]) * _a_prey[s] * dt_days * fill * fill / float(_diet_size[s])
 	var got := PackedFloat32Array()
 	got.resize(_na)
 	for j in _na:
@@ -213,9 +262,41 @@ func _do_pop_cell(cid: int) -> void:
 		_led[l + L_STARV] += starv
 		_led[l + L_PRED] += pred
 		d += 0.5 * float(nat + starv)
-		if pred > 0 and _recent.size() < RECENT_MAX:
-			_recent.append(cid)
+		if pred > 0:
+			if _recent.size() < RECENT_MAX:
+				_recent.append(cid)
+			_kills.append(s)
+			_kills.append(cid)
+			_kills.append(_killer(s, cid, r))
 	_detritus[cid] = d
+
+# 그 칸에서 이 종을 잡은 종: 칸에 있는 천적 가운데 사냥 몫이 가장 큰 것, 칸에 없으면 생활권에서. 난수를 쓰지 않는다
+func _killer(victim: int, cid: int, r: int) -> int:
+	var best := -1
+	var most := 0.0
+	for s in _na:
+		if _cnt[s * _total + cid] > 0 and _diet_prey[s].has(victim):
+			var w: float = float(_cnt[s * _total + cid]) * _a_prey[s]
+			if w > most:
+				best = s
+				most = w
+	if best < 0:
+		for s in _na:
+			if _rn[s * _nr + r] > 0 and _diet_prey[s].has(victim):
+				var w: float = float(_rn[s * _nr + r]) * _a_prey[s]
+				if w > most:
+					best = s
+					most = w
+	return best
+
+# 끝난 틱의 사냥 [잡힌 종 id, 칸, 잡은 종 id 또는 ""]. 한 번만 넘긴다
+func take_kills() -> Array:
+	var out: Array = []
+	for i in range(0, _kills_done.size(), 3):
+		var killer: int = _kills_done[i + 2]
+		out.append([_animal_ids[_kills_done[i]], _kills_done[i + 1], _animal_ids[killer] if killer >= 0 else ""])
+	_kills_done = PackedInt32Array()
+	return out
 
 # 이동 단계의 작업 하나. 끝나면 true.
 func _do_migration(dt_days: float) -> bool:
@@ -256,7 +337,10 @@ func _do_migration(dt_days: float) -> bool:
 
 func step(budget_usec: int = 0) -> Dictionary:
 	var t0: int = Time.get_ticks_usec()
-	var processed := 0
+	var processed: int = _step_native(budget_usec)
+	if processed >= 0:
+		return _step_result(processed)
+	processed = 0
 	var ln: int = _land_cells.size()
 	var dt_days: float = float(_p_minutes) / 1440.0
 	var season: float = _season()
@@ -306,6 +390,12 @@ func step(budget_usec: int = 0) -> Dictionary:
 		processed += 1
 		if budget_usec > 0 and Time.get_ticks_usec() - t0 >= budget_usec:
 			break
+	return _step_result(processed)
+
+func _step_result(processed: int) -> Dictionary:
+	if _phase == PHASE_IDLE and not _kills.is_empty():
+		_kills_done = _kills
+		_kills = PackedInt32Array()
 	return {"done": _phase == PHASE_IDLE, "phase": _phase, "cursor": _cursor, "processed": processed, "total_minutes": _total_minutes, "tick_index": _tick_index}
 
 func _index_of(cell_id: int, species_id: String) -> int:

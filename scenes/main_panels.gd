@@ -5,6 +5,8 @@ extends RefCounted
 const Grid = preload("res://core/grid.gd")
 
 
+## 위쪽 막대 단추: 눌러서 뒤집힌 옛 창 보임을 되돌리고 키와 같은 길로 연다(마우스도 거기서 푼다)
+
 func _toggle_panel(host: Variant, panel_name: String, paper: Texture2D = null, sketches: Dictionary = {}) -> Dictionary:
 	if panel_name == "journal" and paper == null and host.has_meta("notebook_paper"):
 		var paper_value: Variant = host.get_meta("notebook_paper")
@@ -18,6 +20,11 @@ func _toggle_panel(host: Variant, panel_name: String, paper: Texture2D = null, s
 		var shown: bool = hud_panel == null or not hud_panel.visible
 		host._panels[panel_name] = shown
 		host._hud.set_panel_visible(panel_name, shown)
+		# 공책은 화면을 덮으므로 다른 창을 열면 닫는다
+		var book: Variant = host.get_meta("notebook_panel") if host.has_meta("notebook_panel") else null
+		if shown and panel_name != "journal" and book is Control and is_instance_valid(book) and (book as Control).visible:
+			(book as Control).visible = false
+			host._panels["journal"] = false
 		return {"ok": true, "open": shown}
 	var panel: Control = null
 	if host.has_meta("notebook_panel"):
@@ -32,6 +39,10 @@ func _toggle_panel(host: Variant, panel_name: String, paper: Texture2D = null, s
 		return {"ok": false}
 	if not host.has_meta("case_book") and not host.has_meta("case"):
 		return {"ok": false}
+	if host._hud != null:  # 공책이 열리면 가방과 제작 창은 닫는다
+		for other: String in ["inventory", "crafting", "journal"]:
+			host._hud.set_panel_visible(other, false)
+			host._panels[other] = false
 	var notebook_obj: Variant = host.get_meta("notebook")
 	if notebook_obj == null or not (notebook_obj is RefCounted):
 		return {"ok": false}
@@ -64,15 +75,38 @@ func _toggle_panel(host: Variant, panel_name: String, paper: Texture2D = null, s
 		if not (base_page is Dictionary) or (base_page as Dictionary).is_empty():
 			return {"ok": false}
 		pages = [(base_page as Dictionary).duplicate(true)]
+	var tags: Array = []  # 쪽마다 바뀌지 않는 이름표(pages 와 같은 차례)
+	_name_pages(tags, pages, "case")
 	if host.has_meta("hint_pages"):
 		var hint_value: Variant = host.get_meta("hint_pages")
 		if hint_value is Array:
-			pages.append_array((hint_value as Array).duplicate(true))
+			var hints: Array = (hint_value as Array).duplicate(true)
+			_name_pages(tags, hints, "hint")
+			pages.append_array(hints)
 	if sketches.is_empty() and host.has_meta("notebook_sketches"):
 		var sketches_value: Variant = host.get_meta("notebook_sketches")
 		if sketches_value is Dictionary:
 			sketches = sketches_value as Dictionary
-	pages.append_array(preload("res://play/field_guide.gd").new().pages(entries, host._data, int(host._sim.get_total_minutes()), sketches))
+	var kills: Array = preload("res://play/kill_sites.gd").pages(notebook_obj)
+	_name_pages(tags, kills, "kill")
+	pages.append_array(kills)
+	var guide: Array = preload("res://play/field_guide.gd").new().pages(entries, host._data, int(host._sim.get_total_minutes()), sketches)
+	_name_pages(tags, guide, "guide")
+	pages.append_array(guide)
+	var ids := RegEx.create_from_string("\\([AP][0-9]{2}\\)")  # "(A05)" 같은 만든 이의 번호는 공책에 쓰지 않는다
+	for i: int in pages.size():
+		if pages[i] is Dictionary and (pages[i] as Dictionary).has("sentence"):
+			pages[i] = (pages[i] as Dictionary).merged({"sentence": ids.sub(str(pages[i]["sentence"]), "", true)}, true)
+	# 사건 기록, 힌트, 도감 쪽 번호가 겹치지 않게 차례로 다시 매긴다
+	var numbers: Dictionary = {}
+	for i: int in pages.size():
+		if pages[i] is Dictionary and (pages[i] as Dictionary).has("page"):
+			var number: int = int(pages[i]["page"])
+			while numbers.has(number):
+				number += 1
+			numbers[number] = true
+			if number != int(pages[i]["page"]):
+				pages[i] = (pages[i] as Dictionary).merged({"page": number}, true)
 	var pixels: Vector2 = Vector2(1280.0, 720.0)
 	if host.get_viewport() != null:
 		var vr: Vector2 = host.get_viewport().get_visible_rect().size
@@ -89,6 +123,7 @@ func _toggle_panel(host: Variant, panel_name: String, paper: Texture2D = null, s
 		else:
 			host.add_child(panel)
 		host.set_meta("notebook_panel", panel)
+	panel.set_meta("page_tags", tags)
 	var opened: Variant = panel.call("open_pages", pages, paper, sketches, pixels)
 	if not (opened is Dictionary) or not bool((opened as Dictionary).get("ok", false)):
 		panel.visible = false
@@ -101,6 +136,13 @@ func _toggle_panel(host: Variant, panel_name: String, paper: Texture2D = null, s
 	var observations: int = 0
 	if journal.has_method("get_total_observations"):
 		observations = int(journal.get_total_observations())
+	if observations > int(host.get_meta("notebook_seen_observations", observations)):  # 방금 적은 동물의 쪽부터 편다
+		var newest: String = preload("res://ui/sight_note.gd").newest(host)
+		for i: int in pages.size():
+			if pages[i] is Dictionary and str((pages[i] as Dictionary).get("sketch", "")) == newest and newest != "A06":
+				panel.set("_current", i)
+				panel.call("_show_current")
+				break
 	host.set_meta("notebook_seen_observations", observations)
 	if host.has_meta("observation_badge"):
 		var badge_value: Variant = host.get_meta("observation_badge")
@@ -109,6 +151,12 @@ func _toggle_panel(host: Variant, panel_name: String, paper: Texture2D = null, s
 	return {"ok": true, "open": true}
 
 ## 가방, 만들기, 도감, 공책, 설정, 일시정지 창이 하나라도 열려 있는가
+
+## 쪽마다 바뀌지 않는 이름표. 앞에 다른 쪽이 끼어 번호가 밀려도 읽던 쪽을 다시 편다
+static func _name_pages(tags: Array, added: Array, group: String) -> void:
+	for i: int in added.size():
+		tags.append("%s:%s" % [group, str(added[i].get("sketch", i)) if group == "guide" and added[i] is Dictionary else str(i)])
+
 static func window_open(host: Variant) -> bool:
 	if bool(host.get_meta("settings_open", false)):
 		return true
@@ -159,21 +207,26 @@ func _update_prompt(host: Variant, delta: float) -> void:
 		var known: Array = host.get_meta("prompt_look") as Array
 		var known_can_farm: bool = bool(known[3]) if known.size() > 3 else false
 		if prompt.has_method("update_prompt"):
-			prompt.set_meta("tool_name", String(preload("res://scenes/main_actions.gd").new().tool_here(host).get("name", "")))
+			prompt.set_meta("inspect_key", preload("res://scenes/main_keys.gd").label(host, "inspect"))
+			prompt.set_meta("gather_key", preload("res://scenes/main_keys.gd").label(host, "gather"))
+			_name_e(host, prompt)
 			prompt.call("update_prompt", bool(known[0]), bool(known[1]), delta, known_can_farm)
 		return
 	host.set_meta("prompt_look_wait", 0.0)
 	var can_gather: bool = false
 	var cell: int = Grid.cell_id(Grid.world_to_cell(Vector2(host._player.position.x, host._player.position.z)))
 	var biomass: Dictionary = host._sim.get_plant_biomass_map()
-	for species_id: String in ["P04", "P03"]:
+	for species_id: String in ["P04", "P03", "P01", "P07"]:
 		var arr_variant: Variant = biomass.get(species_id, null)
 		if arr_variant is PackedFloat32Array:
 			var arr: PackedFloat32Array = arr_variant as PackedFloat32Array
 			if cell >= 0 and cell < arr.size() and arr[cell] >= 1.0:
-				can_gather = true
+				can_gather = not preload("res://world/footprints.gd").in_cabin(host, Vector2(host._player.position.x, host._player.position.z))
 				break
 	var can_inspect: bool = false
+	const KillSites := preload("res://play/kill_sites.gd")
+	if host._player.has_method("compute_move_direction") and not KillSites.pick(KillSites.rows(host._sim), host._player.position, host._player.compute_move_direction(Vector2.DOWN, host._yaw)).is_empty():
+		can_inspect = true
 	if host.has_meta("trail") and host.has_meta("case") and host.get_meta("trail") is RefCounted and host.get_meta("case") is RefCounted:
 		var trail: RefCounted = host.get_meta("trail") as RefCounted
 		var case_obj: RefCounted = host.get_meta("case") as RefCounted
@@ -201,7 +254,7 @@ func _update_prompt(host: Variant, delta: float) -> void:
 									if count == 0 and String(row.get("kind", "")) == "forage":
 										events.append(row)
 										actors.append(str(actor_value))
-									elif count > 0 and str(actor_value) == last_actor and String(row.get("kind", "")) == "move" and minute > last_minute and minute <= last_minute + 60 and bool(trail.follows(prev, {"actor": str(actor_value), "minute": minute, "kind": "move"})):
+									elif count > 0 and str(actor_value) == last_actor and String(row.get("kind", "")) == "move" and minute > last_minute and bool(trail.follows(prev, {"actor": str(actor_value), "minute": minute, "kind": "move"})):
 										events.append(row)
 										actors.append(str(actor_value))
 						if not events.is_empty() and trail.has_method("pick"):
@@ -224,8 +277,11 @@ func _update_prompt(host: Variant, delta: float) -> void:
 							var player_xz: Vector2 = Vector2(host._player.position.x, host._player.position.z)
 							can_farm = player_xz.distance_to(farm_center) <= 4.0
 	host.set_meta("prompt_look", [can_inspect, can_gather, cell, can_farm])
+	host.set_meta("water_look", host._drink_target(true) if host.has_method("_drink_target") else {})
 	if prompt.has_method("update_prompt"):
-		prompt.set_meta("tool_name", String(preload("res://scenes/main_actions.gd").new().tool_here(host).get("name", "")))
+		prompt.set_meta("inspect_key", preload("res://scenes/main_keys.gd").label(host, "inspect"))
+		prompt.set_meta("gather_key", preload("res://scenes/main_keys.gd").label(host, "gather"))
+		_name_e(host, prompt)
 		prompt.call("update_prompt", can_inspect, can_gather, delta, can_farm)
 
 ## 게임 시작 뒤 15초 동안 화면 아래에 키 안내를 보인다
@@ -238,6 +294,10 @@ func _update_key_guide(main: Node, delta: float) -> void:
 		(hud if hud != null else main).add_child(guide)
 		main.set_meta("key_guide", guide)
 		guide.call("start", 15.0)
+	var line: String = preload("res://scenes/main_keys.gd").guide(main)
+	if String(guide.get("line")) != line:
+		guide.set("line", line)
+		guide.set("text", line)
 	guide.call("tick", delta)
 
 ## 종이가 없어 J가 연 옛 도감 창이 열려 있으면 닫고 참
@@ -318,3 +378,21 @@ func craft_now(main: Node, recipe_id: String) -> Dictionary:
 	if sound is RefCounted and (sound as RefCounted).has_method("play_craft"):
 		(sound as RefCounted).call("play_craft", recipe_id, bool(result.get("ok", false)))
 	return result
+
+## E 줄에 적을 이름. 물가에서는 마시기가 도구보다 먼저고, 낚시 자리에서는 낚시와 G 마시기다
+func _name_e(host: Variant, prompt: Control) -> void:
+	var name: String = String(preload("res://scenes/main_actions.gd").new().tool_here(host).get("name", ""))
+	var water: Dictionary = host.get_meta("water_look", {})
+	var fishing: bool = bool(water.get("fishing", false))
+	var netting: bool = bool(water.get("netting", false))
+	if bool(water.get("ok", false)):
+		if not (fishing or netting):
+			name = "물 마시기"
+		elif name == "":
+			name = "낚시" if fishing else "등불실이 잡기"
+	prompt.set_meta("sip", fishing or netting)
+	prompt.set_meta("tool_name", name)
+
+static func hud_button(panel_name: String, shown: bool, main: Node) -> void:
+	main.get("_hud").set_panel_visible(panel_name, not shown)
+	main.call("_toggle_panel", panel_name)

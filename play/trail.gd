@@ -3,6 +3,17 @@ extends RefCounted
 
 const MAX_DIST: float = 2.5
 const COS_45: float = 0.7071067811865476
+const LEVEL_M: float = 0.75  # 높이 차이가 이 안이면 같은 땅의 자국으로 보고 앞쪽 각도를 눕혀 잰다
+
+## 자국의 나이를 말하는 말. 지난 시간과 바랜 정도(비에 씻기면 빨리 바랜다) 가운데 더 오래된 쪽을 쓴다.
+## 바랜 정도만 보면 여섯 시간 넘은 먹은 자국도 "방금"이 되어 거짓 단서가 된다
+static func age_word(e: Dictionary) -> String:
+	var age: int = int(e.get("age", 0))
+	var step: int = 0 if age < 60 else (1 if age < 360 else 2)
+	if e.has("freshness"):
+		var value: float = float(e["freshness"])
+		step = maxi(step, 0 if value >= 0.7 else (1 if value >= 0.35 else 2))
+	return ["방금", "몇 시간 전", "오래됨"][step]
 
 func pick(events: Array, actors: Array, origin: Vector3, facing: Vector3) -> Dictionary:
 	if actors.size() != events.size():
@@ -28,15 +39,18 @@ func pick(events: Array, actors: Array, origin: Vector3, facing: Vector3) -> Dic
 		var dist: float = to.length()
 		if dist > MAX_DIST:
 			continue
-		if dist > 0.0:
-			if facing.length() <= 0.0:
+		# 발밑 자국은 높이 차이만으로 시선에서 벗어나므로 눕혀 잰다. 머리 위나 한참 아래는 눈에 보이는 각 그대로
+		var level: bool = absf(to.y) <= LEVEL_M
+		var seen: Vector3 = Vector3(to.x, 0.0, to.z) if level else to
+		var ahead: Vector3 = Vector3(facing.x, 0.0, facing.z) if level else facing
+		if seen.length() > 0.001:
+			if ahead.length() <= 0.0:
 				continue
-			var dot: float = (to.normalized().dot(facing.normalized()))
+			var dot: float = seen.normalized().dot(ahead.normalized())
 			if dot < COS_45 - 0.000001:
 				continue
 		if not have_best or dist < best_dist:
-			var age: int = int(e.get("age", 0))
-			var fresh: String = "방금" if age < 60 else ("몇 시간 전" if age < 360 else "오래됨")
+			var fresh: String = age_word(e)
 			var shape: String = "베어 먹은 자국" if kind == "forage" else "작은 발자국"
 			best = {
 				"actor": actor,
@@ -92,12 +106,7 @@ func describe(picked: Dictionary, events: Array) -> String:
 		if not has_wet:
 			wet = bool(e.get("wet", false))
 			if wet or int(e.get("wash", 0)) > 0:
-				if freshness >= 0.7:
-					fresh = "방금"
-				elif freshness >= 0.35:
-					fresh = "몇 시간 전"
-				else:
-					fresh = "오래됨"
+				fresh = age_word(e)
 		break
 	var fresh_sentence: String = ""
 	if fresh == "방금":
@@ -144,13 +153,7 @@ func read(events: Array, actors: Array, origin: Vector3, facing: Vector3) -> Dic
 			continue
 		if picked.has("cell") and e.has("cell") and int(e.get("cell", 0)) != int(picked.get("cell", 0)):
 			continue
-		var freshness: float = float(e.get("freshness", 1.0))
-		if freshness >= 0.7:
-			fresh = "방금"
-		elif freshness >= 0.35:
-			fresh = "몇 시간 전"
-		else:
-			fresh = "오래됨"
+		fresh = age_word(e)
 		wet = bool(e.get("wet", false))
 		break
 	var shape: String = "베어 먹은 자국" if kind == "forage" else "작은 발자국"

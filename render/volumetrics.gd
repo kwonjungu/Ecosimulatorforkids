@@ -75,6 +75,10 @@ func register_zone(zone_id: String, kind: String, pos: Vector3, size: Vector3, b
 		existing["position"] = pos
 		existing["size"] = size
 		existing["base_density"] = clampf(base_density, 0.0, 2.0)
+		var density: float = float(existing["base_density"]) * float(existing["intensity"]) if existing["visible"] else 0.0
+		existing["density"] = density
+		if is_instance_valid(node) and node.material is FogMaterial:
+			(node.material as FogMaterial).density = density
 		return true
 	if get_volume_count() >= _max_volumes:
 		return false

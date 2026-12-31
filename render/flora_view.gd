@@ -3,9 +3,13 @@ extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
 const CAP: float = 50.0
+const WET_FEET_M: float = 0.1
 const SPECIES: Array[String] = ["P04", "P05", "P06", "P02", "P03", "P03_fruit"]
 
+const Footprints = preload("res://world/footprints.gd")
+
 func update(host: Node3D, sim: RefCounted, world: RefCounted, player_xz: Vector2, time_sec: float, assets: Dictionary = {}) -> Dictionary:
+	var spread: bool = host != null and host.has_meta("flora_spread")  # 나눠 쓰기는 게임만 켠다
 	if host == null or sim == null or world == null:
 		return {"ok": false}
 	if not is_finite(player_xz.x) or not is_finite(player_xz.y) or not is_finite(time_sec):
@@ -14,9 +18,10 @@ func update(host: Node3D, sim: RefCounted, world: RefCounted, player_xz: Vector2
 		return {"ok": false}
 	if not world.has_method("height_at"):
 		return {"ok": false}
-	var state_view: Dictionary = sim.get_state_view()
+	# 판 번호 하나를 보려고 섬 전체 요약(1~2ms)을 만들게 하지 않는다
+	var version: int = int(sim.get_plant_version()) if sim.has_method("get_plant_version") else _version_of(sim.get_state_view())
 	var weather: Dictionary = sim.get_weather()
-	if typeof(state_view) != TYPE_DICTIONARY or typeof(weather) != TYPE_DICTIONARY:
+	if typeof(weather) != TYPE_DICTIONARY:
 		return {"ok": false}
 	var wind: float = 0.0
 	var wind_raw: Variant = weather.get("wind_mps", 0.0)
@@ -54,22 +59,36 @@ func update(host: Node3D, sim: RefCounted, world: RefCounted, player_xz: Vector2
 		host.set_meta("flora_view_state", state)
 	if player_cell.x < 0 or player_cell.y < 0:
 		state["placements"] = _empty_placements()
-		var pv: int = _version_of(state_view)
-		if pv >= 0:
-			state["plant_version"] = pv
+		if version >= 0:
+			state["plant_version"] = version
 		state["cell"] = player_cell
 		host.set_meta("flora_view_state", state)
 		_clear_root(host)
 		return {"ok": true, "count": 0, "tilt_rad": tilt_rad}
-	var version: int = _version_of(state_view)
 	var version_valid: bool = version >= 0
+	# 캐거나 먹힌 직후(판이 바뀜)와 순간 이동(두 칸 넘게)은 나누지 않고 그 프레임에 모두 쓴다
+	if spread and has_state:
+		var from_cell: Vector2i = state.get("cell", Vector2i(-999, -999))
+		if int(state.get("plant_version", -1)) != version or maxi(absi(from_cell.x - player_cell.x), absi(from_cell.y - player_cell.y)) > 1:
+			spread = false
+	var rooms: Array = Footprints.rooms(host)
+	if int(state.get("rooms", 0)) != rooms.size():  # 시설이 생기거나 없어지면 모두 다시 놓는다
+		state["rooms"] = rooms.size()
+		state.erase("cells")
+		state["plant_version"] = -1
+		spread = false
 	var need_recompute: bool = not has_state or not version_valid or int(state.get("plant_version", -1)) != version or state.get("cell", Vector2i(-999, -999)) != player_cell
 	var placements: Dictionary = {}
 	if need_recompute:
 		var biomass: Dictionary = sim.get_plant_biomass_map()
 		if typeof(biomass) != TYPE_DICTIONARY:
 			return {"ok": false}
-		placements = _compute_placements(biomass, world, player_cell)
+		var kept: Dictionary = state.get("cells", {})
+		if int(state.get("cells_of", 0)) != world.get_instance_id():
+			kept = {}
+		state["cells_of"] = world.get_instance_id()
+		placements = _compute_placements(biomass, world, player_cell, kept, rooms)
+		state["cells"] = kept
 		state["placements"] = placements
 		state["plant_version"] = (version if version_valid else -1)
 		state["cell"] = player_cell
@@ -80,7 +99,7 @@ func update(host: Node3D, sim: RefCounted, world: RefCounted, player_xz: Vector2
 	for sid: String in ["P04", "P05", "P06", "P02", "P03"]:
 		if bool(usable.get(sid, false)):
 			count += int(placements.get(sid, []).size())
-	_render(host, state, placements, lean_max, time_sec, _wind_dir(host), assets)
+	_render(host, state, placements, lean_max, time_sec, _wind_dir(host), assets, spread)
 	return {"ok": true, "count": count, "tilt_rad": tilt_rad}
 
 func _wind_dir(host: Node3D) -> Vector2:
@@ -161,9 +180,34 @@ func _offsets_of(sid: String) -> Array:
 		"P03": return [Vector2(0.0, 0.0)]
 	return []
 
-func _compute_placements(biomass: Dictionary, world: RefCounted, player_cell: Vector2i) -> Dictionary:
+## 이 칸에 물이 가장 많이 찼을 때(만조)의 수면. 물이 없으면 -INF. depth는 칸마다 한 값이라 쓰지 않는다
+func _water_top(world: RefCounted, center: Vector2) -> float:
+	if not world.has_method("water_at"):
+		return -INF
+	var w: Dictionary = world.water_at(center, 180, {})
+	if String(w.get("kind", "DRY")) != "DRY":
+		return float(w.get("surface_y", -INF))
+	# 마른 칸도 이웃 물칸의 수면보다 낮은 땅은 잠겨 보인다. 강은 비탈져 있으니 이웃 가운데 가장 낮은 수면을 쓴다
+	var low: float = INF
+	for side: Vector2 in [Vector2(16, 0), Vector2(-16, 0), Vector2(0, 16), Vector2(0, -16)]:
+		w = world.water_at(center + side, 180, {})
+		if String(w.get("kind", "DRY")) != "DRY":
+			low = minf(low, float(w.get("surface_y", INF)))
+	return low if low < INF else -INF
+
+func _dry_spots(world: RefCounted, center: Vector2, top: float, rooms: Array) -> Array:
+	var found: Array = []
+	for i: int in range(8):
+		var at: Vector2 = center + Vector2.from_angle(TAU * i / 8.0) * 6.0
+		if top - float(world.height_at(at)) <= 0.0 and (rooms.is_empty() or not Footprints.inside(rooms, at, 0.5)):
+			found.append(at)
+	return found
+
+## kept: 칸 -> [그 칸의 양, 종마다의 자리]. 한 칸을 옮기면 새로 들어온 칸과 양이 바뀐 칸만 다시 잰다
+func _compute_placements(biomass: Dictionary, world: RefCounted, player_cell: Vector2i, kept: Dictionary = {}, rooms: Array = []) -> Dictionary:
 	var placements: Dictionary = _empty_placements()
 	var species: Array[String] = ["P04", "P05", "P06", "P02", "P03"]
+	var used: Dictionary = {}
 	for dy: int in range(-3, 4):
 		for dx: int in range(-3, 4):
 			if dx * dx + dy * dy > 9:
@@ -173,6 +217,19 @@ func _compute_placements(biomass: Dictionary, world: RefCounted, player_cell: Ve
 			if cell_id < 0:
 				continue
 			var center: Vector2 = Grid.cell_center(cell)
+			used[cell_id] = true
+			var amounts: Array = []
+			for sid: String in species:
+				var known: Variant = biomass.get(sid)
+				amounts.append(known[cell_id] if typeof(known) == TYPE_PACKED_FLOAT32_ARRAY and cell_id < known.size() else 0.0)
+			var before: Variant = kept.get(cell_id)
+			if before != null and before[0] == amounts:
+				for sid: String in species:
+					(placements[sid] as Array).append_array(before[1][sid])
+				continue
+			var mine: Dictionary = {"P04": [], "P05": [], "P06": [], "P02": [], "P03": []}
+			var top: float = _water_top(world, center)
+			var shore: Variant = null  # 물에 잠긴 자리가 처음 나왔을 때만 잰다
 			for sidx: int in range(species.size()):
 				var sid: String = species[sidx]
 				if not biomass.has(sid):
@@ -198,11 +255,28 @@ func _compute_placements(biomass: Dictionary, world: RefCounted, player_cell: Ve
 					var yaw: float = rng.randf_range(0.0, TAU)
 					k += 1
 					var gxz: Vector2 = center + off + Vector2(dxj, dzj)
+					if not rooms.is_empty() and Footprints.inside(rooms, gxz, 0.5):
+						continue
 					var y: float = float(world.height_at(gxz))
 					if not is_finite(y):
 						continue
+					if top - y > WET_FEET_M:  # 물속이면 같은 칸의 뭍으로 옮긴다. 뭍이 없으면 놓지 않는다
+						if shore == null:
+							shore = _dry_spots(world, center, top, rooms)
+						if (shore as Array).is_empty():
+							continue
+						gxz = shore[(sidx + k) % (shore as Array).size()] + Vector2(dxj, dzj) * 0.2
+						y = float(world.height_at(gxz))
+						if not is_finite(y) or top - y > WET_FEET_M:
+							continue
 					var origin: Vector3 = Vector3(gxz.x, y, gxz.y)
-					placements[sid].append({"origin": origin, "height": h, "width": w, "yaw": yaw})
+					mine[sid].append({"origin": origin, "height": h, "width": w, "yaw": yaw})
+			kept[cell_id] = [amounts, mine]
+			for sid: String in species:
+				(placements[sid] as Array).append_array(mine[sid])
+	for old_id: int in kept.keys():
+		if not used.has(old_id):
+			kept.erase(old_id)
 	return placements
 
 func _find_child(parent: Node, name: String) -> Node:
@@ -218,12 +292,17 @@ func _clear_root(host: Node3D) -> void:
 			root.remove_child(child)
 			child.queue_free()
 
-func _render(host: Node3D, state: Dictionary, placements: Dictionary, lean_max: float, time_sec: float, wind_dir: Vector2, assets: Dictionary) -> void:
+func _render(host: Node3D, state: Dictionary, placements: Dictionary, lean_max: float, time_sec: float, wind_dir: Vector2, assets: Dictionary, spread: bool = false) -> void:
 	# 흔들림은 초당 20번이면 눈에 같다. 심은 것과 바람이 그대로면 그 사이 프레임은 아무것도 다시 쓰지 않는다
 	var seen: Variant = state.get("drawn")
-	if seen is Array and is_same(seen[0], placements) and absf(time_sec - float(seen[1])) < 0.05 and seen[2] == lean_max and seen[3] == wind_dir and is_same(seen[4], assets) and is_instance_valid(seen[5]) and host.get_node_or_null("FloraView") == seen[5]:
+	if not spread and seen is Array and is_same(seen[0], placements) and absf(time_sec - float(seen[1])) < 0.05 and seen[2] == lean_max and seen[3] == wind_dir and is_same(seen[4], assets) and is_instance_valid(seen[5]) and host.get_node_or_null("FloraView") == seen[5]:
 		return
 	var root: Node3D = _find_child(host, "FloraView") as Node3D
+	var turns: Array = ["P04", "P05", "P06", "P02", "P03"]
+	if spread and root != null:
+		turns = _turns(state, placements, time_sec, assets)
+		if turns.is_empty():
+			return
 	if root == null:
 		root = Node3D.new()
 		root.name = "FloraView"
@@ -233,8 +312,11 @@ func _render(host: Node3D, state: Dictionary, placements: Dictionary, lean_max: 
 		root.transform = Transform3D.IDENTITY
 	var packed: Dictionary = state.get("packed", {})
 	var kind_of: Dictionary = {"P04": "grass_seed", "P05": "flower_bell", "P06": "flower_daisy", "P02": "shrub", "P03": "shrub"}
-	for sid: String in ["P04", "P05", "P06", "P02", "P03"]:
+	var turn_at: Dictionary = state.get("turn_at", {})
+	state["turn_at"] = turn_at
+	for sid: String in turns:
 		var all: Array = placements.get(sid, [])
+		turn_at[sid] = [all, time_sec, assets]
 		var meshes: Array[Mesh] = []
 		var heights: Array[float] = []
 		var kind: String = String(kind_of.get(sid, ""))
@@ -317,6 +399,21 @@ func _render(host: Node3D, state: Dictionary, placements: Dictionary, lean_max: 
 				mmi.material_override = null
 				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	state["drawn"] = [placements, time_sec, lean_max, wind_dir, assets, root]
+
+## 이번 프레임에 다시 쓸 종. 다섯 종을 한 프레임에 몰아 쓰지 않고, 저마다 초당 20번이 되게 나눠 맡는다.
+## 심은 것이 바뀐 종이 먼저다(그동안은 앞의 것이 그대로 보인다)
+func _turns(state: Dictionary, placements: Dictionary, time_sec: float, assets: Dictionary) -> Array:
+	var turn_at: Dictionary = state.get("turn_at", {})
+	var passed: float = absf(time_sec - float(state.get("turn_clock", time_sec)))
+	state["turn_clock"] = time_sec
+	var rows: Array = []
+	for sid: String in ["P04", "P05", "P06", "P02", "P03"]:
+		var last: Variant = turn_at.get(sid)
+		var fresh: bool = last == null or not is_same(last[0], placements.get(sid)) or not is_same(last[2], assets)
+		if fresh or absf(time_sec - float(last[1])) >= 0.04:
+			rows.append([0 if fresh else 1, 0.0 if last == null else float(last[1]), sid])
+	rows.sort()
+	return rows.slice(0, clampi(ceili(passed * 5.0 / 0.05), 1, 5)).map(func(row: Array) -> String: return row[2])
 
 
 func _pack(list: Array, mesh: Mesh, tall: float) -> Dictionary:

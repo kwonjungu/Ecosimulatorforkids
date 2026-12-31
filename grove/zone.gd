@@ -26,6 +26,17 @@ var _lod_entries: Array = []
 var _merge: RefCounted = Merge.new()
 
 
+var _keep: Array = []  # 시설 자리. 안에는 풀과 바닥 소품을 놓지 않는다
+
+func _rooms_of(parent: Node) -> Array:
+	var holder: Node = parent.get_parent() if parent != null else null
+	if holder == null:
+		return []
+	return holder.get_meta("rooms") if holder.has_meta("rooms") else preload("res://world/footprints.gd").rooms(holder)
+
+func _in_room(xz: Vector2) -> bool:
+	return not _keep.is_empty() and preload("res://world/footprints.gd").inside(_keep, xz, 0.2)
+
 func _is_number(v: Variant) -> bool:
 	if typeof(v) == TYPE_INT:
 		return true
@@ -102,6 +113,7 @@ func _biome_at(ids: PackedByteArray, pos: Vector2) -> int:
 
 func build(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dictionary, seed_value: int = 7, minute: int = 720) -> Dictionary:
 	clear()
+	_keep = _rooms_of(parent)
 	if not _validate_assets(assets):
 		return {"ok": false, "code": "NO_ASSETS"}
 
@@ -150,6 +162,7 @@ func build(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dictionary
 
 	var entries: Array = []
 	var tree_count: int = 0
+	var tree_rows: Array = []
 	var floor_rows: Array = []
 	var floor_rng := RandomNumberGenerator.new()
 	floor_rng.seed = seed_value * 31 + 5
@@ -182,6 +195,7 @@ func build(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dictionary
 		var c: Vector2i = Vector2i(floori(offset.x / 8.0), floori(offset.y / 8.0))
 		entries.append({"kind": String(td["kind"]), "variant": int(td["variant"]), "c": c, "xf": new_xf, "custom": td["custom"]})
 		tree_count += 1
+		tree_rows.append(entries.back())
 
 	var grass_count: int = 0
 	for kind: String in _GRASS_KINDS:
@@ -203,6 +217,8 @@ func build(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dictionary
 			var pos2: Vector2 = _center + Vector2(x2, z2)
 			if not _biome_at(ids, pos2) in [3, 4]: # 풀은 숲과 풀밭까지
 				continue
+			if _in_room(pos2):
+				continue
 			var w2: Dictionary = world.water_at(pos2, minute, {}) if has_water3 else world.water_at(pos2, minute)
 			if String(w2.get("kind", "")) != "DRY":
 				continue
@@ -220,6 +236,8 @@ func build(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dictionary
 
 	var root: Node3D = Node3D.new()
 	parent.add_child(root)
+	root.set_meta("solid_entries", tree_rows)  # 줄기를 막는 데 쓴다(world/solids.gd)
+	root.set_meta("solid_assets", assets)
 	_root = root
 	_lod_entries.clear()
 
@@ -307,6 +325,7 @@ func _add_floor(parent: Node3D, root: Node3D, world: RefCounted, field: RefCount
 			var spot := Vector2(-48.0 + 8.0 * gx + rng.randf_range(1.0, 7.0), -48.0 + 8.0 * gz + rng.randf_range(1.0, 7.0))
 			if rng.randf() < 0.67 and field.path_dist(spot.x, spot.y) > 2.0 and String(world.biome_at(_center + spot)) == "LOWLAND_FOREST":
 				rows.append_array(Floor.gap(_center + spot, rng))
+	rows = rows.filter(func(row: Dictionary) -> bool: return not _in_room(row["xz"]))
 	return Floor.build(root, world, rows, main.get_meta("scenery_assets"), spawn, minute)
 
 func update_lod(player: Vector2) -> void:
@@ -375,6 +394,7 @@ func clear() -> void:
 
 func build_tick(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dictionary, seed_value: int = 7, minute: int = 720, tick: Signal = Signal()) -> Dictionary:
 	clear()
+	_keep = _rooms_of(parent)
 	var mark: int = Time.get_ticks_usec()
 	if not _validate_assets(assets):
 		return {"ok": false, "code": "NO_ASSETS"}
@@ -424,6 +444,7 @@ func build_tick(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dicti
 
 	var entries: Array = []
 	var tree_count: int = 0
+	var tree_rows: Array = []
 	var floor_rows: Array = []
 	var floor_rng := RandomNumberGenerator.new()
 	floor_rng.seed = seed_value * 31 + 5
@@ -459,6 +480,7 @@ func build_tick(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dicti
 		var c: Vector2i = Vector2i(floori(offset.x / 8.0), floori(offset.y / 8.0))
 		entries.append({"kind": String(td["kind"]), "variant": int(td["variant"]), "c": c, "xf": new_xf, "custom": td["custom"]})
 		tree_count += 1
+		tree_rows.append(entries.back())
 
 	var grass_count: int = 0
 	for kind: String in _GRASS_KINDS:
@@ -482,6 +504,8 @@ func build_tick(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dicti
 				continue
 			var pos2: Vector2 = _center + Vector2(x2, z2)
 			if not _biome_at(ids, pos2) in [3, 4]: # 풀은 숲과 풀밭까지
+				continue
+			if _in_room(pos2):
 				continue
 			var w2: Dictionary = world.water_at(pos2, minute, {}) if has_water3 else world.water_at(pos2, minute)
 			if String(w2.get("kind", "")) != "DRY":
@@ -524,6 +548,8 @@ func build_tick(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dicti
 
 	var root: Node3D = Node3D.new()
 	parent.add_child(root)
+	root.set_meta("solid_entries", tree_rows)
+	root.set_meta("solid_assets", assets)
 	root.visible = tick.is_null()
 	_root = root
 	_lod_entries.clear()

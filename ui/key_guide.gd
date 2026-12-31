@@ -7,6 +7,7 @@ const SHOW_SECONDS: float = 15.0
 var _elapsed: float = 0.0
 var _duration: float = SHOW_SECONDS
 var _active: bool = false
+var line: String = ""  # 바꾼 키로 쓴 안내. 비면 TEXT
 
 func _init() -> void:
 	visible = false
@@ -45,7 +46,7 @@ func is_showing() -> bool:
 	return _active and visible
 
 func _apply_shape() -> void:
-	text = TEXT
+	text = line if line != "" else TEXT
 	horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	mouse_filter = Control.MOUSE_FILTER_IGNORE

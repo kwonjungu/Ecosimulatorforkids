@@ -156,7 +156,8 @@ func handle_input(event: InputEvent) -> bool:
 				if handled_value == true:
 					return true
 	var key_event: InputEventKey = event as InputEventKey
-	if key_event != null and key_event.pressed and not key_event.echo and key_event.keycode == KEY_ESCAPE:
+	var pad: InputEventJoypadButton = event as InputEventJoypadButton
+	if (key_event != null and key_event.pressed and not key_event.echo and key_event.keycode == KEY_ESCAPE) or (pad != null and pad.pressed and pad.button_index == JOY_BUTTON_START):
 		if _settings_open:
 			close_settings()
 		else:

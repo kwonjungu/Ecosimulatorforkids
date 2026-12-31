@@ -21,6 +21,20 @@ var _wash: PackedInt32Array = PackedInt32Array()
 
 
 var _actor: PackedInt32Array = PackedInt32Array()
+var _by: Dictionary = {}  # 사냥 자리의 잡은 종("분:칸:잡힌 종"). 모르면 없다
+## events()가 마지막으로 만든 목록. 시각이 흐르거나 흔적이 늘거나 되돌리면 비운다(그 사이에는 몇 번을 물어도 다시 만들지 않는다)
+var _listed: Array = []
+var _listed_ok: bool = false
+## 자리가 모자라 지울 때 끝까지 남길 발자국: 지금 쫓는 동물의 것과 주인공 둘레의 것. 저장하지 않는다
+const KEEP_NEAR_M: float = 40.0
+var _keep_actor: int = -1
+var _keep_at: Vector2 = Vector2.INF
+
+const SLACK_ROWS: int = 128  # 적는 동안에는 이만큼 넘쳐도 둔다. 읽거나 저장하기 전에는 늘 MAX_ROWS로 줄인다
+
+func guard(actor: int, at: Vector2) -> void:
+	_keep_actor = actor
+	_keep_at = at
 
 func _lifetime(kind: String) -> int:
 	match kind:
@@ -53,136 +67,43 @@ func advance(minute: int) -> void:
 	if minute <= _now:
 		return
 	_now = minute
+	_listed_ok = false
 	_prune()
 
+## 다 바랜 줄을 빼고, 그래도 한도를 넘으면 덜 아까운 줄부터 뺀다. 남는 줄의 차례는 그대로다
+
 func _prune() -> void:
-	if _kind.is_empty():
-		return
-	if _kind.size() <= MAX_ROWS:
-		var all_valid: bool = true
-		for i: int in range(_kind.size()):
-			var life: int = _lifetime(_kind[i])
-			var age: int = _now - _minute[i]
-			if life <= 0 or age < 0 or age + _wash[i] >= life:
-				all_valid = false
-				break
-		if all_valid:
-			return
-	var k: PackedStringArray = PackedStringArray()
-	var s: PackedStringArray = PackedStringArray()
-	var c: PackedInt32Array = PackedInt32Array()
-	var m: PackedInt32Array = PackedInt32Array()
-	var ax: PackedFloat32Array = PackedFloat32Array()
-	var ay: PackedFloat32Array = PackedFloat32Array()
-	var az: PackedFloat32Array = PackedFloat32Array()
-	var bx: PackedFloat32Array = PackedFloat32Array()
-	var bz: PackedFloat32Array = PackedFloat32Array()
-	var ux: PackedFloat32Array = PackedFloat32Array()
-	var uy: PackedFloat32Array = PackedFloat32Array()
-	var uz: PackedFloat32Array = PackedFloat32Array()
-	var w: PackedInt32Array = PackedInt32Array()
-	var a: PackedInt32Array = PackedInt32Array()
+	while _actor.size() < _kind.size():
+		_actor.append(-1)
+	var gone: PackedInt32Array = PackedInt32Array()
 	for i: int in range(_kind.size()):
 		var life: int = _lifetime(_kind[i])
 		var age: int = _now - _minute[i]
 		if life <= 0 or age < 0 or age + _wash[i] >= life:
-			continue
-		k.append(_kind[i])
-		s.append(_species[i])
-		c.append(_cell[i])
-		m.append(_minute[i])
-		ax.append(_px[i])
-		ay.append(_py[i])
-		az.append(_pz[i])
-		bx.append(_dx[i])
-		bz.append(_dz[i])
-		ux.append(_nx[i])
-		uy.append(_ny[i])
-		uz.append(_nz[i])
-		w.append(_wash[i])
-		a.append(_actor[i] if i < _actor.size() else -1)
-	if k.size() <= MAX_ROWS:
-		_kind = k
-		_species = s
-		_cell = c
-		_minute = m
-		_px = ax
-		_py = ay
-		_pz = az
-		_dx = bx
-		_dz = bz
-		_nx = ux
-		_ny = uy
-		_nz = uz
-		_wash = w
-		_actor = a
-		return
-	var excess: int = k.size() - MAX_ROWS
-	var drop: PackedInt32Array = PackedInt32Array()
-	drop.resize(k.size())
-	for i: int in range(k.size()):
-		if excess <= 0:
-			break
-		if a[i] < 0 and k[i] == "move":
-			drop[i] = 1
-			excess -= 1
-	for i: int in range(k.size()):
-		if excess <= 0:
-			break
-		if drop[i] == 0 and a[i] < 0:
-			drop[i] = 1
-			excess -= 1
-	for i: int in range(k.size()):
-		if excess <= 0:
-			break
-		if drop[i] == 0 and a[i] >= 0:
-			drop[i] = 1
-			excess -= 1
-	var fk: PackedStringArray = PackedStringArray()
-	var fs: PackedStringArray = PackedStringArray()
-	var fc: PackedInt32Array = PackedInt32Array()
-	var fm: PackedInt32Array = PackedInt32Array()
-	var fax: PackedFloat32Array = PackedFloat32Array()
-	var fay: PackedFloat32Array = PackedFloat32Array()
-	var faz: PackedFloat32Array = PackedFloat32Array()
-	var fbx: PackedFloat32Array = PackedFloat32Array()
-	var fbz: PackedFloat32Array = PackedFloat32Array()
-	var fux: PackedFloat32Array = PackedFloat32Array()
-	var fuy: PackedFloat32Array = PackedFloat32Array()
-	var fuz: PackedFloat32Array = PackedFloat32Array()
-	var fw: PackedInt32Array = PackedInt32Array()
-	var fa: PackedInt32Array = PackedInt32Array()
-	for i: int in range(k.size()):
-		if drop[i] != 0:
-			continue
-		fk.append(k[i])
-		fs.append(s[i])
-		fc.append(c[i])
-		fm.append(m[i])
-		fax.append(ax[i])
-		fay.append(ay[i])
-		faz.append(az[i])
-		fbx.append(bx[i])
-		fbz.append(bz[i])
-		fux.append(ux[i])
-		fuy.append(uy[i])
-		fuz.append(uz[i])
-		fw.append(w[i])
-		fa.append(a[i])
-	_kind = fk
-	_species = fs
-	_cell = fc
-	_minute = fm
-	_px = fax
-	_py = fay
-	_pz = faz
-	_dx = fbx
-	_dz = fbz
-	_nx = fux
-	_ny = fuy
-	_nz = fuz
-	_wash = fw
-	_actor = fa
+			gone.append(i)
+	var excess: int = _kind.size() - gone.size() - MAX_ROWS
+	if excess > 0:
+		var skip: PackedByteArray = PackedByteArray()
+		skip.resize(_kind.size())
+		for i: int in gone:
+			skip[i] = 1
+		# 쫓던 발자국이 눈앞에서 사라졌다(12-30): 멀리 있고 쫓지 않는 발자국부터 오래된 차례로 지운다. 주인 없는 것이 먼저고,
+		# 발자국이 사건 흔적(먹은 자리, 사냥)을 밀어내지 않는다
+		var ranks: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array(), PackedInt32Array(), PackedInt32Array(), PackedInt32Array(), PackedInt32Array()]
+		for i: int in range(_kind.size()):
+			if skip[i] == 0:
+				ranks[_worth(i)].append(i)
+		for rank: PackedInt32Array in ranks:
+			for i: int in rank:
+				if excess <= 0:
+					break
+				gone.append(i)
+				excess -= 1
+		gone.sort()
+	for n: int in range(gone.size() - 1, -1, -1):
+		_drop(gone[n])
+
+## 지우는 차례. 작을수록 먼저 지운다
 
 func record(kind: String, species_id: String, cell: int, minute: int, pos: Vector3, delta: Vector2 = Vector2.ZERO, normal: Vector3 = Vector3.UP, actor: int = -1) -> bool:
 	if _lifetime(kind) <= 0 or cell < 0 or minute < 0 or minute < _now or actor < -1:
@@ -206,6 +127,7 @@ func record(kind: String, species_id: String, cell: int, minute: int, pos: Vecto
 	if kind == "move" and delta.length() <= 0.0:
 		return false
 	advance(minute)
+	_listed_ok = false
 	while _actor.size() < _kind.size():
 		_actor.append(-1)
 	if _actor.size() > _kind.size():
@@ -226,13 +148,24 @@ func record(kind: String, species_id: String, cell: int, minute: int, pos: Vecto
 	_wash.append(0)
 	if kind == "rain":
 		for i: int in range(_kind.size() - 1):
-			if _kind[i] == "move" and _cell[i] == cell:
+			if (_kind[i] == "move" or _kind[i] == "kill") and _cell[i] == cell:
 				_wash[i] += WASH_BONUS
-	if kind == "rain" or _kind.size() > MAX_ROWS:
+	if kind == "rain" or _kind.size() > MAX_ROWS + SLACK_ROWS:
 		_prune()
 	return true
 
+## 방금 적은 사냥의 잡은 종. 임자(개체)가 없으면 남기지 않는다
+func name_hunter(minute: int, cell: int, species_id: String, by: String) -> void:
+	for i: int in range(_kind.size() - 1, -1, -1):
+		if _kind[i] == "kill" and _minute[i] == minute and _cell[i] == cell and _species[i] == species_id:
+			if by != "" and _actor[i] >= 0:
+				_by["%d:%d:%s" % [minute, cell, species_id]] = by
+				_listed_ok = false
+			return
+
 func events() -> Array:
+	if _listed_ok:
+		return _listed.duplicate()
 	_prune()
 	var out: Array = []
 	var recent: Dictionary = {}
@@ -255,7 +188,11 @@ func events() -> Array:
 			"age": age, "wash": _wash[i], "wet": wet,
 			"freshness": 1.0 - float(age + _wash[i]) / float(life),
 			"actor": _actor[i] if i < _actor.size() else -1})
-	return out
+		if _kind[i] == "kill":
+			out[out.size() - 1]["by"] = _by.get("%d:%d:%s" % [_minute[i], _cell[i], _species[i]], "")
+	_listed = out
+	_listed_ok = true
+	return out.duplicate()
 
 func get_state() -> Dictionary:
 	_prune()
@@ -266,6 +203,9 @@ func get_state() -> Dictionary:
 			"minute": _minute[i], "position": [_px[i], _py[i], _pz[i]],
 			"delta": [_dx[i], _dz[i]], "normal": [_nx[i], _ny[i], _nz[i]],
 			"wash": _wash[i], "actor": (_actor[i] if i < _actor.size() else -1)})
+		var by: String = _by.get("%d:%d:%s" % [_minute[i], _cell[i], _species[i]], "") if _kind[i] == "kill" else ""
+		if by != "":
+			rows[rows.size() - 1]["by"] = by
 	return {"now": _now, "rows": rows}
 
 func restore(state: Dictionary) -> bool:
@@ -290,6 +230,7 @@ func restore(state: Dictionary) -> bool:
 	var uz: PackedFloat32Array = PackedFloat32Array()
 	var w: PackedInt32Array = PackedInt32Array()
 	var a: PackedInt32Array = PackedInt32Array()
+	var hunters: Dictionary = {}
 	for rv: Variant in state["rows"]:
 		if not (rv is Dictionary):
 			return false
@@ -351,12 +292,20 @@ func restore(state: Dictionary) -> bool:
 		az.append(float(pa[2]))
 		bx.append(float(da[0]))
 		bz.append(float(da[1]))
-		ux.append(n.x / n.length())
-		uy.append(n.y / n.length())
-		uz.append(n.z / n.length())
+		var scale: float = n.length()
+		if absf(scale - 1.0) <= 0.000001:
+			scale = 1.0
+		ux.append(n.x / scale)
+		uy.append(n.y / scale)
+		uz.append(n.z / scale)
 		w.append(wash)
+		if kind == "kill" and r.get("by") is String:
+			hunters["%d:%d:%s" % [minute, cell, sp]] = r["by"]
 		a.append(actor_val)
 	_now = now
+	_keep_actor = -1
+	_keep_at = Vector2.INF
+	_listed_ok = false
 	_kind = k
 	_species = s
 	_cell = c
@@ -371,7 +320,50 @@ func restore(state: Dictionary) -> bool:
 	_nz = uz
 	_wash = w
 	_actor = a
+	_by = hunters
 	if _kind.size() > MAX_ROWS:
 		_prune()
 	return true
 
+func _worth(i: int) -> int:
+	var owned: bool = _actor[i] >= 0
+	if _kind[i] != "move":
+		return 5 if owned else 1
+	var near: bool = _keep_at.is_finite() and Vector2(_px[i], _pz[i]).distance_squared_to(_keep_at) < KEEP_NEAR_M * KEEP_NEAR_M
+	if near or (_keep_actor >= 0 and _actor[i] == _keep_actor):
+		return 4 if owned else 3
+	return 2 if owned else 0
+
+func _drop(i: int) -> void:
+	var hunted: bool = _kind[i] == "kill" and not _by.is_empty()
+	var minute: int = _minute[i]
+	var cell: int = _cell[i]
+	var species: String = _species[i]
+	_kind.remove_at(i)
+	_species.remove_at(i)
+	_cell.remove_at(i)
+	_minute.remove_at(i)
+	_px.remove_at(i)
+	_py.remove_at(i)
+	_pz.remove_at(i)
+	_dx.remove_at(i)
+	_dz.remove_at(i)
+	_nx.remove_at(i)
+	_ny.remove_at(i)
+	_nz.remove_at(i)
+	_wash.remove_at(i)
+	_actor.remove_at(i)
+	if hunted:  # 같은 열쇠의 다른 사냥 줄이 없으면 잡은 종도 지운다
+		for j: int in range(_kind.size()):
+			if _kind[j] == "kill" and _minute[j] == minute and _cell[j] == cell and _species[j] == species:
+				return
+		_by.erase("%d:%d:%s" % [minute, cell, species])
+
+## minute에서 볼 때 60분 안에 비를 적은 칸
+
+func rained_cells(minute: int) -> Dictionary:
+	var out: Dictionary = {}
+	for i: int in range(_kind.size()):
+		if _kind[i] == "rain" and minute >= _minute[i] and minute - _minute[i] < 60:
+			out[_cell[i]] = true
+	return out

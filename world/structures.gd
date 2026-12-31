@@ -13,6 +13,7 @@ const DOCK_MIN_LOW_DEPTH_M := 1.2
 const DOCK_MIN_EMBED_M := 0.35
 const DOCK_MAX_LEN_M := 64.0
 const CABIN_EAVE_M := 0.55
+const CabinModel := preload("res://render/cabin_model.gd")
 const PHOTO_KEYS := {0: "wood_planks", 2: "roof_shingles", 6: "bark_oak"}
 static var _textures := {}
 static var _photos := {}
@@ -65,79 +66,9 @@ static func _bind_photo(mat: ShaderMaterial, kind: int) -> void:
 
 static func make_material(kind: int = 0) -> ShaderMaterial:
 	var key := clampi(kind, 0, 6)
-	if _materials.has(key):
-		return _materials[key]
-	var mat := ShaderMaterial.new()
-	mat.shader = StructureShader
-	var shared := get_shared_textures()
-	for name in shared:
-		mat.set_shader_parameter(name, shared[name])
-	mat.set_shader_parameter("material_kind", 0 if key == 6 else key)
-	var colors := [Color("916544"), Color("80796c"), Color("583c32"), Color("b79462"), Color("484e55"), Color("ffbc70"), Color("65452f")]
-	mat.set_shader_parameter("base_color", colors[key])
-	mat.set_shader_parameter("roughness_val", [0.85, 0.94, 0.8, 0.95, 0.45, 0.22, 0.9][key])
-	mat.set_shader_parameter("metallic_val", 0.65 if key == 4 else 0.0)
-	mat.set_shader_parameter("always_glow", 1.0 if key == 5 else 0.0)
-	_bind_photo(mat, key)
-	_materials[key] = mat
-	return mat
-
-class Part:
-	var surface := SurfaceTool.new()
-	func _init() -> void:
-		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	func face(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
-		var u := b - a
-		var v := d - a
-		surface.set_normal(u.cross(v).normalized())
-		var uv := [Vector2.ZERO, Vector2(u.length(), 0), Vector2(u.length(), v.length()), Vector2(0, v.length())]
-		var corners := [a, b, c, d]
-		for i in [0, 2, 1, 0, 3, 2]:
-			surface.set_uv(uv[i])
-			surface.add_vertex(corners[i])
-	func box(center: Vector3, size: Vector3, basis := Basis.IDENTITY) -> void:
-		var axes := [basis.x * size.x, basis.y * size.y, basis.z * size.z]
-		for i in 3:
-			for sign_x in [-1.0, 1.0]:
-				var u: Vector3 = axes[(i + 1) % 3] * sign_x
-				var v: Vector3 = axes[(i + 2) % 3]
-				var a: Vector3 = center + (axes[i] * sign_x - u - v) * 0.5
-				face(a, a + u, a + u + v, a + v)
-	func pole(a: Vector3, b: Vector3, radius: float) -> void:
-		var axis := (b - a).normalized()
-		var side := Vector3.RIGHT if absf(axis.y) > 0.9 else Vector3.UP
-		var edge := axis.cross(side).normalized() * radius
-		for i in 10:
-			var next := edge.rotated(axis, TAU / 10.0)
-			face(a + edge, a + next, b + next, b + edge)
-			edge = next
-		var ring: Array[Vector3] = []
-		for i in 10:
-			ring.append(edge)
-			edge = edge.rotated(axis, TAU / 10.0)
-		for k in 2:
-			var end: Vector3 = b if k == 1 else a
-			var out: Vector3 = axis if k == 1 else -axis
-			for i in 10:
-				var p0: Vector3 = end + ring[i]
-				var p1: Vector3 = end + ring[(i + 1) % 10]
-				var v1: Vector3 = p0 if k == 0 else p1
-				var v2: Vector3 = p1 if k == 0 else p0
-				surface.set_normal(out)
-				surface.set_uv(Vector2.ZERO)
-				surface.add_vertex(end)
-				surface.set_uv(Vector2(1.0, 0.0))
-				surface.add_vertex(v1)
-				surface.set_uv(Vector2(1.0, 1.0))
-				surface.add_vertex(v2)
-	func attach(root: Node3D, label: String, material: ShaderMaterial) -> void:
-		surface.generate_tangents()
-		surface.index()
-		var node := MeshInstance3D.new()
-		node.name = label
-		node.mesh = surface.commit()
-		node.material_override = material
-		root.add_child(node)
+	if not _materials.has(key):
+		_materials[key] = _build_material(key)
+	return _materials[key]
 
 static func _root(type: String, origin: Vector3, yaw: float, parent: Node3D, flags: Array) -> Node3D:
 	var root := Node3D.new()
@@ -340,7 +271,45 @@ static func build_dock(dock_cell: Vector2i, waterways: Dictionary, parent: Node3
 				z += DOCK_PILING_SPACING_M
 			boards.attach(walkway, "Planks", make_material())
 			posts.attach(walkway, "Pilings", make_material(6))
+			walkway.set_meta("reach", best_reach)
+			walkway.set_meta("end_y", end_y)
+			_walkway_collision(walkway, best_reach, plan.deck_y, end_y)
 	return root
+
+# 널 윗면은 경사면 하나다. 가장자리를 41도로 깎아, 땅과의 턱이 낮은 곳은 옆과 끝에서 걸어 올라선다
+static func _walkway_collision(walkway: Node3D, reach: float, from_y: float, to_y: float) -> void:
+	var points := PackedVector3Array()
+	for side: float in [-1.0, 1.0]:
+		points.append_array([Vector3(side * 0.8, from_y, 0.0), Vector3(side * 0.8, to_y, reach),
+			Vector3(side * 1.2, from_y - 0.35, -0.4), Vector3(side * 1.2, to_y - 0.35, reach + 0.4)])
+	var shape := ConvexPolygonShape3D.new()
+	shape.points = points
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	var body := StaticBody3D.new()
+	body.name = "WalkwayCollision"
+	walkway.add_child(body)
+	body.add_child(collision)
+
+## 점(부두의 부모 좌표)이 잔교나 널다리 위인가. 여기서는 발밑 물을 셈하지 않는다
+static func on_dock(dock: Node3D, point: Vector3) -> bool:
+	return dock_top(dock, point) < INF
+
+## 그 자리의 널 윗면 높이. 널다리는 뭍 쪽으로 기울어 내려간다. 널 밖이면 INF
+static func dock_top(dock: Node3D, point: Vector3) -> float:
+	var plan: Dictionary = dock.get_meta("dock_plan")
+	var local: Vector3 = dock.transform.affine_inverse() * point
+	var deck_y: float = float(plan.get("deck_y", 0.0))
+	if absf(local.x) <= float(plan["width_m"]) * 0.5 and local.z >= 0.0 and local.z <= float(plan["length_m"]):
+		return deck_y
+	var walkway := dock.get_node_or_null("Walkway") as Node3D
+	if walkway == null or not walkway.has_meta("reach"):
+		return INF
+	local = walkway.transform.affine_inverse() * local
+	var reach: float = float(walkway.get_meta("reach"))
+	if absf(local.x) > 1.2 or local.z < 0.0 or local.z > reach:
+		return INF
+	return lerpf(deck_y, float(walkway.get_meta("end_y")) if walkway.has_meta("end_y") else deck_y, local.z / maxf(reach, 0.001))
 
 static func build_bridge(origin: Vector3, flow_dir: Vector2 = Vector2(0.0, 1.0), span_m: float = 16.0, parent: Node3D = null, waterways: Dictionary = {}) -> Node3D:
 	var span: float = span_m if is_finite(span_m) and span_m > 0.0 else 16.0
@@ -463,11 +432,34 @@ static func build_wetland_deck(origin: Vector3, yaw_rad: float = 0.0, parent: No
 	if count > 1:
 		var rise: float = (deck_y - ground) / float(count)
 		var steps: Part = Part.new()
-		for i: int in range(1, count):
-			var top: float = deck_y - rise * float(i)
+		for i: int in range(1, count + 1):
+			# 맨 아래는 반 단짜리 디딤판이다. 없으면 오르막 충돌체가 빈 곳에서 발을 들어 올린다
+			var top: float = deck_y - rise * (float(i) if i < count else float(i) - 0.5)
 			var height: float = top - (ground - 0.3)
 			steps.box(Vector3(0.0, top - height * 0.5, -3.1 - 0.3 * (float(i) - 0.5)), Vector3(2.2, height, 0.3))
 		steps.attach(root, "Steps", make_material())
+	var body: StaticBody3D = StaticBody3D.new()
+	body.name = "DeckCollision"
+	root.add_child(body)
+	var deck_shape: CollisionShape3D = CollisionShape3D.new()
+	var deck_box: BoxShape3D = BoxShape3D.new()
+	deck_box.size = Vector3(2.2, 0.2, 6.2)
+	deck_shape.shape = deck_box
+	deck_shape.position = Vector3(0.0, deck_y - 0.1, 0.0)
+	body.add_child(deck_shape)
+	if count > 1:
+		var far: float = -3.1 - 0.3 * float(count)
+		var points: PackedVector3Array = PackedVector3Array()
+		for x: float in [-1.1, 1.1]:
+			points.append(Vector3(x, deck_y, -3.1))
+			points.append(Vector3(x, ground, far))
+			points.append(Vector3(x, ground - 0.3, far))
+			points.append(Vector3(x, ground - 0.3, -3.1))
+		var stair_shape: CollisionShape3D = CollisionShape3D.new()
+		var stair_convex: ConvexPolygonShape3D = ConvexPolygonShape3D.new()
+		stair_convex.points = points
+		stair_shape.shape = stair_convex
+		body.add_child(stair_shape)
 	return root
 
 static func _gable(part: Part, run: float, height: float, length: float, pitch: float) -> void:
@@ -486,8 +478,10 @@ static func build_cabin(origin: Vector3, yaw_rad: float = 0.0, parent: Node3D = 
 	var roof := Part.new()
 	var eaves := Part.new()
 	foundation.box(Vector3(0, 0.05, 0), Vector3(5.2, 1.1, 4.2))
-	for i in 3:
-		foundation.box(Vector3(0, 0.1 + i * 0.1, 2.85 - i * 0.3), Vector3(1.4, 0.2 + i * 0.2, 0.3))
+	# 앞 계단. 땅이 낮아도 닿도록 아래로 세 단을 더 두고, 모든 단은 밑을 땅속까지 채운다
+	for i in range(-3, 3):
+		var top: float = 0.2 + i * 0.2
+		foundation.box(Vector3(0, (top - 1.2) * 0.5, 2.85 - i * 0.3), Vector3(1.4, top + 1.2, 0.3))
 	for side in [-1.0, 1.0]:
 		for z in [-2.0, 2.0]:
 			posts.box(Vector3(side * 2.4, 1.95, z), Vector3(0.2, 2.7, 0.2))
@@ -518,7 +512,7 @@ static func build_cabin(origin: Vector3, yaw_rad: float = 0.0, parent: Node3D = 
 	posts.attach(root, "Posts", make_material(6))
 	walls.attach(root, "Walls", make_material())
 	frames.attach(root, "WindowFrames", make_material(4))
-	panes.attach(root, "WindowPanes", make_material(5))
+	panes.attach(root, "WindowPanes", glass_material())
 	roof.attach(root, "Roof", make_material(2))
 	eaves.attach(root, "Eaves", make_material())
 	var trim := Part.new()
@@ -566,10 +560,27 @@ static func build_cabin(origin: Vector3, yaw_rad: float = 0.0, parent: Node3D = 
 		collision.shape = shape
 		collision.position = solid[0]
 		body.add_child(collision)
+	_stair_ramp(root)
 	root.set_meta("has_chimney", true)
 	root.set_meta("has_door", true)
 	_light(root, "WindowLight", Vector3(0, 1.8, 2.6), 1.8)
+	CabinModel.dress(root, glass_material())
 	return root
+
+# 걷는 발은 계단 코를 잇는 비탈 하나를 밟는다
+
+static func _stair_ramp(root: Node3D) -> void:
+	var points := PackedVector3Array()
+	for x: float in [-0.7, 0.7]:
+		points.append_array([Vector3(x, 0.6, 2.1), Vector3(x, 0.6, 2.4), Vector3(x, -0.6, 4.2), Vector3(x, -1.2, 4.2), Vector3(x, -1.2, 2.1)])
+	var shape := ConvexPolygonShape3D.new()
+	shape.points = points
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	var body := StaticBody3D.new()
+	body.name = "StairCollision"
+	root.add_child(body)
+	body.add_child(collision)
 
 static func build_camp(origin: Vector3, yaw_rad: float = 0.0, parent: Node3D = null) -> Node3D:
 	var root: Node3D = _root("camp", origin, yaw_rad, parent, ["tent", "benches", "campfire"])
@@ -599,7 +610,7 @@ static func build_camp(origin: Vector3, yaw_rad: float = 0.0, parent: Node3D = n
 	seats.attach(root, "Benches", make_material(6))
 	stones.attach(root, "FireRing", make_material(1))
 	logs.attach(root, "FireLogs", make_material(6))
-	flames.attach(root, "Flames", make_material(5))
+	flames.attach(root, "Flames", flame_material())
 	_light(root, "FireLight", Vector3(0, 0.55, 2.6), 2.2)
 	return root
 
@@ -628,7 +639,7 @@ static func build_lookout(origin: Vector3, yaw_rad: float = 0.0, parent: Node3D 
 	_planks(platform, 3.4, -1.7, 3.4, 3.4)
 	_gable(roof, 2.0, 5.35, 4.0, 0.5)
 	for side: float in [-0.3, 0.3]:
-		ladder.pole(Vector3(side, 0.0, 2.55), Vector3(side, 4.3, 1.55), 0.045)
+		ladder.pole(Vector3(side, -1.2, 2.55 + 1.2 / 4.3), Vector3(side, 4.3, 1.55), 0.045)
 	for i in 10:
 		var t: float = (float(i) + 0.5) / 10.0
 		var at: Vector3 = Vector3(0.0, 0.0, 2.55).lerp(Vector3(0.0, 4.3, 1.55), t)
@@ -687,19 +698,30 @@ static func build_farmland(origin: Vector3, parent: Node3D = null) -> Node3D:
 	return root
 
 static func _update_lights(node: Node, factor: float) -> void:
-	if node is OmniLight3D:
+	if node is OmniLight3D and node.has_meta("base_energy"):
 		var light := node as OmniLight3D
 		light.light_energy = float(light.get_meta("base_energy", 0.0)) * factor
 	for child in node.get_children():
 		_update_lights(child, factor)
 
+static var _lit: Array = []
+static var _lit_at: int = 0
+
 static func set_night_state(root_node: Node, night_factor: float, time_sec: float = 0.0) -> void:
 	var factor := clampf(night_factor, 0.0, 1.0) if is_finite(night_factor) else 0.0
-	var glow := make_material(5)
-	glow.set_shader_parameter("night_factor", factor)
-	glow.set_shader_parameter("time_sec", time_sec if is_finite(time_sec) else 0.0)
+	for glow: ShaderMaterial in [make_material(5), glass_material()]:
+		glow.set_shader_parameter("night_factor", factor)
+		glow.set_shader_parameter("time_sec", time_sec if is_finite(time_sec) else 0.0)
+	flame_material().set_shader_parameter("time_sec", time_sec if is_finite(time_sec) else 0.0)
+	CabinModel.set_night(factor)
 	if root_node != null:
-		_update_lights(root_node, factor)
+		# 밝기와 건물 수가 그대로면 마을 전체를 다시 훑지 않는다. 안쪽에 새로 생긴 등은 1초 안에 맞는다
+		var now: Array = [root_node.get_instance_id(), factor, root_node.get_child_count()]
+		var tick: int = Time.get_ticks_msec()
+		if now != _lit or tick - _lit_at >= 1000:
+			_lit = now
+			_lit_at = tick
+			_update_lights(root_node, factor)
 
 static func _side_windows(frames: Part, panes: Part) -> void:
 	var side_at := Vector3(-2.48, 1.8, 0.0)
@@ -723,3 +745,93 @@ static func _deck_furniture(root: Node3D, y: float, end: float) -> void:
 	wood.pole(Vector3(0.72, y, end - 0.9), Vector3(0.72, y + 0.9, end - 0.9), 0.04)
 	wood.box(Vector3(0.72, y + 1.0, end - 0.9), Vector3(0.4, 0.04, 0.6), Basis(Vector3.BACK, deg_to_rad(30.0)))
 	wood.attach(root, "DeckFurniture", make_material())
+
+static var _glass: ShaderMaterial = null
+
+static var _flame: ShaderMaterial = null
+
+static func _build_material(key: int) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = StructureShader
+	var shared := get_shared_textures()
+	for name in shared:
+		mat.set_shader_parameter(name, shared[name])
+	mat.set_shader_parameter("material_kind", 0 if key == 6 else key)
+	var colors := [Color("916544"), Color("80796c"), Color("583c32"), Color("b79462"), Color("484e55"), Color("ffbc70"), Color("65452f")]
+	mat.set_shader_parameter("base_color", colors[key])
+	mat.set_shader_parameter("roughness_val", [0.85, 0.94, 0.8, 0.95, 0.45, 0.22, 0.9][key])
+	mat.set_shader_parameter("metallic_val", 0.65 if key == 4 else 0.0)
+	mat.set_shader_parameter("always_glow", 1.0 if key == 5 else 0.0)
+	_bind_photo(mat, key)
+	return mat
+
+## 창유리는 낮에 하늘을 비추고 불꽃은 낮에도 탄다. 둘 다 등불(종류 5)과 재질을 나눠 쓰면 안 된다
+
+static func glass_material() -> ShaderMaterial:
+	if _glass == null:
+		_glass = _build_material(5)
+	return _glass
+
+static func flame_material() -> ShaderMaterial:
+	if _flame == null:
+		_flame = _build_material(5)
+		_flame.set_shader_parameter("base_color", Color("ff9a3c"))
+		_flame.set_shader_parameter("night_factor", 1.0)
+	return _flame
+
+class Part:
+	var surface := SurfaceTool.new()
+	func _init() -> void:
+		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	func face(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+		var u := b - a
+		var v := d - a
+		surface.set_normal(u.cross(v).normalized())
+		var uv := [Vector2.ZERO, Vector2(u.length(), 0), Vector2(u.length(), v.length()), Vector2(0, v.length())]
+		var corners := [a, b, c, d]
+		for i in [0, 2, 1, 0, 3, 2]:
+			surface.set_uv(uv[i])
+			surface.add_vertex(corners[i])
+	func box(center: Vector3, size: Vector3, basis := Basis.IDENTITY) -> void:
+		var axes := [basis.x * size.x, basis.y * size.y, basis.z * size.z]
+		for i in 3:
+			for sign_x in [-1.0, 1.0]:
+				var u: Vector3 = axes[(i + 1) % 3] * sign_x
+				var v: Vector3 = axes[(i + 2) % 3]
+				var a: Vector3 = center + (axes[i] * sign_x - u - v) * 0.5
+				face(a, a + u, a + u + v, a + v)
+	func pole(a: Vector3, b: Vector3, radius: float) -> void:
+		var axis := (b - a).normalized()
+		var side := Vector3.RIGHT if absf(axis.y) > 0.9 else Vector3.UP
+		var edge := axis.cross(side).normalized() * radius
+		for i in 10:
+			var next := edge.rotated(axis, TAU / 10.0)
+			face(a + edge, a + next, b + next, b + edge)
+			edge = next
+		var ring: Array[Vector3] = []
+		for i in 10:
+			ring.append(edge)
+			edge = edge.rotated(axis, TAU / 10.0)
+		for k in 2:
+			var end: Vector3 = b if k == 1 else a
+			var out: Vector3 = axis if k == 1 else -axis
+			for i in 10:
+				var p0: Vector3 = end + ring[i]
+				var p1: Vector3 = end + ring[(i + 1) % 10]
+				var v1: Vector3 = p0 if k == 0 else p1
+				var v2: Vector3 = p1 if k == 0 else p0
+				surface.set_normal(out)
+				surface.set_uv(Vector2.ZERO)
+				surface.add_vertex(end)
+				surface.set_uv(Vector2(1.0, 0.0))
+				surface.add_vertex(v1)
+				surface.set_uv(Vector2(1.0, 1.0))
+				surface.add_vertex(v2)
+	func attach(root: Node3D, label: String, material: ShaderMaterial) -> void:
+		surface.generate_tangents()
+		surface.index()
+		var node := MeshInstance3D.new()
+		node.name = label
+		node.mesh = surface.commit()
+		node.material_override = material
+		root.add_child(node)

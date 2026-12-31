@@ -48,7 +48,14 @@ static func _walkable(world: Object, xz: Vector2) -> bool:
 	if not BIOMES.has(String(world.biome_at(xz))):
 		return false
 	var water: Dictionary = world.water_at(xz, 720, {})
-	return String(water.get("kind", "DRY")) == "DRY" or float(water.get("depth", 0.0)) <= 0.0
+	var ground: float = float(world.height_at(xz))
+	if not is_finite(ground):
+		return false
+	if String(water.get("kind", "")) == "DRY":
+		return true
+	if water.has("surface_y"):
+		return float(water["surface_y"]) <= ground
+	return float(water.get("depth", INF)) <= 0.0
 
 static func _move(crab: Node3D, world: Object, at: Vector2, player_xz: Vector2, delta: float) -> void:
 	var step: Vector2
@@ -67,8 +74,18 @@ static func _move(crab: Node3D, world: Object, at: Vector2, player_xz: Vector2, 
 		var side: float = 1.0 if phase < 2.0 else -1.0
 		step = Vector2(cos(crab.rotation.y), -sin(crab.rotation.y)) * side * 0.15 * delta
 	var next: Vector2 = at + step
-	if _walkable(world, next):
-		crab.position = Vector3(next.x, float(world.height_at(next)), next.y)
+	if not _walkable(world, next):
+		if at.distance_to(player_xz) >= FLEE_RADIUS:
+			return
+		step = step.rotated(PI * 0.5)
+		next = at + step
+		if not _walkable(world, next):
+			step = -step
+			next = at + step
+			if not _walkable(world, next):
+				return
+		crab.rotation.y = atan2(-step.y, step.x)
+	crab.position = Vector3(next.x, float(world.height_at(next)), next.y)
 
 static func _mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()

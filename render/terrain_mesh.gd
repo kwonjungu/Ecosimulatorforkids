@@ -27,6 +27,75 @@ static func sample_grid_bilinear(field: PackedFloat32Array, grid_size: int, cell
 	var a: float = lerpf(float(field[z0 * grid_size + x0]), float(field[z0 * grid_size + x1]), fx)
 	var b: float = lerpf(float(field[z1 * grid_size + x0]), float(field[z1 * grid_size + x1]), fx)
 	return lerpf(a, b, fz)
+## 그림에 쓰는 군계. 칸(16m)을 그대로 읽으면 경계가 직각 계단이 되므로, 둘레 아홉 칸을 부드럽게(2차 B-스플라인) 섞어 몫이
+## 가장 큰 군계를 고르고 흔든다. 곧은 경계의 평균 자리는 칸 경계 그대로이고 계단은 비스듬한 굽은 선이 된다. 놀이의 군계 값은 그대로다
+static func rounded_bid(at: Vector2, ids: PackedByteArray, n: int, cell_size: float, warp: Vector2 = Vector2.ZERO) -> int:
+	var cx: int = floori((at.x + 1024.0) / cell_size)
+	var cz: int = floori((at.y + 1024.0) / cell_size)
+	var first: int = int(ids[clampi(cz, 0, n - 1) * n + clampi(cx, 0, n - 1)])
+	var same := true
+	for k: int in 25:
+		if int(ids[clampi(cz + k / 5 - 2, 0, n - 1) * n + clampi(cx + k % 5 - 2, 0, n - 1)]) != first:
+			same = false
+			break
+	if same:
+		return first
+	var jx: float = (_value_noise(at.x, at.y, 26.0, 41.3) - 0.5) * 11.0 + (_value_noise(at.x, at.y, 11.0, 67.1) - 0.5) * 5.0
+	var jz: float = (_value_noise(at.x, at.y, 26.0, 53.9) - 0.5) * 11.0 + (_value_noise(at.x, at.y, 11.0, 71.7) - 0.5) * 5.0
+	var gx: float = (at.x + clampf(warp.x + jx, -6.0, 6.0) + 1024.0) / cell_size - 0.5
+	var gz: float = (at.y + clampf(warp.y + jz, -6.0, 6.0) + 1024.0) / cell_size - 0.5
+	var x0: int = roundi(gx)
+	var z0: int = roundi(gz)
+	var dx: float = gx - float(x0)
+	var dz: float = gz - float(z0)
+	var wx: Array[float] = [0.5 * (0.5 - dx) * (0.5 - dx), 0.75 - dx * dx, 0.5 * (0.5 + dx) * (0.5 + dx)]
+	var wz: Array[float] = [0.5 * (0.5 - dz) * (0.5 - dz), 0.75 - dz * dz, 0.5 * (0.5 + dz) * (0.5 + dz)]
+	var share: Dictionary = {}
+	var best: int = first
+	var most: float = -1.0
+	for k: int in 9:
+		var id: int = int(ids[clampi(z0 + k / 3 - 1, 0, n - 1) * n + clampi(x0 + k % 3 - 1, 0, n - 1)])
+		var part: float = float(share.get(id, 0.0)) + wx[k % 3] * wz[k / 3]
+		share[id] = part
+		if part > most:
+			most = part
+			best = id
+	return best
+static func ground_color(world: Vector2, slope: float, moist: float, h: float, id: int) -> Color:
+	var mix: Dictionary = ground_mix(world, slope, moist, id)
+	if not bool(mix.get("ok", false)):
+		return compute_weights(h, slope, clampf(moist, 0.0, 1.0), id)
+	var grass: float = float(mix["grass"]) + (float(mix["dry"]) if id == 3 else 0.0)
+	var sand: float = float(mix["sand"]) + (0.0 if id == 3 else float(mix["dry"]))
+	return Color(clampf(grass, 0.0, 1.0), clampf(float(mix["dirt"]), 0.0, 1.0), clampf(sand, 0.0, 1.0), clampf(float(mix["rock"]), 0.0, 1.0))
+
+## 모래톱(군계 0)과 뭍이 함께 있는 둘레에서 (모래 몫, 뭍 군계). 모래 몫은 칸 몫에 높이와 잡음을 더해 정한다. 아니면 y = -1
+static func shore_mix(at: Vector2, h: float, ids: PackedByteArray, n: int, cell_size: float) -> Vector2:
+	var gx: float = (at.x + 1024.0) / cell_size - 0.5
+	var gz: float = (at.y + 1024.0) / cell_size - 0.5
+	var x0: int = roundi(gx)
+	var z0: int = roundi(gz)
+	var dx: float = gx - float(x0)
+	var dz: float = gz - float(z0)
+	var wx: Array[float] = [0.5 * (0.5 - dx) * (0.5 - dx), 0.75 - dx * dx, 0.5 * (0.5 + dx) * (0.5 + dx)]
+	var wz: Array[float] = [0.5 * (0.5 - dz) * (0.5 - dz), 0.75 - dz * dz, 0.5 * (0.5 + dz) * (0.5 + dz)]
+	var sand := 0.0
+	var land := -1
+	var most := 0.0
+	for k: int in 9:
+		var id: int = int(ids[clampi(z0 + k / 3 - 1, 0, n - 1) * n + clampi(x0 + k % 3 - 1, 0, n - 1)])
+		var part: float = wx[k % 3] * wz[k / 3]
+		if id == 0 or id == 255:
+			sand += part
+		elif part > most:
+			most = part
+			land = id
+	if land < 0 or sand <= 0.0:
+		return Vector2(0.0, -1.0)
+	var wave: float = (_value_noise(at.x, at.y, 19.0, 83.9) - 0.5) * 0.7 + (_value_noise(at.x, at.y, 7.0, 97.3) - 0.5) * 0.25
+	var score: float = sand - (h - 0.65) * 0.7 + wave
+	return Vector2(smoothstep(0.38, 0.62, score), float(land))
+
 static func compute_weights(height: float, slope: float, moisture: float, biome_id: int) -> Color:
 	var m: float = clampf(moisture, 0.0, 1.0)
 	var g: float = 0.55 + 0.20 * m
@@ -174,6 +243,22 @@ static func ground_base(waterways: Dictionary, n: int, cell_size: float, world: 
 	# 도랑 둘레를 군데군데 깎아 넓은 웅덩이를 만들고, 다른 데는 메워 끊는다
 	moved += clampf((_value_noise(world.x, world.y, 9.0, 63.1) - 0.5) * 2.4, -0.5, 1.0) * -0.7 * (1.0 - smoothstep(0.7, 2.2, moved)) + 0.06
 	return lerpf(h, moved, smoothstep(0.0, 0.35, near))
+## 그려지는(걷는) 땅의 높이: LOD0 삼각형 위. 대각선은 world_builder.height_at 과 같다
+static func surface_height(waterways: Dictionary, biomes: Dictionary, world: Vector2) -> float:
+	var step: float = CHUNK_SIZE / float(subdivs_for_lod(0))
+	var gx: float = clampf((world.x + 1024.0) / step, 0.0, 512.0)
+	var gz: float = clampf((world.y + 1024.0) / step, 0.0, 512.0)
+	var ix: int = mini(int(gx), 511)
+	var iz: int = mini(int(gz), 511)
+	var fx: float = gx - float(ix)
+	var fz: float = gz - float(iz)
+	var b: float = vertex_height(waterways, biomes, ix + 1, iz)
+	var c: float = vertex_height(waterways, biomes, ix, iz + 1)
+	if fx + fz <= 1.0:
+		var a: float = vertex_height(waterways, biomes, ix, iz)
+		return a + (b - a) * fx + (c - a) * fz
+	var d: float = vertex_height(waterways, biomes, ix + 1, iz + 1)
+	return d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fz)
 ## LOD0 메시 꼭짓점의 높이. ix, iz는 4m 격자 번호. build_mesh_data와 같은 식이다
 static func vertex_height(waterways: Dictionary, biomes: Dictionary, ix: int, iz: int, relief: float = NAN) -> float:
 	var n: int = int(waterways["size"])
@@ -249,11 +334,12 @@ static func build_mesh_data(chunk_coord: Vector2i, waterways: Dictionary, biomes
 				base_normal = Vector3((ground_base(waterways, n, cell_size, world - Vector2(2.0, 0.0)) - ground_base(waterways, n, cell_size, world + Vector2(2.0, 0.0))) / 4.0, 1.0, (ground_base(waterways, n, cell_size, world - Vector2(0.0, 2.0)) - ground_base(waterways, n, cell_size, world + Vector2(0.0, 2.0))) / 4.0).normalized()
 			var normal: Vector3 = Vector3(base_normal.x - grad_x * base_normal.y, base_normal.y, base_normal.z - grad_z * base_normal.y).normalized()
 			var slope: float = sqrt(normal.x * normal.x + normal.z * normal.z)
-			var gx: int = clampi(floori((world.x + warp.x + 1024.0) / cell_size), 0, n - 1)
-			var gz: int = clampi(floori((world.y + warp.y + 1024.0) / cell_size), 0, n - 1)
-			var bid: int = int(biome_ids[gz * n + gx]) if has_b else 3
+			var bid: int = rounded_bid(world, biome_ids, n, cell_size, warp) if has_b else 3
 			if bid == 255 and raw_bid != 255:
 				bid = raw_bid
+			# 원래 바다인 자리에는 워프로 끌려온 육지의 숲·이끼·자갈을 싣지 않는다
+			if raw_bid == 255:
+				bid = 255
 			var moist: float = sample_grid_bilinear(moisture_arr, n, cell_size, world) if has_m else 0.5
 			var mix: Dictionary = ground_mix(world, slope, moist, bid)
 			vertices.append(Vector3(local.x, h, local.y))
@@ -272,6 +358,12 @@ static func build_mesh_data(chunk_coord: Vector2i, waterways: Dictionary, biomes
 				moss_values.append(0.0)
 				gravel_values.append(0.0)
 			forest_flags.append(1.0 if bid == 4 else 0.0)
+			# 모래와 뭍이 만나는 낮은 땅은 칸이 아니라 높이를 따라 가른다(그림만). 칸 모양 직각 경계가 물가 선처럼 굽는다
+			if has_b and raw_bid != 255 and h < 2.6:
+				var shore: Vector2 = shore_mix(world, h, biome_ids, n, cell_size)
+				if shore.y >= 0.0:
+					var two: Color = ground_color(world, slope, moist, h, 0).lerp(ground_color(world, slope, moist, h, int(shore.y)), 1.0 - shore.x)
+					colors[colors.size() - 1] = colors[colors.size() - 1].lerp(two, 1.0 - smoothstep(2.0, 2.6, h))
 	var indices: PackedInt32Array = PackedInt32Array()
 	for iz in range(sub):
 		for ix in range(sub):

@@ -20,6 +20,9 @@ var _shared_material: StandardMaterial3D = null
 var _surface_centers: Dictionary = {}
 var _surface_points: Dictionary = {}
 var _kind_base: Dictionary = {}
+## 발걸음용: 먼지와 물 튐 노드를 늘 보이게 두고 뿜기만 켜고 끈다. 껐다 켜며 다시 시작하면 그리기 스레드를 기다리고 미리 계산이 몰린다
+var keep_visible: bool = false
+const KEPT_KINDS := ["footstep", "splash"]
 
 static func get_default_amount(kind: String) -> int:
 	match kind:
@@ -106,34 +109,39 @@ func _make_process_material(kind: String) -> ParticleProcessMaterial:
 			pm.direction = Vector3(0.0, 1.0, 0.0)
 			pm.initial_velocity_min = 1.0
 			pm.initial_velocity_max = 3.0
-			pm.scale_min = 0.06
-			pm.scale_max = 0.12
-		"spray":
-			pm.direction = Vector3(1.0, 0.4, 0.0)
+			pm.scale_min = 0.02
+			pm.scale_max = 0.045
+		"spray":  # 파도가 부서질 때 솟았다 떨어지는 잔 물방울
+			pm.direction = Vector3(0.25, 1.0, 0.0)
+			pm.spread = 35.0
 			pm.initial_velocity_min = 2.0
-			pm.initial_velocity_max = 5.0
-			pm.scale_min = 0.08
-			pm.scale_max = 0.16
+			pm.initial_velocity_max = 4.5
+			pm.scale_min = 0.035
+			pm.scale_max = 0.07
+			pm.color = Color(0.95, 0.98, 1.0, 1.0)
+			pm.gravity = Vector3(0.0, -9.8, 0.0)
+			pm.emission_shape_scale = Vector3(1.0, 0.05, 1.0)  # 납작한 원반에서 솟는다
+			pm.color_ramp = _burst_ramp()
 		"pollen":
 			pm.direction = Vector3(0.3, 0.1, 0.0)
 			pm.initial_velocity_min = 0.2
 			pm.initial_velocity_max = 0.6
-			pm.scale_min = 0.04
-			pm.scale_max = 0.07
-			pm.color = Color(1.0, 0.95, 0.6, 0.7)
+			pm.scale_min = 0.008
+			pm.scale_max = 0.016
+			pm.color = Color(1.0, 0.93, 0.55, 0.75)
 		"falling_leaves":
 			pm.direction = Vector3(0.4, -1.0, 0.0)
 			pm.initial_velocity_min = 0.5
 			pm.initial_velocity_max = 1.2
-			pm.scale_min = 0.1
-			pm.scale_max = 0.18
-			pm.color = Color(0.7, 0.45, 0.2, 0.9)
+			pm.scale_min = 0.06
+			pm.scale_max = 0.11
+			pm.color = Color(0.7, 0.45, 0.2, 0.95)
 		"firefly":
 			pm.direction = Vector3(0.0, 0.2, 0.0)
 			pm.initial_velocity_min = 0.3
 			pm.initial_velocity_max = 0.8
-			pm.scale_min = 0.05
-			pm.scale_max = 0.09
+			pm.scale_min = 0.025
+			pm.scale_max = 0.045
 			pm.color = Color(1.0, 0.9, 0.4, 1.0)
 			var grad: Gradient = Gradient.new()
 			var ramp: GradientTexture1D = GradientTexture1D.new()
@@ -242,10 +250,86 @@ func _make_node(kind: String) -> GPUParticles3D:
 		node.preprocess = 2.0
 		mesh.material = mat
 		node.draw_pass_1 = mesh
+		if kind == "spray":
+			node.lifetime = 2.6
+			node.explosiveness = 0.85  # 부서지는 때에 몰려 솟고 다음 파도까지 비어 있다
+			node.add_child(_make_mist())
+	if keep_visible and kind in KEPT_KINDS:
+		node.preprocess = 0.0
+		node.local_coords = true  # 구름이 지금처럼 발을 따라간다
 	node.draw_order = GPUParticles3D.DRAW_ORDER_LIFETIME
 	if kind != "rain" and _ready:
 		_update_motion_visibility(node)
 	return node
+
+## 종류마다 재질을 처음 만들 때 셰이더를 짓느라 9~135ms 멈춘다. 불러오는 동안 미리 만든다.
+## 같은 모양의 재질이 하나라도 살아 있으면 다시 짓지 않으므로, 부른 쪽이 돌려받은 것을 쥐고 있어야 한다
+func warm() -> Array:
+	var kept: Array = []
+	for kind: String in KINDS:
+		var node: GPUParticles3D = _make_node(kind)
+		for part: Node in [node] + node.get_children():
+			if part is GPUParticles3D:
+				kept.append((part as GPUParticles3D).process_material)
+				kept.append((part as GPUParticles3D).draw_pass_1)
+		var spots: ParticleProcessMaterial = _make_process_material(kind)  # 땅에서 잰 자리로 뿜을 때는 다른 셰이더를 쓴다
+		spots.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINTS
+		node.process_material = spots
+		kept.append(spots)
+		node.free()
+	return kept
+
+## 앞 3분의 1에서만 보이고 사라진다
+func _burst_ramp() -> GradientTexture1D:
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.3, 0.45, 1.0])
+	grad.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.7), Color(1, 1, 1, 0), Color(1, 1, 1, 0)])
+	var ramp := GradientTexture1D.new()
+	ramp.gradient = grad
+	return ramp
+
+## 빛을 받지 않는 물방울이 어두울 때 혼자 하얗게 뜨지 않게 밝기를 맞춘다
+func set_light(kind: String, amount: float) -> void:
+	var k: float = clampf(amount, 0.0, 1.0)
+	for info: Dictionary in _active.values():
+		var node: GPUParticles3D = info.get("node", null)
+		if info.get("kind", "") != kind or node == null or not is_instance_valid(node):
+			continue
+		for part: Variant in [node, node.get_node_or_null("Mist")]:
+			if part != null:
+				((part as GPUParticles3D).draw_pass_1 as QuadMesh).material.albedo_color = Color(k, k, k, 1.0)
+
+## 물방울과 함께 옅게 번지는 물안개
+func _make_mist() -> GPUParticles3D:
+	var mist := GPUParticles3D.new()
+	mist.name = "Mist"
+	mist.amount = 14
+	mist.lifetime = 2.6
+	mist.explosiveness = 0.85
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(1.4, 0.1, 1.4)
+	pm.direction = Vector3(0.3, 1.0, 0.0)
+	pm.initial_velocity_min = 0.5
+	pm.initial_velocity_max = 1.4
+	pm.gravity = Vector3(0.0, -0.8, 0.0)
+	pm.scale_min = 0.5
+	pm.scale_max = 0.9
+	pm.color = Color(0.92, 0.95, 0.98, 0.28)
+	pm.color_ramp = _burst_ramp()
+	mist.process_material = pm
+	var mesh := QuadMesh.new()
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_texture = _shared_texture
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.billboard_keep_scale = true
+	mat.vertex_color_use_as_albedo = true
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mesh.material = mat
+	mist.draw_pass_1 = mesh
+	mist.visibility_aabb = AABB(Vector3(-4, -2, -4), Vector3(8, 6, 8))
+	return mist
 
 func _surface_average(kind: String) -> Vector3:
 	if not _surface_points.has(kind):
@@ -339,10 +423,12 @@ func spawn(kind: String, pos: Vector3, intensity: float = 1.0, wind_dir: Vector2
 	else:
 		node = _make_node(kind)
 		_parent.add_child(node)
-	node.amount = amount
+	if node.amount != amount:
+		node.amount = amount
 	node.amount_ratio = eff_int
 	node.emitting = true
 	node.visible = true
+	node.remove_meta("stopping")
 	if node.process_material is ParticleProcessMaterial:
 		_apply_kind_motion(node.process_material, kind, wind_dir, wind_strength)
 	node.position = pos
@@ -354,29 +440,37 @@ func spawn(kind: String, pos: Vector3, intensity: float = 1.0, wind_dir: Vector2
 		_apply_surface_to_node(node, kind)
 	elif kind != "rain":
 		_update_motion_visibility(node)
-	node.restart()
+	if not (keep_visible and kind in KEPT_KINDS):
+		node.restart()
+	if kind == "spray":
+		var mist: GPUParticles3D = node.get_node_or_null("Mist")
+		if mist != null:
+			mist.amount_ratio = eff_int
+			mist.emitting = true
+			mist.restart()
 	var handle: int = _next_handle
 	_next_handle += 1
 	_active[handle] = {"node": node, "kind": kind, "intensity": eff_int}
 	return handle
 
-# 종류의 기본 움직임에서 시작해 바람을 벡터로 더한다. wind_strength는 m/s를 10으로 나눈 세기다.
-func _apply_kind_motion(pm: ParticleProcessMaterial, kind: String, wind_dir: Vector2, wind_strength: float) -> void:
+## points: 땅에서 잰 자리로 뿜는 중이면 뿜는 모양은 두고 방향과 빠르기만 바꾼다
+func _apply_kind_motion(pm: ParticleProcessMaterial, kind: String, wind_dir: Vector2, wind_strength: float, reset_emission: bool = true) -> void:
 	if not _kind_base.has(kind):
 		_kind_base[kind] = _make_process_material(kind)
 	var base: ParticleProcessMaterial = _kind_base[kind]
 	pm.direction = base.direction
 	pm.initial_velocity_min = base.initial_velocity_min
 	pm.initial_velocity_max = base.initial_velocity_max
-	pm.emission_shape = base.emission_shape
-	pm.emission_sphere_radius = base.emission_sphere_radius
-	pm.emission_box_extents = base.emission_box_extents
-	pm.emission_point_count = base.emission_point_count
-	pm.emission_point_texture = null
-	if kind == "rain" or not is_finite(wind_strength) or wind_strength <= 0.0 or not wind_dir.is_finite() or wind_dir.is_zero_approx():
+	if reset_emission:
+		pm.emission_shape = base.emission_shape
+		pm.emission_sphere_radius = base.emission_sphere_radius
+		pm.emission_box_extents = base.emission_box_extents
+		pm.emission_point_count = base.emission_point_count
+		pm.emission_point_texture = null
+	if (kind == "rain" and reset_emission) or not is_finite(wind_strength) or wind_strength <= 0.0 or not wind_dir.is_finite() or wind_dir.is_zero_approx():
 		return
 	var wd: Vector2 = wind_dir.normalized()
-	var wind: Vector3 = Vector3(wd.x, 0.0, wd.y) * (minf(wind_strength, 10.0) * 10.0 * float(WIND_WEIGHT.get(kind, 0.0)))
+	var wind: Vector3 = Vector3(wd.x, 0.0, wd.y) * (minf(wind_strength, 10.0) * 10.0 * float(WIND_WEIGHT.get(kind, 0.1 if kind == "rain" else 0.0)))
 	var own: Vector3 = base.direction.normalized()
 	var mid: Vector3 = own * (base.initial_velocity_min + base.initial_velocity_max) * 0.5 + wind
 	if mid.is_zero_approx():
@@ -401,6 +495,40 @@ func set_effect(kind: String, pos: Vector3, intensity: float, wind_dir: Vector2 
 		return -1
 	return spawn(kind, pos, intensity, wind_dir, wind_strength)
 
+## 다시 시작하지 않고 자리와 세기만 바꾼다. 이미 떠 있는 입자는 제자리에 남는다
+func move(handle: int, pos: Vector3, intensity: float, wind_dir: Vector2 = Vector2.RIGHT, wind_strength: float = 0.0) -> bool:
+	if not _active.has(handle) or not _is_valid_vec3(pos) or not is_finite(intensity) or intensity <= 0.0:
+		return false
+	var info: Dictionary = _active[handle]
+	var node: GPUParticles3D = info.get("node", null)
+	if node == null or not is_instance_valid(node):
+		return false
+	var kind: String = info.get("kind", "")
+	info["intensity"] = clampf(intensity, 0.0, 1.0)
+	node.amount_ratio = info["intensity"]
+	# 땅에 붙는 종류의 자리와 뿜는 점은 hug_surface가 맡는다
+	var attached: bool = _surface_points.has(kind) and not (_surface_points[kind] as PackedVector3Array).is_empty()
+	if not attached:
+		node.position = pos
+	if node.process_material is ParticleProcessMaterial:
+		var pm: ParticleProcessMaterial = node.process_material
+		var was: float = pm.initial_velocity_max
+		_apply_kind_motion(pm, kind, wind_dir, wind_strength, false)
+		if attached and pm.initial_velocity_max != was:  # 날아가는 거리만큼 보이는 상자도 늘리고 줄인다
+			node.visibility_aabb = node.visibility_aabb.grow((pm.initial_velocity_max - was) * node.lifetime)
+		elif not attached:
+			if kind == "rain":
+				var reach: float = pm.initial_velocity_max * node.lifetime
+				var extent: Vector3 = pm.emission_box_extents + Vector3.ONE * reach
+				node.visibility_aabb = AABB(-extent - Vector3.UP * 2.0, extent * 2.0 + Vector3.UP * 2.0)
+			else:
+				_update_motion_visibility(node)
+	if kind == "spray":
+		var mist: GPUParticles3D = node.get_node_or_null("Mist")
+		if mist != null:
+			mist.amount_ratio = info["intensity"]
+	return true
+
 func release(handle: int) -> bool:
 	if not _active.has(handle):
 		return false
@@ -409,13 +537,27 @@ func release(handle: int) -> bool:
 	var kind: String = info.get("kind", "")
 	_active.erase(handle)
 	if node != null and is_instance_valid(node):
-		node.emitting = false
-		node.amount_ratio = 0.0
-		node.visible = false
+		if kind == "spray":
+			var mist: GPUParticles3D = node.get_node_or_null("Mist")
+			if mist != null:
+				mist.emitting = false
+		if keep_visible and kind in KEPT_KINDS:
+			# 걸음마다 놓고 바로 다시 뿜는다. 그 사이에 껐다 켜면 방출이 처음부터라 구름이 발밑에만 남는다
+			node.set_meta("stopping", true)
+			_stop_later.call_deferred(node)
+		else:
+			node.emitting = false
+			node.amount_ratio = 0.0
+			node.visible = false
 		if not _pool.has(kind):
 			_pool[kind] = []
 		_pool[kind].append(node)
 	return true
+
+func _stop_later(node: Variant) -> void:
+	if is_instance_valid(node) and node.has_meta("stopping"):
+		node.remove_meta("stopping")
+		node.emitting = false
 
 func release_all() -> void:
 	for h in _active.keys():
@@ -459,13 +601,14 @@ func get_active_info(handle: int) -> Dictionary:
 		"visible": node.visible,
 	}
 
-func hug_surface(kind: String, center: Vector2, sampler: Callable) -> void:
+func hug_surface(kind: String, center: Vector2, sampler: Callable, force: bool = false) -> void:
 	if not KINDS.has(kind) or not sampler.is_valid():
 		return
 	if not is_finite(center.x) or not is_finite(center.y):
 		return
 	var snapped: Vector2 = Vector2(round(center.x / 2.0) * 2.0, round(center.y / 2.0) * 2.0)
-	if _surface_centers.get(kind, Vector2(1.0e30, 1.0e30)) == snapped:
+	var same_cell: bool = _surface_centers.get(kind, Vector2(1.0e30, 1.0e30)) == snapped
+	if same_cell and not force and kind != "firefly":
 		return
 	_surface_centers[kind] = snapped
 	var result: Variant = sampler.call(snapped, 90)
@@ -482,14 +625,28 @@ func hug_surface(kind: String, center: Vector2, sampler: Callable) -> void:
 				var q: Vector3 = v
 				if _is_valid_vec3(q):
 					points.append(q)
+	if same_cell and not force and _surface_points.get(kind) == points:
+		return
 	_surface_points[kind] = points
-	if not points.is_empty():
-		for h in _active.keys():
-			var info: Dictionary = _active[h]
-			if info.get("kind", "") == kind:
-				var node: GPUParticles3D = info.get("node", null)
-				if node != null and is_instance_valid(node):
-					_apply_surface_to_node(node, kind)
+	for info: Dictionary in _active.values():
+		if info.get("kind", "") != kind:
+			continue
+		var node: GPUParticles3D = info.get("node", null)
+		if not is_instance_valid(node):
+			continue
+		if not points.is_empty():
+			_apply_surface_to_node(node, kind)
+		elif node.process_material is ParticleProcessMaterial:
+			var pm: ParticleProcessMaterial = node.process_material
+			var base: ParticleProcessMaterial = _kind_base[kind]
+			pm.emission_shape = base.emission_shape
+			pm.emission_point_texture = null
+			pm.emission_point_count = base.emission_point_count
+			node.emitting = false
+			node.visible = false
+		if not points.is_empty() and not node.visible:
+			node.visible = true
+			node.emitting = true
 
 func get_surface_points(kind: String) -> PackedVector3Array:
 	if not _surface_points.has(kind):
@@ -667,4 +824,3 @@ func get_firefly_brightness(index: int, time_sec: float) -> float:
 	var phase: float = fposmod(float(index) * 0.61803398875, 1.0)
 	var wave: float = 0.5 - 0.5 * cos(TAU * (time_sec / 2.0 + phase))
 	return 0.16 + 0.84 * wave * wave
-

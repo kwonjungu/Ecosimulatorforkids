@@ -371,8 +371,8 @@ func step_animals(dt: float) -> Array:
 
 func get_wander() -> RefCounted:
 	return _wander
-
 func _apply_plant_delta(kind: String, species_id: String, amount: int, cell_id: int) -> bool:
+	if kind == "chop": _squirrel["chop"] = _player_pos  # 도끼 소리(ecology/senses.gd)
 	if species_id == "" or amount <= 0 or _ecosystem == null:
 		return false
 	var delta: int = 0
@@ -523,9 +523,8 @@ func harvest_crop(plot_id: String, yield_item_id: String, yield_amount: int) -> 
 
 func observe_species(species_id: String, position: Vector2) -> Dictionary:
 	var result: Dictionary = _journal.observe(species_id, get_total_minutes(), position)
-	if bool(result.get("ok", false)) and bool(result.get("is_new", false)):
-		discovery_added.emit(species_id)
-		invalidate_summary()
+	if bool(result.get("ok", false)): invalidate_summary()
+	if bool(result.get("ok", false)) and bool(result.get("is_new", false)): discovery_added.emit(species_id)
 	return result
 
 func get_state_view() -> Dictionary:
@@ -672,7 +671,8 @@ func set_weather_kind(kind: String, rain_mm_h: float = -1.0) -> bool:
 
 func set_minute(minute: int) -> void:
 	if minute < 0 or _clock == null: return
-	var state: Dictionary = _clock.get_state().duplicate(true); state["total_minutes"] = minute; _clock.restore(state)
+	var state: Dictionary = _clock.get_state().duplicate(true); if minute < int(state.get("total_minutes", 0)): state["remainder_seconds"] = 0.0
+	state["total_minutes"] = minute; _clock.restore(state)
 	if _weather != null:
 		var weather_minute: int = int(_weather.sample().get("minute", 0))
 		if minute > weather_minute:
@@ -681,7 +681,7 @@ func set_minute(minute: int) -> void:
 			_weather.setup(_seed)
 			if minute > 0: _weather.advance(minute)
 		_prev_weather = str(_weather.sample().get("kind", _prev_weather))
-	SimSignals.rewind_trace_log(_squirrel, minute); _prev_day = _clock.day(); _prev_tide = get_tide_height(); invalidate_summary()
+	SimSignals.rewind_trace_log(_squirrel, minute); SimSignals.rewind_agents(_squirrel, minute); _prev_day = _clock.day(); _prev_tide = get_tide_height(); invalidate_summary()
 
 func _tick_squirrel(before: Dictionary, after: Dictionary, dt: float) -> Dictionary:
 	var result: Dictionary = SquirrelTracker.tick(_squirrel, before, after, dt, get_total_minutes(), _player_pos, _ecosystem, _plant_biomass_map)

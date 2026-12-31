@@ -114,6 +114,8 @@ func get_heard_cues(host: Variant, cam_pos: Vector3, cam_yaw: float = 0.0, cam_f
 		var rgt_dot: float = rgt.dot(direction)
 		var distance_m: float = cam_pos.distance_to(p.position)
 		var loudness: float = 0.0 if p.volume_db <= MIN_DB + 0.01 else clampf(db_to_linear(p.volume_db), 0.0, 1.0)
+		if loudness <= 0.0 or (p.max_distance > 0.0 and distance_m >= p.max_distance):
+			continue
 		cues.append({
 			"species_id": host._voice_species[i],
 			"kind": String(meta.get("kind", "call")),
@@ -134,7 +136,6 @@ func get_heard_cues(host: Variant, cam_pos: Vector3, cam_yaw: float = 0.0, cam_f
 		return float(a.get("distance_m", 0.0)) < float(b.get("distance_m", 0.0))
 	)
 	return cues
-
 
 func make_eat_sound(host: Variant, seed_value: int = 0) -> AudioStreamWAV:
 	var mix_rate: int = 22050

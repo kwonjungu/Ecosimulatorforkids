@@ -17,7 +17,7 @@ var _inventory_btn: Button = null
 var _crafting_btn: Button = null
 var _journal_btn: Button = null
 var _inventory_panel: PanelContainer = null
-var _crafting_panel: PanelContainer = null
+var _crafting_panel: ScrollContainer = null
 var _journal_panel: PanelContainer = null
 var _inventory_list: ItemList = null
 var _crafting_list: VBoxContainer = null
@@ -28,7 +28,9 @@ var _inventory_texts: Array[String] = []
 
 const Water := preload("res://world/water.gd")
 
-const ITEM_LABELS := {"wood": "나무줄기", "stone": "돌조각", "fiber": "식물섬유", "leaf": "잎사귀", "berry": "야생열매", "plank": "목판", "clay": "점토", "koi_fish": "물방울치", "sand": "모래", "axe": "도끼", "fishing_rod": "낚싯대"}
+const ITEM_LABELS := {"wood": "나무줄기", "stone": "돌조각", "fiber": "식물섬유", "leaf": "잎사귀", "berry": "야생열매", "plank": "목판", "clay": "점토", "koi_fish": "물방울치", "sand": "모래", "axe": "도끼", "fishing_rod": "낚싯대",
+	"shell": "조개껍데기", "bug_net": "채집망", "rope": "밧줄", "sapling_pine": "비늘솔묘목", "wheat_seed": "은실풀씨앗", "garden_bed": "밭고랑", "log": "통나무", "branch": "가지", "shore_crab": "모래집게",
+	"firefly": "등불실이", "butterfly": "꿀점나래", "berry_jam": "열매잼", "dried_fish": "말린물고기", "herb_bundle": "허브묶음", "woven_basket": "엮음 짐바구니", "stone_brick": "돌벽돌"}  # items.json의 이름과 같아야 한다(PATCH_item_labels가 본다)
 
 var _recipe_signature: String = ""
 
@@ -52,7 +54,10 @@ func _ensure_nodes() -> void:
 	_crafting_btn = get_node_or_null("TopBar/Row/CraftingBtn") as Button
 	_journal_btn = get_node_or_null("TopBar/Row/JournalBtn") as Button
 	_inventory_panel = get_node_or_null("InventoryPanel") as PanelContainer
-	_crafting_panel = get_node_or_null("CraftingPanel") as PanelContainer
+	_crafting_panel = get_node_or_null("CraftingPanel") as ScrollContainer
+	if _crafting_panel != null and not _crafting_panel.visibility_changed.is_connected(_focus_recipe):
+		_crafting_panel.visibility_changed.connect(_focus_recipe, CONNECT_DEFERRED)
+		_crafting_panel.add_theme_stylebox_override("panel", _crafting_panel.get_theme_stylebox("panel", "PanelContainer"))
 	_journal_panel = get_node_or_null("JournalPanel") as PanelContainer
 	_inventory_list = get_node_or_null("InventoryPanel/VBox/InventoryList") as ItemList
 	_crafting_list = get_node_or_null("CraftingPanel/VBox/CraftingList") as VBoxContainer
@@ -116,7 +121,7 @@ func apply_layout(viewport_size: Vector2) -> void:
 		vs = Vector2(1280.0, 720.0)
 	if _top_bar != null:
 		_set_rect(_top_bar, Vector2(16.0, 0.0), Vector2(maxf(vs.x - 32.0, 1.0), 48.0))
-	var pw: float = minf(320.0, maxf(vs.x - 32.0, 1.0))
+	var pw: float = minf(320.0, maxf(floorf((vs.x - 48.0) * 0.5), 1.0))
 	var ph: float = minf(300.0, maxf(vs.y - 80.0, 1.0))
 	var left_ph: float = minf(300.0, maxf((vs.y - 64.0 - 16.0 - 16.0) * 0.5, 1.0))
 	if _inventory_list != null:
@@ -172,7 +177,6 @@ func update_weather(weather: Dictionary) -> void:
 	var label: String = str(WEATHER_LABELS.get(kind, kind))
 	var minute: int = int(weather.get("minute", 0))
 	var h: float = Water.tide_height(minute)
-	var h_next: float = Water.tide_height(minute + 10)
 	var sign_text: String = "+" if h >= 0.0 else ""
 	var amount: String = "%s%.2fm" % [sign_text, h]
 	var tide_text: String = ""
@@ -181,7 +185,7 @@ func update_weather(weather: Dictionary) -> void:
 			tide_text = "%s 만조" % amount
 		else:
 			tide_text = "%s 간조" % amount
-	elif h_next > h:
+	elif posmod(minute + 180, 720) < 360:  # 물때 위상으로 정한다. 10분 뒤 높이와 견주면 정점 직전에 거꾸로 나온다
 		tide_text = "드는 물 %s" % amount
 	else:
 		tide_text = "빠지는 물 %s" % amount
@@ -259,6 +263,8 @@ func update_recipes(recipes: Array, craftable_map: Dictionary = {}, inventory_sl
 		if shortfall.size() > 0:
 			text += " (부족: " + ", ".join(shortfall) + ")"
 		var disabled: bool = not bool(craftable_map.get(recipe_id, false))
+		if disabled and shortfall.is_empty() and craftable_map.has(recipe_id):
+			text += " (가방 공간 부족)"
 		specs.append({"id": recipe_id, "text": text, "disabled": disabled})
 	var signature: String = "n%d" % specs.size()
 	for spec in specs:
@@ -267,6 +273,10 @@ func update_recipes(recipes: Array, craftable_map: Dictionary = {}, inventory_sl
 	if signature == _recipe_signature:
 		return
 	_recipe_signature = signature
+	var held: int = -1  # 새로 그려도 고르던 자리를 지킨다
+	for i in _crafting_list.get_child_count():
+		if (_crafting_list.get_child(i) as Control).has_focus():
+			held = i
 	for child in _crafting_list.get_children():
 		_crafting_list.remove_child(child)
 		child.queue_free()
@@ -278,6 +288,52 @@ func update_recipes(recipes: Array, craftable_map: Dictionary = {}, inventory_sl
 		btn.disabled = bool(spec_dict.get("disabled", false))
 		btn.pressed.connect(_on_recipe_pressed.bind(str(spec_dict.get("id", ""))))
 		_crafting_list.add_child(btn)
+	if held >= 0:
+		_focus_recipe.call_deferred(held)
+
+func _focus_recipe(index: int = 0) -> void:
+	if _crafting_panel == null or not _crafting_panel.is_visible_in_tree() or _crafting_list.get_child_count() == 0:
+		return
+	# 고른 자리를 지금 만들 수 없으면 가장 가까운 만들 수 있는 것으로 옮긴다
+	var best: int = clampi(index, 0, _crafting_list.get_child_count() - 1)
+	var near: int = 1 << 20
+	for i: int in _crafting_list.get_child_count():
+		var button := _crafting_list.get_child(i) as Button
+		if button != null and not button.disabled and absi(i - index) < near:
+			near = absi(i - index)
+			best = i
+	(_crafting_list.get_child(best) as Control).grab_focus()
+
+## 패드 A는 게임에서 줍기라서, 제작 단추에 초점이 있으면 여기서 먼저 받는다
+func _input(event: InputEvent) -> void:
+	var pad := event as InputEventJoypadButton
+	if (pad == null and not (event is InputEventKey) and not (event is InputEventJoypadMotion)) or _crafting_panel == null or not _crafting_panel.is_visible_in_tree():
+		return
+	var host: Node = get_parent()
+	while host != null and not host.has_method("get_settings"):
+		host = host.get_parent()
+	var held := get_viewport().gui_get_focus_owner() as Button
+	var mine: bool = held != null and held.get_parent() == _crafting_list
+	if host != null and host.has_meta("settings_open") and bool(host.get_meta("settings_open")):
+		if mine:
+			held.release_focus()  # 설정이 위에 열렸다. 엔터나 A가 뒤에 있는 제작 단추를 누르지 않게 한다
+		return
+	var keys: Dictionary = {} if host == null else preload("res://scenes/main_keys.gd")._state(host)
+	if not (event is InputEventKey) and not bool(keys.get("gamepad_enabled", true)):
+		get_viewport().set_input_as_handled()  # 패드를 껐으면 십자 단추와 막대로 초점도 옮기지 않는다
+		return
+	if not mine or pad == null or pad.button_index != JOY_BUTTON_A or not pad.pressed:
+		return
+	for action: String in keys.get("bindings", {}):
+		# A를 다른 동작에 묶었다. 게임이 받게 두고, 엔진이 이 단추를 누르지 않도록 이번만 초점을 뗀다.
+		# 줍기와 살피기는 창이 열린 동안 막혀 있으니 제작 확인으로 쓴다
+		if int(keys["bindings"][action]) == 1000 + JOY_BUTTON_A and not action in ["gather", "inspect"]:
+			held.release_focus()
+			_focus_recipe.call_deferred(held.get_index())
+			return
+	get_viewport().set_input_as_handled()
+	if not held.disabled:
+		held.pressed.emit()
 
 func _on_recipe_pressed(recipe_id: String) -> void:
 	request_craft(recipe_id)
@@ -308,7 +364,19 @@ func show_action_result(result: Dictionary) -> void:
 	var item_id: String = str(result.get("item_id", ""))
 	var text: String = code
 	if code == "OK":
-		if item_id == "berry":
+		var made: Dictionary = result.get("outputs_added", {})
+		if not made.is_empty():
+			var ids := made.keys()
+			ids.sort()
+			var parts := PackedStringArray()
+			for id in ids:
+				parts.append("%s %d개" % [ITEM_LABELS.get(id, id), int(made[id])])
+			text = ", ".join(parts) + " 만들었다"
+		elif item_id == "wheat_seed":
+			text = "은실풀씨앗을 심었다"
+		elif item_id in ["wood", "stone", "log"]:
+			text = "%s %d개를 얻었다" % [ITEM_LABELS[item_id], int(result.get("amount", 1))]
+		elif item_id == "berry":
 			text = "열매를 주웠다"
 		elif item_id == "fiber":
 			text = "섬유를 주웠다"
@@ -318,30 +386,71 @@ func show_action_result(result: Dictionary) -> void:
 			text = "등불실이를 잡았다"
 		else:
 			text = "해냈다"
+	elif item_id == "koi_fish" and code in ["NOT_ENOUGH_RESOURCE", "NOTHING_HERE"]:
+		text = "이곳에는 잡을 물고기가 없다"
 	elif code == "NOTHING_HERE":
 		text = "여기에는 주울 것이 없다"
+	elif item_id == "firefly" and code == "INVALID_TARGET":
+		text = "등불실이를 놓쳤다"
 	elif code == "MISSING_TOOL":
 		text = "맞는 도구가 없다"
+		var tools: Dictionary = result.get("missing", {})
+		var labels := PackedStringArray()
+		for key in tools:
+			if ITEM_LABELS.has(key):
+				labels.append(ITEM_LABELS[key])
+		if not labels.is_empty():
+			labels.sort()
+			text = ", ".join(labels) + " 필요"
 	elif code == "MISSING_INPUT":
 		text = "재료가 모자라다"
+		var missing: Dictionary = result.get("missing", {})
+		if not missing.is_empty():
+			var keys := missing.keys()
+			keys.sort()
+			var needs := PackedStringArray()
+			for key in keys:
+				needs.append("%s %d개" % [ITEM_LABELS.get(key, key), int(missing[key])])
+			text = ", ".join(needs) + " 더 필요하다"
 	elif code == "MISSING_ITEM":
 		text = "필요한 물건이 없다"
 	elif code == "NOT_ENOUGH_RESOURCE":
 		text = "남은 것이 없다"
+	elif code == "NO_SPACE":
+		text = "가방이 가득 찼다"
 	elif code == "OUT_OF_RANGE":
 		text = "너무 멀다"
 	elif code == "NO_FILE":
 		text = "저장한 게임이 없다"
 	elif code == "BAD_SAVE":
 		text = "저장 파일이 망가졌다"
-	elif code == "NO_WRITE":
+	elif code == "NO_WRITE" or code == "NO_DIR" or code == "NO_RENAME":
 		text = "저장하지 못했다"
+	elif code == "TOO_BIG":
+		text = "저장 파일이 너무 크다"
+	elif code == "BROKEN":
+		text = "저장 파일이 망가졌다"
 	elif code == "PACK_FAILED":
 		text = "저장하지 못했다"
 	elif code == "NOT_READY":
 		text = "아직 할 수 없다"
 	if _status_label != null:
-		_status_label.text = text
+		_status_label.text = text.replace("\n", " ")
+		_fade_status()
+
+var _status_fade: Tween = null
+
+## 읽을 시간(글이 길수록 길게) 동안 두었다가 옅어지며 사라진다. 글 자체는 남긴다
+func _fade_status() -> void:
+	if _status_fade != null:
+		_status_fade.kill()
+		_status_fade = null
+	_status_label.modulate.a = 1.0
+	if not is_inside_tree():
+		return
+	_status_fade = create_tween()
+	_status_fade.tween_interval(clampf(2.5 + 0.08 * _status_label.text.length(), 3.0, 8.0))
+	_status_fade.tween_property(_status_label, "modulate:a", 0.0, 0.8)
 
 func set_panel_visible(panel_name: String, shown: bool) -> void:
 	_ensure_nodes()

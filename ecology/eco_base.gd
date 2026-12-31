@@ -14,7 +14,7 @@ const REGION_CELLS := 32 # 먹이 생활권 한 변(칸)
 const BROWSE_RATE := 0.004 # 서 있는 먹이 가운데 하루에 뜯을 수 있는 몫
 const REFUGE_P := 10.0 # 칸마다 남는 식물량(뜯어 먹지 못함)
 const REFUGE_D := 1.0
-const PREY_HALF := 0.3 # 피식자가 수용력의 이 비율 이상이면 포식자가 배부르다
+const PREY_HALF := 0.4 # 피식자가 수용력의 이 비율 이상이면 포식자가 배부르다
 const DIET_SWITCH := 0.8 # 먹이 하나가 사라지면 남은 먹이로 옮겨 가는 정도
 const MAX_TAKE := 0.05 # 하루에 잡아먹힐 수 있는 피식자 비율 상한
 const MOVE_RATE := 0.2
@@ -109,6 +109,9 @@ var _mv_from := PackedInt32Array()
 var _mv_to := PackedInt32Array()
 var _mv_amt := PackedInt32Array()
 var _recent := PackedInt32Array()
+# 이번 틱에 난 사냥(잡힌 종, 칸, 잡은 종 -1=모름)을 세 수씩. 틱이 끝나면 _kills_done 으로 옮기고 take_kills 가 한 번만 넘긴다
+var _kills := PackedInt32Array()
+var _kills_done := PackedInt32Array()
 
 func _u(cell: int, key: int) -> float:
 	var x: int = ((_seed & 0xffffff) * 39916801 + _tick_index * 1598334677 + cell * 1821285621 + key * 889305853) & 0xffffffff
@@ -275,6 +278,8 @@ func _resize_work() -> void:
 	_mv_to = PackedInt32Array()
 	_mv_amt = PackedInt32Array()
 	_recent = PackedInt32Array()
+	_kills = PackedInt32Array()
+	_kills_done = PackedInt32Array()
 
 func initialize(world: Dictionary, plants_data: Array, animals_data: Array, seed_value: int) -> void:
 	_seed = seed_value
@@ -448,6 +453,8 @@ func get_snapshot() -> Dictionary:
 		out[key] = Array(get("_" + key) as PackedInt32Array)
 	for key in _SNAP_N:
 		out[key] = get("_" + key)
+	if not _kills.is_empty():
+		out["kills"] = Array(_kills)
 	return out
 
 func restore(snapshot: Dictionary) -> bool:
@@ -507,7 +514,7 @@ func restore(snapshot: Dictionary) -> bool:
 		if not (flooded_value is int or flooded_value is float) or float(flooded_value) != floorf(float(flooded_value)):
 			return false
 		var flooded_id: int = int(flooded_value)
-		if flooded_id < 0 or flooded_id > 255:
+		if flooded_id != 0 and flooded_id != 1:
 			return false
 	var plant_ids_raw: Variant = snapshot["plant_ids"]
 	if not (plant_ids_raw is Array):
@@ -597,8 +604,14 @@ func restore(snapshot: Dictionary) -> bool:
 			return false
 		if arr.size() != int(expected_f[k]):
 			return false
+		var is_ratio: bool = ["moisture", "eat", "poll", "disp", "r_starv", "r_birth", "r_nat", "r_pred", "prey_fill", "prey_best"].has(str(k))
+		var is_nonneg: bool = ["nutrients", "detritus", "sup", "req"].has(str(k))
 		for elem in arr:
 			if not (elem is int or elem is float) or not is_finite(float(elem)):
+				return false
+			if is_ratio and (float(elem) < -0.00001 or float(elem) > 1.00001):
+				return false
+			if is_nonneg and float(elem) < -0.00001:
 				return false
 	var expected_i: Dictionary = {"rn": animal_count * nr, "tot": animal_count, "out": animal_count, "led": animal_count * 7, "moved": animal_count}
 	for k in expected_i:
@@ -614,6 +627,8 @@ func restore(snapshot: Dictionary) -> bool:
 			return false
 		for elem in arr:
 			if not (elem is int or elem is float) or float(elem) != floorf(float(elem)):
+				return false
+			if int(elem) < 0:
 				return false
 	var mv_arrays: Dictionary = {}
 	for k in ["mv_from", "mv_to", "mv_amt"]:
@@ -693,6 +708,31 @@ func restore(snapshot: Dictionary) -> bool:
 						return false
 				elif not (elem is int or elem is float) or not is_finite(float(elem)):
 					return false
+				if k == "p_cd" and float(elem) < 0.0:
+					return false
+				if k == "p_bio" and (float(elem) < -0.00001 or float(elem) > CELL_CAP_P + 0.00001):
+					return false
+				if k == "p_fruit" and float(elem) < -0.00001:
+					return false
+	var p_bio_dict: Dictionary = snapshot["p_bio"]
+	var p_fruit_dict: Dictionary = snapshot["p_fruit"]
+	for pid_value in plant_ids_arr:
+		var pid: String = pid_value
+		var bio_raw: Variant = p_bio_dict[pid]
+		var fruit_raw: Variant = p_fruit_dict[pid]
+		var bio_arr: Array = []
+		var fruit_arr: Array = []
+		if bio_raw is Array:
+			bio_arr = bio_raw
+		elif bio_raw is PackedFloat32Array:
+			bio_arr = Array(bio_raw)
+		if fruit_raw is Array:
+			fruit_arr = fruit_raw
+		elif fruit_raw is PackedFloat32Array:
+			fruit_arr = Array(fruit_raw)
+		for cell_index in tot:
+			if float(fruit_arr[cell_index]) > float(bio_arr[cell_index]) + 0.00001:
+				return false
 	var a_cnt_raw: Variant = snapshot["a_cnt"]
 	if not (a_cnt_raw is Dictionary):
 		return false
@@ -716,6 +756,8 @@ func restore(snapshot: Dictionary) -> bool:
 		for elem in arr:
 			if not (elem is int or elem is float) or float(elem) != floorf(float(elem)):
 				return false
+			if int(elem) < 0:
+				return false
 	var cache_good: bool = false
 	var cache_raw: Variant = snapshot.get("cache", [])
 	var cache_arr: Array = []
@@ -732,6 +774,8 @@ func restore(snapshot: Dictionary) -> bool:
 			if not (elem is int or elem is float) or not is_finite(float(elem)):
 				cache_good = false
 				break
+			if float(elem) < -0.00001:
+				return false
 	var phase: int = int(snapshot["phase"])
 	var cursor: int = int(snapshot["cursor"])
 	var mig_sp: int = int(snapshot["mig_sp"])
@@ -790,6 +834,17 @@ func restore(snapshot: Dictionary) -> bool:
 		set("_" + key, PackedFloat32Array(snapshot[key]))
 	for key in _SNAP_I:
 		set("_" + key, PackedInt32Array(snapshot[key]))
+	# "kills" 는 틱 도중의 저장에만 있다. 옛 저장에는 없고, 끝난 틱의 사냥은 다시 넘기지 않는다
+	_kills = PackedInt32Array()
+	_kills_done = PackedInt32Array()
+	var kills_raw: Variant = snapshot.get("kills")
+	if kills_raw is Array or kills_raw is PackedInt32Array:
+		for i in range(0, kills_raw.size() - 2, 3):
+			var victim: int = int(kills_raw[i])
+			var cell: int = int(kills_raw[i + 1])
+			var killer: int = int(kills_raw[i + 2])
+			if victim >= 0 and victim < _na and cell >= 0 and cell < tot and killer >= -1 and killer < _na:
+				_kills.append_array(PackedInt32Array([victim, cell, killer]))
 	_bio = PackedFloat32Array()
 	_fruit = PackedFloat32Array()
 	_cd = PackedInt32Array()

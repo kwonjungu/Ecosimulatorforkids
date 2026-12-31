@@ -9,7 +9,7 @@ var _last_tier: int = -1
 var _has_updated: bool = false
 
 
-const LOOP_CLIPS: Array[String] = ["idle", "walk", "walk_back", "jog", "run", "trot", "hop", "eat", "sleep", "alert"]
+const LOOP_CLIPS: Array[String] = ["idle", "walk", "walk_back", "jog", "run", "trot", "hop", "eat", "sleep", "alert", "crouch_idle", "crouch_walk", "fly", "glide", "dive", "climb", "swim", "scatter"]
 
 func _find_player(node: Node) -> AnimationPlayer:
 	if node is AnimationPlayer:
@@ -77,6 +77,24 @@ func setup(source: Variant) -> Dictionary:
 	_has_updated = false
 	return {"ok": true}
 
+func has_animation(clip: String) -> bool:
+	return _player != null and is_instance_valid(_player) and _player.has_animation(clip)
+
+## 동작의 정한 시각 자세를 그대로 잡는다(뜀처럼 이동과 한 시계를 쓰는 동작). 동작이 짧으면 되풀이한다
+func pose_at(clip: String, time: float) -> bool:
+	if not _configured or _player == null or not is_instance_valid(_player) or not _player.has_animation(clip):
+		return false
+	if _current_clip != clip:
+		_player.speed_scale = 1.0
+		_player.play(clip, 0.0)
+		_current_clip = clip
+		_has_updated = true
+	var length: float = _player.get_animation(clip).length
+	if length > 0.0:
+		_player.seek(time if time <= length else fposmod(time, length), true)
+	return true
+
+
 func tick(clip: String, speed: float, stride_speed: float, distance: float, delta: float) -> Dictionary:
 	if not _configured or _player == null or not is_instance_valid(_player):
 		return {"ok": false}
@@ -116,7 +134,7 @@ func tick(clip: String, speed: float, stride_speed: float, distance: float, delt
 			if previous_animation != null and next_animation != null and previous_animation.length > 0.0 and next_animation.length > 0.0:
 				var ratio: float = clampf(_player.current_animation_position / previous_animation.length, 0.0, 1.0)
 				preserved_pos = ratio * next_animation.length
-		_player.play(clip, 0.2)
+		_player.play(clip, 0.3 if _current_clip.begins_with("inspect") or _current_clip.begins_with("pick") or clip.begins_with("crouch") or _current_clip.begins_with("crouch") else 0.2)
 		if preserved_pos >= 0.0:
 			_player.seek(preserved_pos, true)
 	_player.advance(_accum)
@@ -126,3 +144,4 @@ func tick(clip: String, speed: float, stride_speed: float, distance: float, delt
 	_last_tier = tier
 	_has_updated = true
 	return {"ok": true, "tier": tier, "updated": true}
+

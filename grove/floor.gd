@@ -79,17 +79,22 @@ static func build(root: Node3D, world: RefCounted, rows: Array, assets: Dictiona
 		mm.use_custom_data = true
 		mm.mesh = (variant["lods"] as Array)[0]
 		mm.instance_count = list.size()
+		var placed: Array[Transform3D] = []
 		for i: int in list.size():
 			var row: Dictionary = list[i]
 			var xz: Vector2 = row["xz"]
 			var h: float = world.height_at(xz)
 			var up := Vector3(h - world.height_at(xz + Vector2(0.5, 0.0)), 0.5, h - world.height_at(xz + Vector2(0.0, 0.5))).normalized()
 			var basis := Basis(Quaternion(Vector3.UP, up)) * Basis(Vector3.UP, float(row["yaw"])) * Basis.from_scale(Vector3.ONE * float(row["scale"]))
-			mm.set_instance_transform(i, Transform3D(basis, Vector3(xz.x, h - 0.01, xz.y) - origin))
+			placed.append(Transform3D(basis, Vector3(xz.x, h - 0.01, xz.y)))
+			mm.set_instance_transform(i, Transform3D(basis, placed[i].origin - origin))
 			mm.set_instance_custom_data(i, Color(row["r"], row["g"], 0.0, (RANGE_M + 8.0) / 100.0))
 		var node := MultiMeshInstance3D.new()
 		node.name = "Floor_%s_%d_%d" % [key[1], key[0].x, key[0].y]
 		node.multimesh = mm
+		if key[1] in BIG:  # 통나무와 그루터기는 걸음을 막는다
+			node.set_meta("solid_kind", key[1])
+			node.set_meta("solid_xforms", placed)
 		node.position = origin
 		node.visibility_range_end = RANGE_M
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if key[1] in BIG else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

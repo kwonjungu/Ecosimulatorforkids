@@ -60,6 +60,10 @@ func update(host: Variant, delta: float) -> Dictionary:
 		var targets_value: Variant = runtime.get("air_targets", null)
 		var follow_minute: int = posmod(int(total_minutes), 1440)
 		if targets_value is Dictionary:
+			if runtime.has("shore_job"):
+				_shore_step(world, runtime)
+				runtime["spray_at"] = _shore_known(runtime, Vector2(p.x, p.z))
+			var follow_shore: Vector3 = runtime.get("spray_at", Vector3.INF)
 			var follow_targets: Dictionary = targets_value
 			var follow_wind_strength: float = clampf(wind_now / 10.0, 0.1, 1.5)
 			var follow_wind_dir: Vector2 = Vector2(0.8, 0.6)
@@ -78,6 +82,8 @@ func update(host: Variant, delta: float) -> Dictionary:
 			for follow_name: String in ["pollen", "falling_leaves", "grass_insects", "firefly", "spray", "dust", "splash", "rain"]:
 				var follow_target: float = clampf(float(follow_targets.get(follow_name, 0.0)), 0.0, 1.0)
 				var follow_pos: Vector3 = Vector3(p.x, float(world.height_at(follow_xz)) + (8.0 if follow_name == "rain" else _particle_height(follow_name)), p.z)
+				if follow_name == "spray":
+					follow_pos = follow_shore if follow_shore.is_finite() else follow_pos
 				_update_particle(follow_name, follow_target, follow_pos, _max_distance(follow_name), particles, runtime, follow_wind_dir, follow_wind_strength)
 				if (follow_name == "pollen" or follow_name == "grass_insects" or follow_name == "splash") and follow_target > 0.0 and follow_handles.has(follow_name):
 					var follow_kind: String = follow_name
@@ -149,6 +155,13 @@ func update(host: Variant, delta: float) -> Dictionary:
 				particles.hug_surface("firefly", xz + Vector2(2.0 * float(minute), 0.0), sampler)
 				if captured_points.is_empty():
 					target = 0.0
+		if name == "spray":  # 물가에서만. 물이 곁에 없으면 0개
+			var shore: Vector3 = _shore_point(world, runtime, xz, minute, weather_raw) if target > 0.0 else Vector3.INF
+			runtime["spray_at"] = shore
+			if shore.is_finite():
+				cur_pos = shore
+			else:
+				target = 0.0
 		air_targets[name] = target
 		_update_particle(name, target, cur_pos, _max_distance(name), particles, runtime, wind_dir, wind_strength)
 		if (name == "pollen" or name == "grass_insects") and target > 0.0 and handles.has(name):
@@ -201,6 +214,8 @@ func update(host: Variant, delta: float) -> Dictionary:
 	runtime["air_targets"] = air_targets
 	runtime["air_cached_result"] = result
 	host.set_meta("air_state", result)
+	if particles.has_method("set_light"):  # 해가 낮으면 물방울도 어둡게
+		particles.set_light("spray", 0.2 + 0.7 * clampf(sin(PI * float(minute - 330) / 840.0), 0.0, 1.0))
 	preload("res://render/rainbow.gd").new().tick(host)
 	return result
 
@@ -426,9 +441,14 @@ func _update_particle(name: String, target: float, cur_pos: Vector3, limit: floa
 			return
 		if handles.has(name):
 			var stored: float = float(strengths.get(name, -1.0))
-			if dist > 8.0 or absf(stored - target) > 0.10:
-				_release_handle(name, particles, runtime)
-				_spawn(name, cur_pos, target, particles, runtime, wind_dir, wind_strength)
+			if dist > 2.0 or absf(stored - target) > 0.10:
+				# 다시 시작하지 않고 옮긴다(비 1,000개를 8m마다 새로 만들면 프레임이 튄다)
+				if particles.has_method("move") and particles.move(int(handles[name]), cur_pos, target, wind_dir, wind_strength):
+					anchors[name] = cur_pos
+					strengths[name] = target
+				elif dist > 8.0 or absf(stored - target) > 0.10:
+					_release_handle(name, particles, runtime)
+					_spawn(name, cur_pos, target, particles, runtime, wind_dir, wind_strength)
 			return
 		_spawn(name, cur_pos, target, particles, runtime, wind_dir, wind_strength)
 		return
@@ -588,6 +608,66 @@ func _volume_effect(name: String, volumes: Variant, anchors: Dictionary) -> Dict
 		"anchor": anchor,
 		"density": density,
 	}
+
+## 가장 가까운 바닷가 물 경계(12m 안). 같은 2m 칸과 10분 안에서는 다시 재지 않는다.
+## 열여섯 방향을 한 장에 다 재면 1ms가 넘어서, 처음 한 번만 다 재고 그 뒤로는 한 장에 한 방향씩 나눈다. 그동안은 앞서 찾은 물가를 쓴다
+func _shore_point(world: Variant, runtime: Dictionary, at: Vector2, minute: int, weather: Dictionary) -> Vector3:
+	if not world.has_method("water_at"):
+		return Vector3.INF
+	var key := Vector3i(roundi(at.x / 2.0), roundi(at.y / 2.0), minute / 10)
+	if not runtime.has("shore_job") and runtime.get("shore_key") != key:
+		var first: bool = not runtime.has("shore_key")
+		runtime["shore_job"] = {"key": key, "at": at, "minute": minute, "weather": weather, "i": 0, "near": 12.5, "best": Vector3.INF, "wet": _sea_at(world, at, minute, weather) != null}
+		while first and runtime.has("shore_job"):
+			_shore_step(world, runtime)
+	elif runtime.has("shore_job"):
+		_shore_step(world, runtime)
+	return _shore_known(runtime, at)
+
+## 알고 있는 물가. 순간이동처럼 멀어졌으면 없는 것으로 본다
+func _shore_known(runtime: Dictionary, at: Vector2) -> Vector3:
+	var known: Vector3 = runtime.get("shore_point", Vector3.INF)
+	return known if known.is_finite() and Vector2(known.x, known.z).distance_to(at) < 15.0 else Vector3.INF
+
+## 한 방향을 재고, 열여섯째면 결과를 바꿔 넣는다
+func _shore_step(world: Variant, runtime: Dictionary) -> void:
+	var job: Dictionary = runtime["shore_job"]
+	var at: Vector2 = job["at"]
+	var minute: int = job["minute"]
+	var weather: Dictionary = job["weather"]
+	var wet_here: bool = job["wet"]
+	var near: float = job["near"]
+	var dir := Vector2.from_angle(TAU * float(job["i"]) / 16.0)
+	var d: float = 1.0
+	while d < near + 1.0:
+		if (_sea_at(world, at + dir * d, minute, weather) != null) != wet_here:
+			var lo: float = d - 1.0
+			var hi: float = d
+			for k: int in range(3):
+				var mid: float = (lo + hi) * 0.5
+				if (_sea_at(world, at + dir * mid, minute, weather) != null) != wet_here:
+					hi = mid
+				else:
+					lo = mid
+			var wet: Vector2 = at + dir * (lo if wet_here else hi)
+			var water: Variant = _sea_at(world, wet, minute, weather)
+			if water != null and hi < near:
+				job["near"] = hi
+				job["best"] = Vector3(wet.x, float(water) + 0.05, wet.y)
+			break
+		d += 1.0
+	job["i"] = int(job["i"]) + 1
+	if int(job["i"]) >= 16:
+		runtime["shore_key"] = job["key"]
+		runtime["shore_point"] = job["best"]
+		runtime.erase("shore_job")
+
+## 바다 물이면 수면 높이, 아니면 null
+func _sea_at(world: Variant, at: Vector2, minute: int, weather: Dictionary) -> Variant:
+	var w: Variant = world.water_at(at, minute, weather)
+	if w is Dictionary and String(w.get("kind", "DRY")) == "OCEAN" and float(w.get("depth", 0.0)) > 0.0:
+		return float(w.get("surface_y", 0.0))
+	return null
 
 func _make_surface_points(world: Variant, kind: String, center: Vector2, count: int) -> PackedVector3Array:
 	if world == null or not world.has_method("height_at") or count <= 0 or not is_finite(center.x) or not is_finite(center.y):

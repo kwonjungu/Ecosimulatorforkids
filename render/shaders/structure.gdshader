@@ -11,6 +11,7 @@ uniform float uv_scale = 1.0;
 uniform float night_factor : hint_range(0.0, 1.0) = 0.0;
 uniform float always_glow : hint_range(0.0, 1.0) = 0.0;
 uniform float time_sec = 0.0;
+uniform float sky_reflect = 0.0; // 창유리: 낮에 하늘이 비친다
 uniform vec3 emission_color : source_color = vec3(1.0, 0.69, 0.40);
 uniform float emission_strength : hint_range(0.0, 6.0) = 2.6;
 uniform bool use_photo = false;
@@ -73,5 +74,12 @@ void fragment() {
 	}
 	METALLIC = metallic_val;
 	EMISSION = emission_color * emission_strength * always_glow * night_factor * (0.9 + 0.1 * sin(time_sec * 3.0));
+	if (sky_reflect > 0.0 && material_kind > 4.5) {
+		vec3 r = (INV_VIEW_MATRIX * vec4(reflect(-VIEW, NORMAL), 0.0)).xyz;
+		vec3 sky = mix(vec3(0.07, 0.09, 0.05), vec3(0.30, 0.36, 0.42), smoothstep(-0.12, 0.02, r.y));
+		sky = mix(sky, vec3(0.13, 0.22, 0.36), smoothstep(0.05, 0.6, r.y));
+		float glint = 0.55 + 0.45 * texture(noise_tex, UV * 0.4).r;
+		EMISSION += sky * glint * sky_reflect * (1.0 - night_factor) * 0.8;
+	}
 }
 

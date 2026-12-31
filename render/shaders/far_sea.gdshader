@@ -42,10 +42,11 @@ void fragment() {
 	NORMAL = normalize((MODEL_MATRIX * vec4(n, 0.0)).xyz);
 	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 4.0);
-	vec3 sea_col = mix(deep_color, horizon_color, fresnel);
-	ALBEDO = mix(sea_col, horizon_color, fade);
+	// 빛받은 지평선색은 하늘보다 밝아 수평선 앞에 흰 띠가 생긴다. 바다는 멀리서도 하늘보다 조금 짙게 둔다
+	vec3 sea_col = mix(deep_color, horizon_color, fresnel * 0.45);
+	ALBEDO = mix(sea_col, horizon_color * 0.45, fade);
 	ROUGHNESS = mix(0.24, 1.0, fade);
 	SPECULAR = mix(0.55, 0.0, fade);
-	EMISSION = horizon_color * (fade * 0.25);
+	EMISSION = horizon_color * (fade * 0.08);
 }
 

@@ -4,6 +4,7 @@ extends Node3D
 const REACT_SECONDS := 0.8
 const PRESS_METERS := 0.14
 const FIND_RADIUS := 12.0
+const HAND_RADIUS := 2.5
 const _HIDE_ORIGIN := Vector3(0.0, -1000.0, 0.0)
 
 var _parent: Node3D = null
@@ -30,7 +31,12 @@ func react(parent: Node3D, target: Vector3, hand: Vector3, info: Dictionary) -> 
 		if old_val is Vector3:
 			var old_target: Vector3 = old_val
 			if old_target.distance_to(target) < 1.0: return _fail()
-	var plan: Dictionary = _plan(parent, target, amount)
+	var species_value: Variant = info.get("species_id", "")
+	var item_value: Variant = info.get("item_id", "")
+	var species_id: String = String(species_value) if species_value is String else ""
+	var item_id: String = String(item_value) if item_value is String else ""
+	var known: bool = info.has("species_id") or info.has("item_id")
+	var plan: Dictionary = _plan(parent, target, hand, amount, species_id, item_id, known)
 	if not bool(plan.get("ok", false)): return _fail()
 	_parent = parent
 	_target = target
@@ -70,17 +76,21 @@ func _nearest(picks: Array[Dictionary], limit: int) -> Array[Dictionary]:
 		picks.remove_at(nearest)
 	return chosen
 
-func _plan(parent: Node3D, target: Vector3, amount: int) -> Dictionary:
+func _plan(parent: Node3D, target: Vector3, hand: Vector3, amount: int, species_id: String, item_id: String, known: bool) -> Dictionary:
+	var bush_react: bool = species_id == "P03" or item_id == "berry"
+	var grass_react: bool = species_id == "P04" or item_id == "fiber"
+	if known and not bush_react and not grass_react:
+		return {"ok": false}
 	var body_mm: MultiMesh = _named_mm(parent, "body")
 	var body_i: int = -1
 	var body_o: Vector3 = Vector3.ZERO
 	var best: float = INF
-	if body_mm != null:
+	if (not known or bush_react) and body_mm != null:
 		var body_buf: PackedFloat32Array = _buffer(body_mm)
 		for i: int in range(body_mm.instance_count):
 			var o: Vector3 = _xf(body_mm, body_buf, i).origin
 			var d: float = o.distance_to(target)
-			if d <= FIND_RADIUS and d < best:
+			if d <= FIND_RADIUS and (not known or Vector2(o.x, o.z).distance_to(Vector2(hand.x, hand.z)) <= HAND_RADIUS) and d < best:
 				best = d
 				body_i = i
 				body_o = o
@@ -94,13 +104,15 @@ func _plan(parent: Node3D, target: Vector3, amount: int) -> Dictionary:
 				if fo.distance_to(body_o) <= 2.0: picks.append({"mm": fruit_mm, "index": j, "origin": fo, "d": fo.distance_to(target)})
 			picks = _nearest(picks, amount)
 		return {"ok": true, "kind": "bush", "hidden": picks, "has_shake": true, "shake_mm": body_mm, "shake_index": body_i, "orig": _xf(body_mm, _buffer(body_mm), body_i)}
+	if known and bush_react:
+		return {"ok": false}
 	var grass_picks: Array[Dictionary] = []
 	for gm: MultiMesh in _grass_mms(parent):
 		var grass_buf: PackedFloat32Array = _buffer(gm)
 		for gi: int in range(gm.instance_count):
 			var go: Vector3 = _xf(gm, grass_buf, gi).origin
 			var gd: float = go.distance_to(target)
-			if go != _HIDE_ORIGIN: grass_picks.append({"mm": gm, "index": gi, "origin": go, "d": gd})
+			if go != _HIDE_ORIGIN and (not known or Vector2(go.x, go.z).distance_to(Vector2(hand.x, hand.z)) <= HAND_RADIUS): grass_picks.append({"mm": gm, "index": gi, "origin": go, "d": gd})
 	var nearest: Array[Dictionary] = _nearest(grass_picks, 1)
 	if nearest.is_empty() or nearest[0]["d"] > FIND_RADIUS: return {"ok": false}
 	grass_picks.push_front(nearest[0])
@@ -172,9 +184,18 @@ func _resolve_slot(mm: MultiMesh, index: int, origin: Vector3, allow_hidden: boo
 
 # 화면 없는 실행은 set/get_instance_transform이 동작하지 않아 buffer로 읽고 쓴다.
 # 먼저 한 번 get을 불러 엔진이 CPU 사본을 갖게 해야 buffer를 읽을 때마다 GPU에서 되읽지 않는다.
+# 한 번 읽은 것은 묶음에 적어 두고 다시 되묻지 않는다(그리기 스레드를 기다리게 된다)
 func _buffer(mm: MultiMesh) -> PackedFloat32Array:
-	mm.get_instance_transform(0)
-	return mm.buffer
+	if mm.has_meta("cpu_buffer"):
+		return mm.get_meta("cpu_buffer")
+	var copy: PackedFloat32Array
+	if mm.has_meta("trace_buffer") and not mm.has_meta("touched") and (mm.get_meta("trace_buffer") as PackedFloat32Array).size() == mm.instance_count * _stride(mm):
+		copy = mm.get_meta("trace_buffer")
+	else:
+		mm.get_instance_transform(0)
+		copy = mm.buffer
+	mm.set_meta("cpu_buffer", copy)
+	return copy
 
 func _stride(mm: MultiMesh) -> int:
 	return 12 + (4 if mm.use_colors else 0) + (4 if mm.use_custom_data else 0)
@@ -193,7 +214,7 @@ func _put(mm: MultiMesh, i: int, xf: Transform3D) -> void:
 		buf[j + row * 4 + 1] = xf.basis.y[row]
 		buf[j + row * 4 + 2] = xf.basis.z[row]
 		buf[j + row * 4 + 3] = xf.origin[row]
-	mm.buffer = buf; mm.set_meta("touched", true)  # grove/merge.gd: 이 묶음은 처음 버퍼와 다르다
+	mm.buffer = buf; mm.set_meta("cpu_buffer", buf); mm.set_meta("touched", true)  # grove/merge.gd: 이 묶음은 처음 버퍼와 다르다
 
 func _named_mm(parent: Node3D, node_name: String) -> MultiMesh:
 	var node: MultiMeshInstance3D = parent.get_node_or_null(node_name) as MultiMeshInstance3D

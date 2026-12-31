@@ -22,7 +22,7 @@ func gate(host: Variant, targets: Array, views: Dictionary) -> Array:
 
 	var found: Dictionary = {}
 	for row: Variant in targets:
-		if row is Dictionary and str(int(row["agent_id"])) == actor:
+		if row is Dictionary and row.get("agent_id") is int and row["agent_id"] >= 0 and str(row["agent_id"]) == actor:
 			found = row
 			break
 	if found.is_empty():
@@ -44,8 +44,9 @@ func gate(host: Variant, targets: Array, views: Dictionary) -> Array:
 	if forward.angle_to(to_view) > deg_to_rad(15.0):
 		return _fail(host)
 
+	# 발끝이 아니라 몸통을 겨눈다(발은 땅에 딱 붙어 있다)
 	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
-		camera.global_position, view.global_position, 1, [player.get_rid()])
+		camera.global_position, view.global_position + Vector3.UP * 0.25, 1, [player.get_rid()])
 	var hit: Dictionary = player.get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty():
 		var collider: Variant = hit["collider"]
@@ -57,3 +58,4 @@ func gate(host: Variant, targets: Array, views: Dictionary) -> Array:
 	if seconds >= 1.0:
 		return [found]
 	return []
+

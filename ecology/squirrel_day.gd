@@ -6,23 +6,18 @@ const Soundscape := preload("res://audio/soundscape.gd")
 var _state: String = "nest"
 var _last_threat: int = -10000
 var _state_since: int = -10000
+var _last_flee: int = -10000  # 달아난 때(squirrel_tracker가 적는다). 저장하지 않는다
+
+const HIDE_EARLY := 9  # 달아난 뒤의 쉬기는 보통 쉬기(23~25분)보다 이만큼 짧다: 14~16분(21~24초) 숨어서 꼼짝 않는다
 
 
 func _is_active(minute: int) -> bool:
-	var windows: Dictionary = Soundscape.ACTIVITY_WINDOWS
-	if not windows.has("A06"):
-		return false
-	var list: Array = windows["A06"]
-	if list.is_empty():
-		return false
+	# 밤과 아침(5~10시)에 움직인다. 소리 시간표와 같은 표를 본다
 	var hour: float = float(posmod(minute, 1440)) / 60.0
-	for w in list:
-		var start: float = float(w[0])
-		var end: float = float(w[1])
-		if start <= hour and hour < end:
+	for window: Array in Soundscape.ACTIVITY_WINDOWS.get("A06", []):
+		if float(window[0]) <= hour and hour < float(window[1]):
 			return true
 	return false
-
 
 func _dwell(state: String, since: int) -> int:
 	if state == "travel":
@@ -42,15 +37,12 @@ func _state_result(minute: int, berries: float) -> Dictionary:
 	if _state == "travel":
 		return _result("travel", "move", 0.0)
 	if _state == "eat":
-		if minute == _state_since:
-			return _result("eat", "forage", min(max(berries, 0.0), 0.3))
 		return _result("eat", "", 0.0)
 	if _state == "call":
 		return _result("call", "", 0.0)
 	if _state == "rest":
 		return _result("rest", "", 0.0)
 	return _result(_state, "", 0.0)
-
 
 func step(minute: int, distance: float, approach: float, berries: float) -> Dictionary:
 	if not _is_active(minute):
@@ -72,9 +64,15 @@ func step(minute: int, distance: float, approach: float, berries: float) -> Dict
 		if distance <= 12.0:
 			_state = "alert"
 			return _result("alert", "", 0.0)
+		if _state != "travel":
+			_state_since = minute
 		_state = "travel"
-		_state_since = minute
 		return _result("travel", "move", 0.0)
+	if (_state == "alert" or _state == "flee") and minute - _last_flee < 12:
+		# 달아나 숨은 동물은 위험이 지나갔다고 바로 길을 떠나지 않는다. 그래야 뒤쫓아 가 다시 볼 수도 있다
+		_state = "rest"
+		_state_since = minute - HIDE_EARLY
+		return _result("rest", "", 0.0)
 	if _state == "nest" or _state == "alert" or _state == "flee":
 		_state = "travel"
 		_state_since = minute
@@ -89,5 +87,7 @@ func step(minute: int, distance: float, approach: float, berries: float) -> Dict
 		else:
 			_state = "travel"
 		_state_since = minute
+		if _state == "eat":
+			return _result("eat", "forage", min(max(berries, 0.0), 0.3))
 	return _state_result(minute, berries)
 

@@ -49,8 +49,12 @@ const CliffTalus := preload("res://render/cliff_talus_view.gd")
 var _talus_assets: Dictionary = {}
 
 var _relief_cache: PackedFloat32Array = _new_relief_cache()
+# 4m 꼭짓점 높이의 기억. 높이와 생물군계는 generate_world 안에서만 바뀌므로 거기서 지운다. 값이 같으려면 f64여야 한다.
+# 작업 스레드가 함께 쓰므로 크기를 다시 바꾸지 않고, 다른 변수에 담아 두지도 않는다(담으면 쓸 때 복사된다)
+var _vh: PackedFloat64Array = _new_height_cache()
 
 func generate_world(seed_value: int, step_m: float = 16.0) -> Dictionary:
+	_vh.fill(NAN)
 	_seed = seed_value
 	_terrain = Terrain.new()
 	_terrain.setup(seed_value)
@@ -69,6 +73,7 @@ func generate_world(seed_value: int, step_m: float = 16.0) -> Dictionary:
 	_landmarks = lm_gen.generate(_waterways, _biomes, seed_value)
 	if _landmarks.is_empty():
 		return {"ok": false}
+	_vh.fill(NAN)
 	_has_world = true
 	return {
 		"ok": true, "seed": _seed, "width": int(_waterways["size"]),
@@ -363,19 +368,22 @@ func update_water_params(minute: int, weather: Dictionary, wind_vec: Vector2 = V
 	var now_sec: float = time_sec if time_sec >= 0.0 else float(Time.get_ticks_msec()) / 1000.0
 	var wave_dt: float = clampf(now_sec - float(get_meta("wave_clock", now_sec)), 0.0, 0.5)
 	set_meta("wave_clock", now_sec)
-	var push: float = 0.5 + float(params.get("wind_strength", 0.25))
+	var wind: float = float(params.get("wind_strength", 0.25))
+	var push: float = (0.5 + wind) * clampf(wind / 0.25, 0.05, 1.0)  # 바람 없는 날은 거의 멈춘다
+	var materials: Dictionary = _water_view._materials
 	var sides: Array[String] = ["a", "b"]
 	for side: String in sides:
-		var offset: Vector2 = get_meta("wave_offset_" + side, Vector2.ZERO)
 		var dir_vec: Vector2 = params["wind_dir_" + side]
-		offset += dir_vec * float(params["wave_speed_" + side]) * push * wave_dt
-		set_meta("wave_offset_" + side, offset)
-		params["wave_offset_" + side] = offset
-		var materials: Dictionary = _water_view._materials
-		for mat_value: Variant in materials.values():
-			if mat_value is ShaderMaterial:
-				var shader_mat: ShaderMaterial = mat_value
-				shader_mat.set_shader_parameter("wave_offset_" + side, offset)
+		var step: Vector2 = dir_vec * float(params["wave_speed_" + side]) * push * wave_dt
+		# 조금씩 더해 쌓고 무늬 주기 20에서 접는다(셰이더가 쓰는 1배와 0.65배가 모두 정수 바퀴). 호수는 느리게
+		for slow: String in ["", "_lake"]:
+			var offset: Vector2 = get_meta("wave_offset_" + side + slow, Vector2.ZERO) + step * (0.45 if slow != "" else 1.0)
+			offset = Vector2(wrapf(offset.x, -10.0, 10.0), wrapf(offset.y, -10.0, 10.0))
+			set_meta("wave_offset_" + side + slow, offset)
+		params["wave_offset_" + side] = get_meta("wave_offset_" + side)
+		for kind: Variant in materials:
+			if materials[kind] is ShaderMaterial:
+				(materials[kind] as ShaderMaterial).set_shader_parameter("wave_offset_" + side, get_meta("wave_offset_" + side + ("_lake" if str(kind) == "LAKE" else "")))
 	var wet_res: Dictionary = terrain_rain_wetness(weather)
 	var wet: float = clampf(float(wet_res.get("wet", 0.0)), 0.0, 1.0) if bool(wet_res.get("ok", false)) else 0.0
 	params["terrain_wet"] = wet
@@ -427,6 +435,19 @@ func water_at(xz: Vector2, minute: int, weather: Dictionary = {}) -> Dictionary:
 	if not _has_world:
 		return {"kind": "DRY", "surface_y": 0.0, "depth": 0.0, "flow": Vector2.ZERO}
 	return Water.water_at(xz, minute, weather, _waterways)
+
+## 주인공이 밟는 물. 칸마다 한 값인 수심은 발밑과 1m 넘게 어긋나므로 습지와 바다는 보이는 땅에서 잰다.
+## 식물 배치는 옮겨지지 않게 water_at을 그대로 쓴다
+func wade_water_at(xz: Vector2, minute: int, weather: Dictionary = {}) -> Dictionary:
+	var found: Dictionary = water_at(xz, minute, weather)
+	if not String(found.get("kind", "")) in ["WETLAND", "OCEAN"]:
+		return found
+	var ground: float = height_at(xz)
+	var depth: float = float(found["surface_y"]) - ground
+	if depth <= 0.0:
+		return {"kind": "DRY", "surface_y": ground, "depth": 0.0, "flow": Vector2.ZERO}
+	found["depth"] = depth
+	return found
 
 func is_walkable(cell: Vector2i) -> bool:
 	if not _has_world:
@@ -557,22 +578,41 @@ static func _new_relief_cache() -> PackedFloat32Array:
 	out.fill(NAN)
 	return out
 
+static func _new_height_cache() -> PackedFloat64Array:
+	var out := PackedFloat64Array()
+	out.resize(513 * 513)
+	out.fill(NAN)
+	return out
+
+# 달릴 때 프레임마다 백 번 넘게 불린다. 4m 격자 512칸(LOD 0 칸 64m를 16으로 나눈 것), 꼭짓점 513개
 func _surface_at(xz: Vector2) -> float:
-	var quads: int = int(2048.0 / (TerrainMesh.CHUNK_SIZE / float(TerrainMesh.subdivs_for_lod(0))))
-	var step: float = 2048.0 / float(quads)
-	var gx: float = clampf((xz.x + 1024.0) / step, 0.0, float(quads))
-	var gz: float = clampf((xz.y + 1024.0) / step, 0.0, float(quads))
-	var ix: int = mini(floori(gx), quads - 1)
-	var iz: int = mini(floori(gz), quads - 1)
+	var gx: float = clampf((xz.x + 1024.0) / 4.0, 0.0, 512.0)
+	var gz: float = clampf((xz.y + 1024.0) / 4.0, 0.0, 512.0)
+	var ix: int = mini(int(gx), 511)
+	var iz: int = mini(int(gz), 511)
 	var fx: float = gx - float(ix)
 	var fz: float = gz - float(iz)
-	var b: float = _vertex(ix + 1, iz)
-	var c: float = _vertex(ix, iz + 1)
+	var at: int = iz * 513 + ix
+	var b: float = _vh[at + 1]
+	if is_nan(b):
+		b = _fill_height(at + 1)
+	var c: float = _vh[at + 513]
+	if is_nan(c):
+		c = _fill_height(at + 513)
 	if fx + fz <= 1.0:
-		var a: float = _vertex(ix, iz)
+		var a: float = _vh[at]
+		if is_nan(a):
+			a = _fill_height(at)
 		return a + (b - a) * fx + (c - a) * fz
-	var d: float = _vertex(ix + 1, iz + 1)
+	var d: float = _vh[at + 514]
+	if is_nan(d):
+		d = _fill_height(at + 514)
 	return d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fz)
+
+func _fill_height(at: int) -> float:
+	var h: float = _vertex(at % 513, at / 513)
+	_vh[at] = h
+	return h
 
 func _vertex(ix: int, iz: int) -> float:
 	# 잔기복은 자리만으로 정해지므로 저장한다(지형 높이와 생물군계는 매번 읽는다). 크기를 바꾸지 않아 작업 스레드가 함께 써도 된다

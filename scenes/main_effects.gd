@@ -6,6 +6,9 @@ const Grid = preload("res://core/grid.gd")
 
 
 func _setup_effects(host: Variant, seed_value: int) -> void:
+	if host.has_meta("step_particles"):  # 다시 세울 때 옛 걸음 입자를 치운다. 손잡이를 잃으면 계속 뿜는다
+		host.get_meta("step_particles").dispose()
+		host.remove_meta("step_particles")
 	if host.has_meta("sound"):
 		var old_sound: RefCounted = host.get_meta("sound") as RefCounted
 		if old_sound != null:
@@ -68,8 +71,13 @@ func _update_effects(host: Variant, delta: float) -> void:
 	var xz: Vector2 = Vector2(pos.x, pos.z)
 	var minute: int = int(host._sim.get_total_minutes())
 	log.advance(minute)
+	preload("res://scenes/main_rain_traces.gd").new().record(host)  # 발자국보다 먼저. 나중이면 막 찍힌 자국이 씻기고 젖은 땅의 자국이 마른 것이 된다
 	var tracking_minute: int = int(host.get_meta("tracking_minute", -1))
 	var first_minute_frame: bool = minute != tracking_minute
+	# 발자국은 한 프레임이 아니라 지난 1게임분의 이동으로 남긴다. 시각이 건너뛰면(불러오기) 모은 것을 버린다
+	var walked: Dictionary = host.get_meta("walked", {}) as Dictionary
+	if absi(minute - tracking_minute) > 1:
+		walked.clear()
 	if first_minute_frame:
 		host.set_meta("tracking_minute", minute)
 	host._sim.set("_player_pos", xz)  # 활성 갱신은 드문드문이어도 동물이 보는 내 자리는 매 프레임
@@ -83,6 +91,9 @@ func _update_effects(host: Variant, delta: float) -> void:
 	var targets: Array = host.get_meta("targets", []) as Array
 	targets.clear()
 	var pending_moves: Array = []
+	var wander: Object = host._sim.get_wander() as Object if host._sim.has_method("get_wander") else null
+	if wander != null and wander.has_method("set_world") and not wander.has_world() and host.has_method("get_world_builder") and host.get_world_builder() != null:
+		wander.set_world(Callable(host.get_world_builder(), "height_at"), preload("res://world/cover.gd").near.bind(host))
 	var animal_results: Array = host._sim.step_animals(delta) as Array
 	preload("res://ecology/wildlife_traces.gd").new().record(host, animal_results, minute, first_minute_frame)
 	var animals: Array = []
@@ -98,8 +109,14 @@ func _update_effects(host: Variant, delta: float) -> void:
 		var raw_delta: Variant = a.get("delta", null)
 		if raw_delta is Vector2:
 			move_delta = raw_delta as Vector2
-		if first_minute_frame and moved_distance > 0.0 and (species_id == "A02" or species_id == "A03" or species_id == "A09"):
-			pending_moves.append({"species_id": species_id, "position": a.get("position", Vector2.ZERO), "position_3d": position_3d, "heading": float(a.get("heading", 0.0)), "moved_distance": moved_distance, "delta": move_delta})
+		if (species_id == "A02" or species_id == "A03" or species_id == "A09") and not bool(a.get("wet", false)):
+			var walker: int = int(a.get("agent_id", 0))
+			var sum: Vector3 = walked.get(walker, Vector3.ZERO) as Vector3  # x, y는 이동 벡터 합, z는 걸은 거리 합
+			sum += Vector3(move_delta.x, move_delta.y, maxf(0.0, moved_distance))
+			if not first_minute_frame:  # 기록하는 프레임의 몫은 모은 것에 섞지 않는다
+				walked[walker] = sum
+			elif sum.z > 0.0:
+				pending_moves.append({"species_id": species_id, "position": a.get("position", Vector2.ZERO), "position_3d": position_3d, "heading": float(a.get("heading", 0.0)), "moved_distance": sum.z, "delta": Vector2(sum.x, sum.y)})
 		var agent_id: int = int(a.get("agent_id", 0))
 		if species_id == "A06" and agent_id > 0:
 			targets.append(a)
@@ -113,6 +130,9 @@ func _update_effects(host: Variant, delta: float) -> void:
 		var pending_distance: float = float(pending.get("moved_distance", 0.0))
 		var pending_delta: Vector2 = pending.get("delta", Vector2.ZERO) as Vector2
 		log.record("move", String(pending.get("species_id", "")), Grid.cell_id(Grid.world_to_cell(pending_position)), minute, pending_position_3d, pending_delta)
+	if first_minute_frame:
+		walked.clear()
+	host.set_meta("walked", walked)
 	host.set_meta("targets", targets)
 	var renderer: RefCounted = (host.get_meta("animal_renderer") if host.has_meta("animal_renderer") else null) as RefCounted
 	if renderer == null:
@@ -146,6 +166,9 @@ func _update_effects(host: Variant, delta: float) -> void:
 		totals_wait = 0.0
 	host.set_meta("live_totals_wait", totals_wait)
 	var state: Dictionary = {"minute_of_day": minute % 1440, "biome": biome, "water_distance_m": host._water_distance_m(xz, biome), "animals": animals, "species_counts": species_counts, "rain": rain, "wind_strength": wind_strength}
+	var in_cabin: bool = _in_cabin(host)
+	host.set_meta("in_cabin", in_cabin)
+	state["sheltered"] = in_cabin
 	sound.update(state, delta, pos)
 	var prev_foot: Vector2 = host.get_meta("foot_pos", xz) as Vector2
 	var prev_foot_3d: Vector3 = Vector3(prev_foot.x, pos.y, prev_foot.y)
@@ -156,27 +179,27 @@ func _update_effects(host: Variant, delta: float) -> void:
 	host.set_meta("foot_pos", xz)
 	host.set_meta("foot_pos_3d", pos)
 	var moved: float = prev_foot_3d.distance_to(pos)
+	# 땅에서 떨어져 오르내리는 중이면 걸음이 아니다(내려앉는 소리는 따로 난다)
+	var body: Variant = host.get("_player")
+	var airborne: bool = body is CharacterBody3D and not body.is_on_floor() and absf(body.velocity.y) > 0.5 and absf(pos.y - prev_foot_3d.y) > 0.5 * delta and body.get("swimming") != true
 	var stepped: bool = false
 	var walking: bool = false
-	if moved > 0.0001 and moved <= maxf(6.0, 12.0 * delta):
+	if moved > 0.0001 and moved <= maxf(6.0, 12.0 * delta) and not airborne:
 		walking = true
 		var surface: String = "dirt"
 		var is_water: bool = false
+		var deck: String = ""
 		if host._world.has_method("water_at"):
-			var water_value: Variant = host._world.water_at(xz, minute, weather)
+			# 걷는 것과 같은 수심으로 본다(습지의 마른 땅에서 첨벙거리지 않게)
+			var water_value: Variant = host._wade(xz, minute, weather) if host.has_method("_wade") else host._world.water_at(xz, minute, weather)
 			if water_value is Dictionary:
+				if host is Node:
+					deck = preload("res://scenes/main_deck.gd").surface(host, pos, water_value)
 				is_water = float((water_value as Dictionary).get("depth", 0.0)) > 0.05
-		var in_cabin: bool = false
-		var cabin_floor: StaticBody3D = host.get_node_or_null("SettlementRoot/LM_settlement/Foundation/CabinFloor") as StaticBody3D
-		if cabin_floor != null:
-			var foundation: Node3D = cabin_floor.get_parent() as Node3D
-			if foundation != null:
-				var cabin: Node3D = foundation.get_parent() as Node3D
-				if cabin != null:
-					var local: Vector3 = cabin.global_transform.affine_inverse() * host._player.global_position
-					in_cabin = absf(local.x) < 2.33 and absf(local.z) < 1.93
 		if in_cabin:
 			surface = "plank"
+		elif deck != "":
+			surface = deck
 		elif is_water:
 			surface = "water"
 		elif biome == "BEACH":
@@ -192,6 +215,7 @@ func _update_effects(host: Variant, delta: float) -> void:
 			var step_particles: Variant = host.get_meta("step_particles") if host.has_meta("step_particles") else null
 			if step_particles == null:
 				step_particles = preload("res://render/particles.gd").new()
+				step_particles.keep_visible = true
 				step_particles.setup(host, 24, 4000)
 				host.set_meta("step_particles", step_particles)
 			if step_particles is Object and step_particles.has_method("spawn"):
@@ -199,10 +223,47 @@ func _update_effects(host: Variant, delta: float) -> void:
 				if prev_handle >= 1 and step_particles.has_method("release"):
 					step_particles.release(prev_handle)
 				var particle_kind: String = "splash" if surface == "water" else "footstep"
-				var handle: int = int(step_particles.spawn(particle_kind, pos, 1.0))
+				var handle: int = -1 if particle_kind == "splash" and host.has_meta("water_fx") else int(step_particles.spawn(particle_kind, pos, 1.0))  # 물 첨벙임은 motion_wade가 낸다
 				host.set_meta("step_particle_handle", handle if handle >= 1 else -1)
 	if not stepped:
 		_tick_step_particle_stop(host, delta, walking)
+
+## 주인공이 오두막 벽 안에 있는가. 발소리, 빗소리, 비에 숙이기가 함께 쓴다
+func _in_cabin(host: Variant) -> bool:
+	var floor_body: Node = host.get_node_or_null("SettlementRoot/LM_settlement/Foundation/CabinFloor") as Node
+	if floor_body == null:
+		return false
+	var foundation: Node3D = floor_body.get_parent() as Node3D
+	var cabin: Node3D = foundation.get_parent() as Node3D if foundation != null else null
+	if cabin == null:
+		return false
+	var local: Vector3 = cabin.global_transform.affine_inverse() * (host._player as Node3D).global_position
+	return absf(local.x) < 2.33 and absf(local.z) < 1.93
+
+## 불러온 뒤: 옛 자리의 발자국 그림, 젖은 발자국, 발먼지, 물살을 치운다
+static func clear_steps(host: Variant) -> void:
+	host.remove_meta("player_tracks_last")
+	var tracks: Variant = host.get_meta("player_tracks_root") if host.has_meta("player_tracks_root") else null
+	if is_instance_valid(tracks) and tracks is Node:
+		for print_node: Node in (tracks as Node).get_children():
+			print_node.free()
+	var water_fx: Variant = host.get_meta("water_fx") if host.has_meta("water_fx") else null
+	if is_instance_valid(water_fx) and water_fx.get("prints") != null:
+		for i: int in water_fx.prints.instance_count:
+			water_fx.prints.set_instance_color(i, Color(0, 0, 0, 0))
+	if host.has_meta("step_particles"):
+		host.get_meta("step_particles").dispose()
+		host.remove_meta("step_particles")
+	host.set_meta("step_particle_handle", -1)
+	host.set_meta("step_stop_time", 0.0)
+	# 옛 강의 물살이 남아 밀지 않게. 헤엄을 되살린 뒤에 불린다
+	var body: Variant = host.get("_player")
+	if body is Node3D:
+		body.remove_meta("water_flow")
+		if body.get("swimming") == true:  # 저장 자리의 물살(motion_wade 와 같은 세기)
+			var here: Dictionary = host._wade(Vector2(body.position.x, body.position.z), host._current_minute(), host._sim.get_weather())
+			var flow: Vector2 = here.get("flow", Vector2.ZERO)
+			body.set_meta("water_flow", flow.normalized() * 0.3 if flow.length() > 0.01 else Vector2.ZERO)
 
 func _tick_step_particle_stop(host: Variant, delta: float, walking: bool) -> void:
 	var handle: int = int(host.get_meta("step_particle_handle", -1))

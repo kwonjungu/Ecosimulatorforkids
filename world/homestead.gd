@@ -27,7 +27,8 @@ const LandmarkProps := preload("res://world/landmark_props.gd")
 
 func _is_dry(world: RefCounted, xz: Vector2) -> bool:
 	var w: Dictionary = world.water_at(xz, 180, {"rain_mm_h": 25.0})
-	return String(w.get("kind", "")) == "DRY" and float(w.get("depth", 0.0)) <= 0.0
+	var ground: float = float(world.height_at(xz))
+	return is_finite(ground) and (String(w.get("kind", "")) == "DRY" or float(w["surface_y"]) <= ground)
 
 func _dh(world: RefCounted, xz: Vector2) -> Vector2:
 	var e: float = 0.5
@@ -377,6 +378,7 @@ func build(parent: Node3D, world: RefCounted, assets: Dictionary, seed_value: in
 		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		mmi.position = center
+		mmi.set_meta("solid_kind", kind)
 		var range_m: float = float(KIND_INFO[kind]["range"])
 		mmi.visibility_range_end = range_m
 		mmi.visibility_range_end_margin = range_m * 0.1

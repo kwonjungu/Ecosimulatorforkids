@@ -69,8 +69,9 @@ func update(host: Variant, delta: float = -1.0) -> Dictionary:
 	if not is_instance_valid(_root):
 		_spawn(host, player, world)
 	_update_materials()
-	_move_all(player, world, dt)
-	_flap()
+	if active:
+		_move_all(player, world, dt)
+		_flap()
 	return {"ok": true, "count": _nodes.size(), "alpha": _alpha, "active": active}
 
 func _clear() -> void:
@@ -185,9 +186,14 @@ func _move_all(player: Variant, world: Variant, dt: float) -> void:
 		var flat: Vector2 = Vector2(pos.x - ppos.x, pos.z - ppos.z)
 		var d: float = flat.length()
 		if d < 4.0:
-			var dir: Vector2 = flat / maxf(d, 0.001) if d > 0.001 else Vector2(1.0, 0.0)
+			var dir: Vector2 = flat / d if d > 0.001 else Vector2.RIGHT
 			pos.x = ppos.x + dir.x * 4.2
 			pos.z = ppos.z + dir.y * 4.2
+			node.position = _enforce_ring(pos, ppos, world)
+			_targets[i] = node.position + Vector3(dir.x, 0.0, dir.y) * 2.0
+			_target_time[i] = 0.0
+			node.rotation.y = atan2(dir.x, dir.y)
+			continue
 		elif d > 18.0:
 			var angle: float = _rng.randf_range(0.0, TAU)
 			var nd: float = _rng.randf_range(6.0, 14.0)

@@ -22,6 +22,10 @@ func build(parent: Node3D, world: RefCounted) -> Dictionary:
 	heights.resize(_GRID_N * _GRID_N)
 	var colors: PackedColorArray = PackedColorArray()
 	colors.resize(_GRID_N * _GRID_N)
+	var cover: PackedVector2Array = PackedVector2Array()  # 숲과 풀밭의 몫
+	cover.resize(_GRID_N * _GRID_N)
+	var dry: PackedVector2Array = PackedVector2Array()  # 뭍이면 1
+	dry.resize(_GRID_N * _GRID_N)
 	var max_height: float = -1000000000.0
 
 	for iz: int in range(_GRID_N):
@@ -40,6 +44,10 @@ func build(parent: Node3D, world: RefCounted) -> Dictionary:
 			var idx: int = iz * _GRID_N + ix
 			heights[idx] = y
 			colors[idx] = (_color_for(biome) if biome == "OCEAN" else _shade(_color_for(biome), ix, iz, base_y)).srgb_to_linear()
+			# 높은 곳일수록 풀이 성겨 바위색이 드러난다(_shade와 같은 높이)
+			var green: float = 1.0 - clampf((base_y - 40.0) / 50.0, 0.0, 1.0) * 0.6
+			cover[idx] = Vector2(green if biome == "LOWLAND_FOREST" else 0.0, green if biome in ["MEADOW", "FRESHWATER", "ESTUARY"] else (0.45 if biome == "RIDGE" else 0.0))
+			dry[idx] = Vector2(0.0 if biome == "OCEAN" else 1.0, 0.0)
 			if y > max_height:
 				max_height = y
 
@@ -97,6 +105,8 @@ func build(parent: Node3D, world: RefCounted) -> Dictionary:
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = cover
+	arrays[Mesh.ARRAY_TEX_UV2] = dry
 	arrays[Mesh.ARRAY_INDEX] = indices
 	var mesh: ArrayMesh = ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -179,6 +189,13 @@ func _shader_code() -> String:
 		+ "uniform vec2 cam_xz = vec2(1000000.0, 1000000.0);\n" \
 		+ "uniform float discard_radius_m : hint_range(0.0, 1000.0) = 240.0;\n" \
 		+ "varying vec2 world_xz;\n" \
+		+ "float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n" \
+		+ "float lumps(vec2 p) {\n" \
+		+ "\tvec2 i = floor(p);\n" \
+		+ "\tvec2 f = fract(p);\n" \
+		+ "\tf = f * f * (3.0 - 2.0 * f);\n" \
+		+ "\treturn mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);\n" \
+		+ "}\n" \
 		+ "void vertex() {\n" \
 		+ "\tworld_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;\n" \
 		+ "}\n" \
@@ -186,7 +203,20 @@ func _shader_code() -> String:
 		+ "\tif (length(world_xz - cam_xz) < discard_radius_m) {\n" \
 		+ "\t\tdiscard;\n" \
 		+ "\t}\n" \
-		+ "\tALBEDO = COLOR.rgb;\n" \
+		+ "\t// UV.x 숲, UV.y 풀밭의 몫. 나무 머리(8m)와 숲 덩어리(30m), 넓은 색 바뀜(110m)을 얼룩으로 만든다\n" \
+		+ "\tvec2 q = world_xz + 5.0 * vec2(lumps(world_xz * 0.06), lumps(world_xz.yx * 0.06 + 9.0));\n" \
+		+ "\tfloat px = max(length(dFdx(world_xz)), length(dFdy(world_xz)));\n" \
+		+ "\tfloat crown = mix(0.5, lumps(q * 0.125), 1.0 - smoothstep(4.0, 12.0, px));\n" \
+		+ "\tfloat stand = lumps(q * 0.033 + 17.0);\n" \
+		+ "\tfloat wide = lumps(world_xz * 0.009 + 5.0);\n" \
+		+ "\tfloat tone = crown * 0.5 + stand * 0.5;\n" \
+		+ "\tfloat bright = clamp(dot(COLOR.rgb, vec3(0.3, 0.59, 0.11)), 0.0, 1.0);\n" \
+		+ "\tvec3 wood = mix(vec3(0.032, 0.050, 0.020), vec3(0.120, 0.135, 0.045), smoothstep(0.22, 0.78, tone)) * (0.80 + 0.40 * wide) * clamp(bright / 0.075, 0.7, 1.4);\n" \
+		+ "\tvec3 field = mix(vec3(0.115, 0.140, 0.045), vec3(0.235, 0.190, 0.080), smoothstep(0.42, 0.72, wide * 0.55 + stand * 0.45)) * (0.72 + 0.56 * tone) * clamp(bright / 0.195, 0.7, 1.4);\n" \
+		+ "\tvec3 land = COLOR.rgb * (1.0 + (tone - 0.5) * 0.35 * UV2.x);\n" \
+		+ "\tland = mix(land, field, clamp(UV.y, 0.0, 1.0));\n" \
+		+ "\tland = mix(land, wood, clamp(UV.x, 0.0, 1.0));\n" \
+		+ "\tALBEDO = land;\n" \
 		+ "\tROUGHNESS = 0.95;\n" \
 		+ "\tSPECULAR = 0.0;\n" \
 		+ "}\n"

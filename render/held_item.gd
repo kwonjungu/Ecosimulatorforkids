@@ -116,11 +116,11 @@ func _build_fiber(root_node: Node3D) -> void:
 
 func _build_berry(root_node: Node3D) -> void:
 	var berry_mat: StandardMaterial3D = _make_material(Color(0.62, 0.16, 0.34))
-	root_node.add_child(_instance("Berry0", _sphere_mesh(Vector3(0.0, 0.050, 0.0), Vector3(0.048, 0.048, 0.048), Vector3.ZERO, 4, 8, 0.0), berry_mat))
-	root_node.add_child(_instance("Berry1", _sphere_mesh(Vector3(-0.050, 0.010, 0.015), Vector3(0.042, 0.042, 0.042), Vector3.ZERO, 4, 8, 0.0), berry_mat))
-	root_node.add_child(_instance("Berry2", _sphere_mesh(Vector3(0.052, 0.005, -0.010), Vector3(0.044, 0.044, 0.044), Vector3.ZERO, 4, 8, 0.0), berry_mat))
-	root_node.add_child(_instance("Berry3", _sphere_mesh(Vector3(-0.018, -0.045, 0.030), Vector3(0.040, 0.040, 0.040), Vector3.ZERO, 4, 8, 0.0), berry_mat))
-	root_node.add_child(_instance("Berry4", _sphere_mesh(Vector3(0.025, -0.040, -0.032), Vector3(0.041, 0.041, 0.041), Vector3.ZERO, 4, 8, 0.0), berry_mat))
+	# 지름 3cm 안팎 열매 다섯 알이 손바닥에 한 줌
+	var at: Array[Vector3] = [Vector3(0.0, 0.016, 0.0), Vector3(-0.022, 0.004, 0.006), Vector3(0.022, 0.002, -0.005), Vector3(-0.006, -0.012, 0.018), Vector3(0.010, -0.011, -0.017)]
+	for i: int in at.size():
+		var r: float = 0.016 - 0.001 * float(i % 3)
+		root_node.add_child(_instance("Berry%d" % i, _sphere_mesh(at[i], Vector3(r, r, r), Vector3.ZERO, 4, 8, 0.0), berry_mat))
 
 func _build_branch(root_node: Node3D) -> void:
 	var branch_mat: StandardMaterial3D = _make_material(Color(0.42, 0.28, 0.16))

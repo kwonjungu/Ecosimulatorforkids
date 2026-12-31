@@ -18,7 +18,7 @@ var _buckets: Dictionary = {}
 ## 게임에서는 true(main_scatter가 켠다): 첫 호출 뒤에는 새 청크의 place와 묶기를 작업 스레드에서 하고,
 ## 노드를 만들고 지우는 일은 한 프레임에 FRAME_MS까지만 한다. false면 한 번에 다 한다.
 var threaded: bool = false
-const FRAME_MS: float = 2.0
+const FRAME_MS: float = 1.0
 const HEADING_BIAS_M: float = 48.0
 var _stamp: int = 0
 var _valid_of: Dictionary = {}
@@ -28,9 +28,15 @@ var _want: Dictionary = {}
 var _todo: Array = []
 var _sweep: Array = []
 var _dead: Array = []
-var _refresh_keys: Array = []
-var _refresh_next: int = 0
+## 걸은 거리(2m 눈금) -> 그때 다시 볼 묶음. 먼 묶음은 그림자와 LOD 경계까지 남은 만큼 걷기 전에는 바뀔 수 없어 보지 않는다
+var _due: Dictionary = {}
+var _due_step: int = 0
+var _walked: float = 0.0
+var _walked_from: Vector2 = Vector2.INF
+var _check: Array = []
 var _task: int = -1
+# 작업이 월드의 마지막 손잡이가 되면, 끝난 작업을 지우는 엔진이 자물쇠를 쥔 채 월드를 지우고 월드는 그 자물쇠를 기다려 영원히 멈춘다(끌 때 멈춤). 그래서 여기서도 쥔다
+var _task_world: RefCounted = null
 var _box: Dictionary = {}
 var _heading: Vector2 = Vector2.ZERO
 var _last_pos: Vector2 = Vector2.INF
@@ -45,7 +51,7 @@ func _scatter_inst() -> RefCounted:
 	if _scatter == null:
 		_scatter = Scatter.new()
 	return _scatter
-func _key_str(unit_kind: int, unit: Vector2i, kind: String, variant: int) -> String:
+static func _key_str(unit_kind: int, unit: Vector2i, kind: String, variant: int) -> String:
 	return str(unit_kind) + "|" + str(unit.x) + "," + str(unit.y) + "|" + kind + "|" + str(variant)
 func _unit_str(unit_kind: int, unit: Vector2i) -> String:
 	return str(unit_kind) + "|" + str(unit.x) + "," + str(unit.y)
@@ -284,8 +290,11 @@ func _build_group(parent: Node3D, g: Dictionary, player_xz: Vector2, assets: Dic
 	if g.has("old"):
 		_free_group(g["old"])
 		g.erase("old")
+	if threaded:
+		_refresh_one(g, player_xz, assets)
+		_plan_check(_key_str(int(g["unit_kind"]), g["unit"], String(g["kind"]), int(g["variant"])), g, player_xz)
 
-func _buffer_of(items: Array, center: Vector2) -> PackedFloat32Array:
+static func _buffer_of(items: Array, center: Vector2) -> PackedFloat32Array:
 	var base: Vector3 = Vector3(center.x, 0.0, center.y)
 	var buffer: PackedFloat32Array = PackedFloat32Array()
 	buffer.resize(items.size() * 16)
@@ -382,7 +391,7 @@ func _bucket_chunk(chunk: Vector2i, assets: Dictionary) -> Dictionary:
 	_buckets[chunk] = {"data": data, "groups": groups}
 	return groups
 
-func _group_data(data: Dictionary, valid: Dictionary, stamp: int, with_buffer: bool) -> Dictionary:
+static func _group_data(data: Dictionary, valid: Dictionary, stamp: int, with_buffer: bool) -> Dictionary:
 	var groups: Dictionary = {}
 	for kind in (data as Dictionary).keys():
 		var kind_s: String = String(kind)
@@ -470,6 +479,7 @@ func _valid_table(assets: Dictionary) -> Dictionary:
 
 func _adopt(player_xz: Vector2) -> void:
 	_last_pos = player_xz
+	_walked_from = player_xz
 	_sweep_at = player_xz
 	_want.clear()
 	_chunk_keys.clear()
@@ -480,6 +490,16 @@ func _adopt(player_xz: Vector2) -> void:
 			if _groups.has(key):
 				keys[key] = true
 		_chunk_keys[chunk] = keys
+
+## _lod_for의 경계(16, 24, 60m)와 그림자 경계(40m) 가운데 가장 가까운 것까지 걸어야 이 묶음이 바뀐다
+func _plan_check(key: String, g: Dictionary, player_xz: Vector2) -> void:
+	var dist: float = (g["center"] as Vector2).distance_to(player_xz)
+	var room: float = minf(minf(absf(dist - 16.0), absf(dist - 24.0)), minf(absf(dist - 40.0), absf(dist - 60.0)))
+	var step: int = maxi(floori((_walked + room) / 2.0), _due_step + 1)
+	g["due"] = step
+	if not _due.has(step):
+		_due[step] = []
+	(_due[step] as Array).append(key)
 
 ## 가까운 것과 가는 쪽이 작은 값
 func _urgency(point: Vector2, player_xz: Vector2) -> float:
@@ -537,10 +557,15 @@ func _update_threaded(parent: Node3D, world: RefCounted, player_xz: Vector2, ass
 		seen.merge(_cache)
 		_sweep = _sorted_chunks(seen.keys(), player_xz)
 	_poll(world, assets, seed_value)
-	if _refresh_next >= _refresh_keys.size() and _refresh_at.distance_to(player_xz) >= 2.0:
-		_refresh_at = player_xz
-		_refresh_keys = _groups.keys()
-		_refresh_next = 0
+	_walked += player_xz.distance_to(_walked_from)
+	_walked_from = player_xz
+	if floori(_walked / 2.0) > _due_step:
+		_due_step = floori(_walked / 2.0)
+		for step: int in _due.keys():
+			if step <= _due_step:
+				for key: String in _due[step]:
+					_check.append([key, step])
+				_due.erase(step)
 	var worked: bool = false
 	while not worked or Time.get_ticks_usec() - start < limit:
 		if not _dead.is_empty():
@@ -548,18 +573,20 @@ func _update_threaded(parent: Node3D, world: RefCounted, player_xz: Vector2, ass
 			if gone.has("old"):
 				_free_group(gone["old"])
 			_free_group(gone)
-		elif not _sweep.is_empty():
+		# 칸 훑기는 1ms 넘게도 걸려 예산 끝에서 시작하지 않는다(일이 처음이면 늘 한다)
+		elif not _sweep.is_empty() and (not worked or Time.get_ticks_usec() - start < limit / 2):
 			_sweep_chunk(_sweep.pop_front(), _sweep_at)
 		elif not _pending.is_empty() and budget_ms > 0.0:
 			var key: String = _pending.pop_front()
 			var g: Variant = _groups.get(key, null)
 			if g != null and not g.get("built", false):
 				_build_group(parent, g, player_xz, assets)
-		elif _refresh_next < _refresh_keys.size():
-			var old: Variant = _groups.get(_refresh_keys[_refresh_next], null)
-			_refresh_next += 1
-			if old != null:
+		elif not _check.is_empty():
+			var item: Array = _check.pop_back()
+			var old: Variant = _groups.get(item[0], null)
+			if old != null and old.get("built", false) and int(old.get("due", -1)) == int(item[1]):
 				_refresh_one(old, player_xz, assets)
+				_plan_check(item[0], old, player_xz)
 		else:
 			break
 		worked = true
@@ -587,11 +614,12 @@ func _poll(world: RefCounted, assets: Dictionary, seed_value: int) -> void:
 		_stamp += 1
 		_box = {"chunk": next}
 		var work: Callable = _work.bind(_box, _scatter_inst(), world, next, assets, seed_value, _last_keep_out.duplicate(), _valid_table(assets), _stamp)
+		_task_world = world
 		_task = WorkerThreadPool.add_task(work)
 		return
 
 ## 작업 스레드: 노드와 이 객체의 상태는 건드리지 않고 box에만 쓴다
-func _work(box: Dictionary, scatter: RefCounted, world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: int, keep_out: Array, valid: Dictionary, stamp: int) -> void:
+static func _work(box: Dictionary, scatter: RefCounted, world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: int, keep_out: Array, valid: Dictionary, stamp: int) -> void:
 	var placed: Variant = scatter.place(world, chunk, assets, seed_value, keep_out)
 	var data: Dictionary = placed if placed is Dictionary else {}
 	box["data"] = data

@@ -64,6 +64,10 @@ func page(state: Dictionary, entries: Dictionary) -> Dictionary:
 			result["sentence"] = String(result["sentence"]) + "\n" + String(stored_line)
 	return result
 
+## 화면 글은 첫 줄과 이번에 읽은 자국만. 지난 기록은 공책에 있다
+static func short_line(s: String) -> String:
+	return s if not s.contains("\n") else s.get_slice("\n", 0) + " " + s.get_slice("\n", s.get_slice_count("\n") - 1)
+
 func _sentence_for(p: int, count: int) -> String:
 	if p == 2:
 		return "자국을 %d개 살폈다." % count

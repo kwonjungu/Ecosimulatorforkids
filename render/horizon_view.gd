@@ -313,6 +313,10 @@ func update(cam_pos: Vector3, minute: float, weather: Dictionary, sky_blend: Dic
 	_island_material.albedo_color = Color(0.68, 0.74, 0.80).lerp(fog["color"] as Color, 0.45)
 	if _birds != null and is_instance_valid(_birds) and _birds.has_method("set_minute"):
 		_birds.call("set_minute", minute)
+		var host: Node = _root.get_parent()
+		var world: Variant = host.get("_world") if host != null else null
+		if world != null and world.has_method("height_at"):
+			_birds.call("to_coast", cam_pos, Callable(world, "height_at"))
 	return {"ok": true, "tide_y": tide_y, "skirt_height": skirt_h, "horizon_color": fog["color"]}
 
 func get_root() -> Node3D:

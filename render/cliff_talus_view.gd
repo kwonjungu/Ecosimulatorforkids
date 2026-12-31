@@ -62,7 +62,7 @@ func build_chunk(parent: Node3D, coord: Vector2i, waterways: Dictionary, biomes:
 					var key := Vector2i(0 if kind == "scree" else 1, rng.randi_range(0, variants.size() - 1))
 					if not groups.has(key):
 						groups[key] = []
-					(groups[key] as Array).append(Transform3D(basis, Vector3(at.x - origin.x, ground, at.y - origin.y)))
+					(groups[key] as Array).append(Transform3D(basis, Vector3(at.x - origin.x, minf(TerrainMesh.surface_height(waterways, biomes, at), heights[j * n + i]), at.y - origin.y)))
 					counts[kind] += 1
 	if not groups.is_empty():
 		var root := Node3D.new()

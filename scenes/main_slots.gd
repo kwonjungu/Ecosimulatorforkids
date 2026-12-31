@@ -19,6 +19,9 @@ func save_game(host: Variant, slot: String = "quick") -> Dictionary:
 		pack_result["hint_memory"] = preload("res://play/hint_memory.gd").new().capture(host)
 		if host.has_meta("camera_zoom_distance"):
 			pack_result["camera_zoom"] = float(host.get_meta("camera_zoom_distance"))
+		if host is Node:
+			pack_result["stumps"] = preload("res://render/stumps.gd").pack(host)
+		pack_result["swim"] = host._player.swim_state() if host._player.has_method("swim_state") else {}
 		if host.has_meta("case_book"):
 			var book_value: Variant = host.get_meta("case_book")
 			if book_value is RefCounted and (book_value as RefCounted).has_method("get_state"):
@@ -36,6 +39,7 @@ func save_game(host: Variant, slot: String = "quick") -> Dictionary:
 				if notes_value is Array:
 					notes_value = (notes_value as Array).duplicate(true)
 				pack_result["notebook"] = {"trace_notes": notes_value, "trace_note": note_value}
+				pack_result["kill_reads"] = (notebook_obj.get_meta("kill_reads", []) as Array).duplicate(true)
 		if not bool(pack_result.get("ok", false)):
 			result = {"ok": false, "code": "PACK_FAILED"}
 		else:
@@ -141,11 +145,22 @@ func load_game(host: Variant, slot: String = "quick") -> Dictionary:
 				host._player.position = pos
 				host._player.velocity = Vector3.ZERO
 				host._player.set_camera_angles(host._yaw, host._pitch)
+				if host._player.has_method("restore_swim"):
+					var saved: Dictionary = read_result.get("state")
+					host._player.restore_swim(saved.get("swim"))
+					if not saved.has("swim"):
+						preload("res://scenes/main_water_edge.gd").resume(host, host._current_minute(), host._sim.get_weather())
 				host.set_meta("marks", [])
 				host.set_meta("actors", [])
 				host.set_meta("targets", [])
 				host.set_meta("tracking_minute", -1)
+				host.set_meta("walked", {}); preload("res://scenes/main_effects.gd").clear_steps(host)  # 옛 발자국, 발먼지도 치운다. 앞 플레이의 걸음이 불러온 섬의 첫 발자국에 섞이지 않게
 				host.set_meta("hint_pages", [])
+				# 펼친 공책은 불러오기 전의 기록을 보이므로 덮는다. 다시 펴면 불러온 기록이 나온다
+				var open_book: Variant = host.get_meta("notebook_panel") if host.has_meta("notebook_panel") else null
+				if is_instance_valid(open_book) and open_book is Control and (open_book as Control).visible:
+					(open_book as Control).visible = false
+					host._panels["journal"] = false
 				var final_book: RefCounted = temp_book
 				if host.has_meta("case_book"):
 					var existing_value: Variant = host.get_meta("case_book")
@@ -177,6 +192,7 @@ func load_game(host: Variant, slot: String = "quick") -> Dictionary:
 				if notebook_obj == null:
 					notebook_obj = preload("res://play/notebook.gd").new()
 					host.set_meta("notebook", notebook_obj)
+				preload("res://play/kill_sites.gd").restore(notebook_obj, (read_result.get("state") as Dictionary).get("kill_reads"))
 				if has_saved_notes:
 					notebook_obj.set_meta("trace_notes", saved_notes.duplicate(true))
 					notebook_obj.set_meta("trace_note", saved_note)
@@ -189,14 +205,28 @@ func load_game(host: Variant, slot: String = "quick") -> Dictionary:
 				host.set_meta("log", host._sim.get_trace_log())
 				if host.has_meta("trace_elapsed"):
 					host.set_meta("trace_elapsed", 0.5)
+				preload("res://scenes/main_actions.gd").stop_approach(host)  # 불러오기 전의 자국으로 걸어가지 않게
 				if host.has_meta("player_action"):
 					var action_value: Variant = host.get_meta("player_action")
 					if action_value is Object and is_instance_valid(action_value as Object) and (action_value as Object).has_method("cancel"):
 						(action_value as Object).call("cancel")
 				host.set_meta("action_view", {"active": false, "kind": "", "phase": 0.0, "contact": false, "target": Vector3.ZERO, "payload": {}, "cancelled": false})
-				for stale_key: String in ["action_result", "player_inspect", "field_sight_recorded", "field_sight_seconds", "watch_seconds", "rain_trace_minute", "prompt_look"]:
+				for stale_key: String in ["action_result", "player_inspect", "field_sight_recorded", "field_sight_seconds", "watch_seconds", "rain_trace_minute", "foot_pos", "foot_pos_3d", "prompt_look", "wildlife_traces"]:  # 발자리를 남기면 불러온 첫 프레임에 헛발소리가 난다
 					if host.has_meta(stale_key):
 						host.remove_meta(stale_key)
+				var stumps: Node = host.get_node_or_null("Stumps") if host is Node else null
+				if stumps != null:
+					stumps.free()
+				if host is Node3D:  # 그루터기는 저장의 것으로 다시 세운다. 옛 저장에는 없다
+					preload("res://render/stumps.gd").restore(host, state_dict.get("stumps"))
+				# 포식 흔적의 기준값을 불러온 장부에 맞춘다. 안 그러면 지난 죽음이 지금 것으로 한꺼번에 남거나, 새 죽음이 안 남는다
+				var eco: Variant = host._sim.get_ecosystem() if host._sim.has_method("get_ecosystem") else null
+				if eco != null and eco.has_method("get_ledger"):
+					var deaths: Dictionary = {}
+					var ledger: Dictionary = eco.get_ledger()
+					for sid: Variant in ledger:
+						deaths[sid] = int((ledger[sid] as Dictionary).get("predation_deaths", 0))
+					host.set_meta("wildlife_predation_deaths", deaths)
 				if state_dict.get("camera_zoom") is float:
 					host.set_meta("camera_zoom_distance", clampf(float(state_dict["camera_zoom"]), 2.5, 8.0))
 				host.set_meta("hint_walk_seconds", 0.0)

@@ -50,7 +50,7 @@ func tick(delta: float, wants_move: bool = false) -> Dictionary:
 			"cancelled": _cancelled,
 		}
 	var d: float = delta if is_finite(delta) and delta >= 0.0 else 0.0
-	if not _contact_done:
+	if not _contact_done or _kind == "inspect":  # 살피기는 다 읽은 뒤에도 움직이면 바로 일어선다
 		if wants_move:
 			_move_hold += d
 			if _move_hold > 0.15:

@@ -8,8 +8,24 @@ const Silhouette := preload("res://render/island_silhouette.gd")
 const MotionFish := preload("res://scenes/motion_fish.gd")
 
 const FlatLitter := preload("res://render/flat_litter.gd")
+const ChimneySmoke := preload("res://render/chimney_smoke.gd")
+const ShoreGulls := preload("res://render/shore_gulls.gd")
 
 static func update(host: Node3D, player_pos: Vector3, delta: float) -> void:
+	var player_speed: float = 0.0
+	var player_value: Variant = host.get("_player")
+	if player_value is Object:
+		var velocity_value: Variant = (player_value as Object).get("velocity")
+		if velocity_value is Vector3:
+			var velocity: Vector3 = velocity_value as Vector3
+			player_speed = Vector2(velocity.x, velocity.z).length()
+	ShoreGulls.update(host, player_pos, player_speed, delta)
+	if host.has_meta("wind_now"):
+		var smoke_timer: float = float(host.get_meta("smoke_wind_timer", 0.0)) + delta
+		if smoke_timer >= 0.25 - 0.000001:
+			smoke_timer = 0.0
+			ChimneySmoke.update(host, _wind_of(host.get_meta("wind_now")))
+		host.set_meta("smoke_wind_timer", smoke_timer)
 	var world: Variant = host.get("_world")
 	if not (world is Object) or not world.has_method("height_at") or not world.has_method("biome_at"):
 		return
@@ -47,3 +63,25 @@ static func _update_fish(host: Node3D, world: Object, player_xz: Vector2, delta:
 			return
 		host.set_meta("motion_fish", fish)
 	fish.tick(delta, player_xz, int(sim.get_total_minutes()), sim.get_weather())
+
+
+static func _wind_of(value: Variant) -> Vector2:
+	if not (value is Dictionary):
+		return Vector2.ZERO
+	var wind: Dictionary = value as Dictionary
+	var dir_value: Variant = wind.get("dir", null)
+	if not (dir_value is Vector2):
+		return Vector2.ZERO
+	var raw_dir: Vector2 = dir_value as Vector2
+	var dir_len: float = raw_dir.length()
+	if not raw_dir.is_finite() or dir_len <= 0.0001:
+		return Vector2.ZERO
+	var strength: float = 0.0
+	var strength_value: Variant = wind.get("strength", null)
+	if (typeof(strength_value) == TYPE_INT or typeof(strength_value) == TYPE_FLOAT) and is_finite(float(strength_value)):
+		strength = clampf(float(strength_value), 0.0, 1.5)
+	else:
+		var speed_value: Variant = wind.get("speed_mps", null)
+		if (typeof(speed_value) == TYPE_INT or typeof(speed_value) == TYPE_FLOAT) and is_finite(float(speed_value)):
+			strength = clampf(float(speed_value) / 10.0, 0.0, 1.5)
+	return raw_dir / dir_len * strength
