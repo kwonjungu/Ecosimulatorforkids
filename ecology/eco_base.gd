@@ -433,28 +433,46 @@ const _SNAP_I := ["rn", "tot", "out", "led", "moved", "mv_from", "mv_to", "mv_am
 const _SNAP_N := ["width", "height", "seed", "tick_index", "total_minutes", "phase", "cursor", "mig_sp", "mig_stage", "p_minutes", "p_rain", "p_evap"]
 
 func get_snapshot() -> Dictionary:
+	return snapshot_finish(snapshot_take())
+
+# 이 순간의 값을 packed 배열째 떠 둔다(복사는 누가 고칠 때만 난다). Array 로 푸는 수 ms 는 snapshot_finish 가
+# 아무 스레드에서나 한다. 자동 저장이 화면을 멈추지 않으려고 둘로 나눴다
+func snapshot_take() -> Dictionary:
+	var raw := {"np": _np, "na": _na, "total": _total, "biome_ids": _biome_ids.duplicate(), "flooded": _flooded.duplicate(), "plant_ids": _plant_ids.duplicate(), "animal_ids": _animal_ids.duplicate(),
+		"plants_data": _plants_by_id.duplicate(true), "animals_data": _animals_by_id.duplicate(true), "bio": _bio.duplicate(), "fruit": _fruit.duplicate(), "cd": _cd.duplicate(), "cnt": _cnt.duplicate()}
+	for key in _SNAP_F + _SNAP_I:
+		raw[key] = get("_" + key).duplicate()
+	raw["cache"] = _cache.duplicate()
+	for key in _SNAP_N:
+		raw[key] = get("_" + key)
+	raw["kills"] = _kills.duplicate()
+	return raw
+
+static func snapshot_finish(raw: Dictionary) -> Dictionary:
 	var pb := {}
 	var pf := {}
 	var pc := {}
 	var ac := {}
-	for p in _np:
-		var a: int = p * _total
-		pb[_plant_ids[p]] = Array(_bio.slice(a, a + _total))
-		pf[_plant_ids[p]] = Array(_fruit.slice(a, a + _total))
-		pc[_plant_ids[p]] = Array(_cd.slice(a, a + _total))
-	for s in _na:
-		ac[_animal_ids[s]] = Array(_cnt.slice(s * _total, (s + 1) * _total))
-	var out := {"biome_ids": Array(_biome_ids), "flooded": Array(_flooded), "plant_ids": _plant_ids.duplicate(), "animal_ids": _animal_ids.duplicate(),
-		"plants_data": _plants_by_id.duplicate(true), "animals_data": _animals_by_id.duplicate(true), "p_bio": pb, "p_fruit": pf, "p_cd": pc, "a_cnt": ac}
+	var total: int = raw["total"]
+	for p in int(raw["np"]):
+		var a: int = p * total
+		var id: String = raw["plant_ids"][p]
+		pb[id] = Array(raw["bio"].slice(a, a + total))
+		pf[id] = Array(raw["fruit"].slice(a, a + total))
+		pc[id] = Array(raw["cd"].slice(a, a + total))
+	for s in int(raw["na"]):
+		ac[raw["animal_ids"][s]] = Array(raw["cnt"].slice(s * total, (s + 1) * total))
+	var out := {"biome_ids": Array(raw["biome_ids"]), "flooded": Array(raw["flooded"]), "plant_ids": raw["plant_ids"], "animal_ids": raw["animal_ids"],
+		"plants_data": raw["plants_data"], "animals_data": raw["animals_data"], "p_bio": pb, "p_fruit": pf, "p_cd": pc, "a_cnt": ac}
 	for key in _SNAP_F:
-		out[key] = Array(get("_" + key) as PackedFloat32Array)
-	out["cache"] = Array(_cache)
+		out[key] = Array(raw[key] as PackedFloat32Array)
+	out["cache"] = Array(raw["cache"])
 	for key in _SNAP_I:
-		out[key] = Array(get("_" + key) as PackedInt32Array)
+		out[key] = Array(raw[key] as PackedInt32Array)
 	for key in _SNAP_N:
-		out[key] = get("_" + key)
-	if not _kills.is_empty():
-		out["kills"] = Array(_kills)
+		out[key] = raw[key]
+	if not raw["kills"].is_empty():
+		out["kills"] = Array(raw["kills"])
 	return out
 
 func restore(snapshot: Dictionary) -> bool:
@@ -807,6 +825,11 @@ func restore(snapshot: Dictionary) -> bool:
 		else:
 			if cursor < 0 or cursor > land_count or mig_sp != 0 or mig_stage != 0:
 				return false
+	var kills_raw: Variant = snapshot.get("kills")  # 아래에서 값을 바꾸기 전에 본다
+	if kills_raw is Array:
+		for value: Variant in kills_raw:
+			if not (value is int or value is float) or not is_finite(float(value)):
+				return false
 	for k in _SNAP_N:
 		set("_" + k, float(snapshot[k]) if k == "p_rain" or k == "p_evap" else int(snapshot[k]))
 	_total = tot
@@ -837,7 +860,6 @@ func restore(snapshot: Dictionary) -> bool:
 	# "kills" 는 틱 도중의 저장에만 있다. 옛 저장에는 없고, 끝난 틱의 사냥은 다시 넘기지 않는다
 	_kills = PackedInt32Array()
 	_kills_done = PackedInt32Array()
-	var kills_raw: Variant = snapshot.get("kills")
 	if kills_raw is Array or kills_raw is PackedInt32Array:
 		for i in range(0, kills_raw.size() - 2, 3):
 			var victim: int = int(kills_raw[i])

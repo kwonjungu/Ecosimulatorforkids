@@ -35,6 +35,14 @@ var _states: Dictionary = {}
 ## 물 칸마다 네 모서리의 물낯. 마리마다 프레임마다 다시 재면 한 장에 3ms가 넘는다. 시각(분), 날씨, 세계가 바뀌면 비운다
 var _cells: Dictionary = {}
 var _cells_for: Array = []
+## 이번 프레임에 둘레를 뒤졌는가. 뒤지기는 한 프레임에 한 마리만 하고, 나머지는 앉은 채 다음 프레임에 한다
+var _looked: bool = false
+## 목주머니: 평소에는 접혀 살빛이고, 그 개구리 울음소리가 날 때만 부풀어 제 색(파랑)이 난다
+const FOLDED := 0.45           # throat 뼈의 접힌 크기
+const CALL_S := 0.85           # 울음 한 번(synth 의 A07: 0.27초마다 0.14초짜리 음 세 번)
+const HEAR_M := 1.0            # 소리 난 자리와 개구리의 거리
+static var _pale: Dictionary = {}   # 원래 재질 id -> 접었을 때의 재질
+var _calls: Array = []         # 이번 프레임의 개구리 울음 [[번호, 자리]]
 
 
 func tick(animal_views: Dictionary, species_by_key: Dictionary, world: Variant, minute: int, weather: Dictionary, delta: float) -> Dictionary:
@@ -52,6 +60,8 @@ func tick(animal_views: Dictionary, species_by_key: Dictionary, world: Variant, 
 	if now != _cells_for:
 		_cells.clear()
 		_cells_for = now
+	_looked = false
+	_calls = _listen(animal_views)
 	var seen: Dictionary = {}
 	var hopping: int = 0
 	for key_v in animal_views.keys():
@@ -70,11 +80,17 @@ func tick(animal_views: Dictionary, species_by_key: Dictionary, world: Variant, 
 			s = {"id": node.get_instance_id(), "at": goal, "t": -1.0, "rest": 0.0}
 		var high: float = BODY_H * node.scale.y
 		# 갈 곳 가까이에 잎, 물풀, 돌이 있으면 거기를 먼저 고른다(갈 곳이 30cm 넘게 옮겨졌을 때만 다시 찾는다)
+		var wait: bool = false
 		if float(s["t"]) < 0.0 and goal.distance_to(s.get("perch_from", Vector2.INF)) > 0.3:
-			s["perch_from"] = goal
-			s["perch"] = _perch(world, node.get_parent(), goal, minute, weather)
+			if _looked:
+				wait = true
+			else:
+				s["perch_from"] = goal
+				s["perch"] = _perch(world, node.get_parent(), goal, minute, weather)
 		var perch: Dictionary = s.get("perch", {})
-		if not perch.is_empty():
+		if wait:
+			goal = s["at"]  # 어디로 뛸지 모르는 채 뛰지 않는다. 앉은 잎의 높이(perch)는 그대로 둔다
+		elif not perch.is_empty():
 			goal = perch["at"]
 		var floating: bool = world.has_method("get_world_data") and _depth(world, s["at"], minute, weather) > high * 0.5
 		var step: Dictionary = _swim(s, goal, delta) if bool(s.get("swim", false)) or (floating and float(s["t"]) < 0.0) else _advance(s, goal, delta)
@@ -89,6 +105,7 @@ func tick(animal_views: Dictionary, species_by_key: Dictionary, world: Variant, 
 			var up: Vector3 = node.basis.y.normalized()
 			node.basis = Basis(Quaternion(Vector3.UP, up)) * Basis(Vector3.UP, -PI / 2.0 - (s["dir"] as Vector2).angle())
 		_play(node, s, step, delta)
+		_throat(node, s, Vector2(node.position.x, node.position.z), delta)
 		if bool(step["landed"]) and _is_wet(world, at, minute, weather):
 			_splash(node, base)
 		if float(s["t"]) >= 0.0:
@@ -99,6 +116,92 @@ func tick(animal_views: Dictionary, species_by_key: Dictionary, world: Variant, 
 		if not seen.has(old_key):
 			_states.erase(old_key)
 	return {"ok": true, "adjusted": seen.size(), "hopping": hopping}
+
+
+## 지금 울리는 개구리 소리들. 소리는 host(views 의 부모)의 "sound" 메타가 낸다
+func _listen(views: Dictionary) -> Array:
+	var out: Array = []
+	for v: Variant in views.values():
+		if not (v is Node) or not is_instance_valid(v):
+			continue
+		var host: Node = (v as Node).get_parent()
+		if host == null or not host.has_meta("sound"):
+			return out
+		var sound: Variant = host.get_meta("sound")
+		var players: Variant = sound.get("_voice_players") if sound is Object else null
+		if not (players is Array):
+			return out
+		for i in (players as Array).size():
+			if int(sound.get("_voice_active")[i]) == 1 and str(sound.get("_voice_species")[i]) == "A07":
+				var at: Vector3 = (players[i] as AudioStreamPlayer3D).position
+				out.append([int(sound.get("_voice_seq")[i]), Vector2(at.x, at.z)])
+		return out
+	return out
+
+
+func _throat(node: Node3D, s: Dictionary, at: Vector2, delta: float) -> void:
+	for call: Array in _calls:
+		if int(call[0]) != int(s.get("heard", -1)) and at.distance_to(call[1]) < HEAR_M:
+			s["heard"] = call[0]
+			s["sing"] = 0.0
+	var sing: float = float(s.get("sing", CALL_S))
+	var size: float = FOLDED
+	if sing < CALL_S:
+		var note: float = fposmod(sing, 0.27)
+		var full: float = 0.95 + 0.2 * (sin(PI * note / 0.14) if note < 0.14 else 0.0)
+		var open: float = minf(1.0, minf(sing / 0.08, (CALL_S - sing) / 0.12))
+		size = lerpf(FOLDED, full, open)
+		s["sing"] = sing + delta
+	var parts: Array = node.get_meta("throat_parts", [])
+	if parts.is_empty():
+		var found: Array = node.find_children("*", "Skeleton3D", true, false)
+		var skeleton: Skeleton3D = found[0] if not found.is_empty() else null
+		parts = [skeleton, skeleton.find_bone("throat") if skeleton != null else -1, node.find_child("A07_body", true, false)]
+		node.set_meta("throat_parts", parts)
+	if parts[0] != null and int(parts[1]) >= 0:
+		(parts[0] as Skeleton3D).set_bone_pose_scale(int(parts[1]), Vector3.ONE * size)
+	var body: MeshInstance3D = parts[2] as MeshInstance3D
+	if body != null and body.mesh != null:
+		var quiet: Material = _quiet(body.mesh.surface_get_material(0)) if size < 0.7 else null
+		if body.get_surface_override_material(0) != quiet:
+			body.set_surface_override_material(0, quiet)
+
+
+## 원래 재질과 같되 파란 점만 배 살빛으로 칠한다
+static func _quiet(own: Material) -> Material:
+	var base: StandardMaterial3D = own as StandardMaterial3D
+	if base == null or base.albedo_texture == null:
+		return null
+	var key: int = base.get_instance_id()
+	if not _pale.has(key):
+		var shader := Shader.new()
+		shader.code = """shader_type spatial;
+uniform sampler2D skin : source_color, filter_linear_mipmap_anisotropic;
+uniform sampler2D bumps : hint_normal, filter_linear_mipmap;
+uniform float bump = 1.0;
+uniform float rough = 0.8;
+uniform float spec = 0.5;
+void fragment() {
+	vec3 c = texture(skin, UV).rgb;
+	float blue = smoothstep(0.02, 0.10, c.b - c.r) * smoothstep(0.01, 0.08, c.g - c.r);
+	float light = dot(c, vec3(0.299, 0.587, 0.114));
+	ALBEDO = mix(c, vec3(0.34, 0.35, 0.22) * (0.45 + 1.7 * light), blue);
+	NORMAL_MAP = texture(bumps, UV).rgb;
+	NORMAL_MAP_DEPTH = bump;
+	ROUGHNESS = rough;
+	SPECULAR = spec;
+}
+"""
+		var made := ShaderMaterial.new()
+		made.shader = shader
+		made.set_shader_parameter("skin", base.albedo_texture)
+		if base.normal_enabled and base.normal_texture != null:
+			made.set_shader_parameter("bumps", base.normal_texture)
+		made.set_shader_parameter("bump", base.normal_scale if base.normal_enabled and base.normal_texture != null else 0.0)
+		made.set_shader_parameter("rough", base.roughness)
+		made.set_shader_parameter("spec", base.metallic_specular)
+		_pale[key] = made
+	return _pale[key]
 
 
 ## 뜀 시계를 delta 만큼 돌린다. 땅에 닿아 있는 동안에는 s["at"] 이 바뀌지 않는다
@@ -153,6 +256,7 @@ func _perch(world: Variant, host: Node, goal: Vector2, minute: int, weather: Dic
 	var level: float = _level(world, goal, minute, weather)
 	var best: Dictionary = {}
 	var best_score: float = INF
+	_looked = true
 	for row: Array in Cover.around(goal, PERCH_M, host, PERCH):
 		var kind: String = row[0]
 		var placed: Transform3D = row[1]
@@ -256,6 +360,21 @@ func _splash(node: Node3D, surface: float) -> void:
 	drops.explosiveness = 0.95
 	drops.amount = 24
 	drops.lifetime = 0.5
+	var parts: Array = drop_parts()
+	drops.process_material = parts[0]
+	drops.draw_pass_1 = parts[1]
+	parent.add_child(drops)
+	drops.position = Vector3(node.position.x, surface, node.position.z)
+	drops.finished.connect(drops.queue_free)
+	drops.emitting = true
+
+
+static var _drop: Array = []
+
+## 물방울의 움직임과 모양. 한 번만 만들어 나눠 쓴다. 뛸 때마다 새로 만들면 셰이더를 다시 짓느라 화면이 0.04초 멈춘다
+static func drop_parts() -> Array:
+	if not _drop.is_empty():
+		return _drop
 	var flow := ParticleProcessMaterial.new()
 	flow.direction = Vector3.UP
 	flow.spread = 40.0
@@ -264,7 +383,6 @@ func _splash(node: Node3D, surface: float) -> void:
 	flow.gravity = Vector3(0.0, -GRAVITY, 0.0)
 	flow.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 	flow.emission_sphere_radius = 0.06
-	drops.process_material = flow
 	var drop := SphereMesh.new()
 	drop.radius = 0.007
 	drop.height = 0.014
@@ -274,11 +392,8 @@ func _splash(node: Node3D, surface: float) -> void:
 	look.albedo_color = Color(0.85, 0.92, 0.95)
 	look.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	drop.material = look
-	drops.draw_pass_1 = drop
-	parent.add_child(drops)
-	drops.position = Vector3(node.position.x, surface, node.position.z)
-	drops.finished.connect(drops.queue_free)
-	drops.emitting = true
+	_drop = [flow, drop]
+	return _drop
 
 
 ## 얕으면 바닥에 앉고(몸이 반쯤 나온다), 깊으면 눈과 등만 내놓고 뜬다

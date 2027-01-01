@@ -246,7 +246,7 @@ func new_game(seed_value: int, data: Dictionary, world: Dictionary = {}) -> Dict
 			eco_world["width"] = side2
 			eco_world["height"] = side2
 	_ecosystem.initialize(eco_world, data.get("plants", []), data.get("animals", []), seed_value)
-	_refresh_plant_biomass()
+	preload("res://play/start_spot.gd").prefer = preload("res://world/shape2.gd").settle(_ecosystem) if _waterways.has("shape2") else -1; _refresh_plant_biomass()
 	var lm: Dictionary = _landmarks.get("landmarks", {})
 	if lm.has("settlement") and lm["settlement"] is Vector2i:
 		_player_pos = Grid.cell_center(lm["settlement"])
@@ -361,7 +361,7 @@ func step_animals(dt: float) -> Array:
 	if _wander == null or _activation == null or dt <= 0.0:
 		return []
 	var weather: Dictionary = _weather.sample() if _weather != null else {}
-	var context: Dictionary = {"store": _squirrel, "wander": _wander, "activation": _activation, "catalog": _catalog, "ecosystem": _ecosystem, "plant_biomass_map": _plant_biomass_map, "waterways": _waterways, "weather": weather, "player_pos": _player_pos, "minute": get_total_minutes(), "plant_version": _plant_version}
+	var context: Dictionary = {"store": _squirrel, "wander": _wander, "activation": _activation, "catalog": _catalog, "ecosystem": _ecosystem, "plant_biomass_map": _plant_biomass_map, "waterways": _waterways, "weather": weather, "player_pos": _player_pos, "minute": get_total_minutes(), "plant_version": _plant_version, "landmarks": _landmarks.get("landmarks", {})}
 	var step_res: Dictionary = AnimalStepper.step(context, dt)
 	var changes: int = int(step_res.get("plant_changes", 0))
 	if changes > 0:
@@ -372,7 +372,6 @@ func step_animals(dt: float) -> Array:
 func get_wander() -> RefCounted:
 	return _wander
 func _apply_plant_delta(kind: String, species_id: String, amount: int, cell_id: int) -> bool:
-	if kind == "chop": _squirrel["chop"] = _player_pos  # 도끼 소리(ecology/senses.gd)
 	if species_id == "" or amount <= 0 or _ecosystem == null:
 		return false
 	var delta: int = 0
@@ -409,6 +408,7 @@ func _apply_plant_delta(kind: String, species_id: String, amount: int, cell_id: 
 		return false
 	_plant_biomass_map[species_id] = _ecosystem.get_plant_biomass(species_id)
 	_plant_version += 1
+	if kind == "chop": _squirrel["chop"] = _player_pos  # 도끼 소리(ecology/senses.gd): 벤 뒤에만 낸다
 	return true
 
 func try_action(action: Dictionary) -> Dictionary:
@@ -551,8 +551,8 @@ func get_state_view() -> Dictionary:
 	_summary_rebuild_count += 1
 	return view
 
-func get_save_dict() -> Dictionary:
-	var result: Dictionary = {"clock": _clock.get_state(), "ecosystem": _ecosystem.get_snapshot(), "activation": _activation.get_state(), "inventory": _inventory.get_state(), "journal": _journal.get_state(), "rng": _rng.export_state(), "weather": _weather.get_state(), "farming": _plots.duplicate(true), "resources": _resources.duplicate(true), "world_seed": _seed, "player_pos": [_player_pos.x, _player_pos.y], "eco_due": [_eco_due_minutes, _eco_due_rain_mm, _eco_due_evap]}
+func get_save_dict(eco_state: Dictionary = {}) -> Dictionary:  # eco_state: 먼저 떠 둔 생태계(자동 저장)
+	var result: Dictionary = {"clock": _clock.get_state(), "ecosystem": _ecosystem.get_snapshot() if eco_state.is_empty() else eco_state, "activation": _activation.get_state(), "inventory": _inventory.get_state(), "journal": _journal.get_state(), "rng": _rng.export_state(), "weather": _weather.get_state(), "farming": _plots.duplicate(true), "resources": _resources.duplicate(true), "world_seed": _seed, "player_pos": [_player_pos.x, _player_pos.y], "eco_due": [_eco_due_minutes, _eco_due_rain_mm, _eco_due_evap]}
 	if _wander != null:
 		result["wander"] = _wander.get_state()
 	if _squirrel.has("appetites") and _squirrel["appetites"] is Dictionary:
@@ -583,7 +583,7 @@ func get_save_dict() -> Dictionary:
 				agents_state[agent_id] = saved_agent
 		squirrel_state["agents"] = agents_state
 		result["squirrel"] = squirrel_state
-	return result
+	return preload("res://world/world_shape.gd").stamp(result, _waterways)
 
 func encode_save() -> PackedByteArray:
 	return SaveCodec.encode(get_save_dict())

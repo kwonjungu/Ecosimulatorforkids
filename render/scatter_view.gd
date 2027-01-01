@@ -1,5 +1,7 @@
 extends RefCounted
 const Scatter := preload("res://world/scatter.gd")
+const Patches := preload("res://world/scatter_patches.gd")
+const MeshSwap := preload("res://render/mesh_swap.gd")
 var _scatter: RefCounted = null
 var _called: bool = false
 var _has_last: bool = false
@@ -170,6 +172,7 @@ func _rebuild_groups(player_xz: Vector2, assets: Dictionary) -> void:
 				if float(group["range_m"]) < float(gd["range_m"]):
 					gd["range_m"] = float(group["range_m"])
 				(gd["items"] as Array).append_array(group["items"] as Array)
+				gd.erase("buffer")  # 미리 만든 자리 자료는 더하기 전의 것이다
 	var keep: Dictionary = {}
 	for key in new_groups.keys():
 		var ng: Dictionary = new_groups[key]
@@ -272,7 +275,10 @@ func _build_group(parent: Node3D, g: Dictionary, player_xz: Vector2, assets: Dic
 	mm.use_custom_data = true
 	mm.mesh = lods[lod]
 	mm.instance_count = (g["items"] as Array).size()
-	var buffer: PackedFloat32Array = g["buffer"] if g.has("buffer") else _buffer_of(g["items"], center)
+	var buffer: PackedFloat32Array = g["buffer"] if g.has("buffer") else _buffer_of(g["items"], center, String(g["kind"]))
+	var host: Node = parent.get_parent()
+	if host != null and host.has_meta("felled_spots") and String(g["kind"]) in ["tree_conifer", "tree_broad", "wind_pine"]:
+		buffer = preload("res://render/tree_fall.gd").mask(host, buffer, node.position, mm)  # 벤 나무는 다시 서지 않는다
 	mm.set_buffer(buffer)
 	mm.set_meta("trace_buffer", buffer)
 	node.multimesh = mm
@@ -294,7 +300,8 @@ func _build_group(parent: Node3D, g: Dictionary, player_xz: Vector2, assets: Dic
 		_refresh_one(g, player_xz, assets)
 		_plan_check(_key_str(int(g["unit_kind"]), g["unit"], String(g["kind"]), int(g["variant"])), g, player_xz)
 
-static func _buffer_of(items: Array, center: Vector2) -> PackedFloat32Array:
+static func _buffer_of(items: Array, center: Vector2, kind: String = "") -> PackedFloat32Array:
+	var turf: bool = Patches.TURF.has(kind)
 	var base: Vector3 = Vector3(center.x, 0.0, center.y)
 	var buffer: PackedFloat32Array = PackedFloat32Array()
 	buffer.resize(items.size() * 16)
@@ -304,6 +311,8 @@ static func _buffer_of(items: Array, center: Vector2) -> PackedFloat32Array:
 		var custom: Color = item["custom"]
 		var rel: Vector3 = xform.origin - base
 		var b: Basis = xform.basis
+		if turf:
+			b.y *= Patches.height_share(kind, Vector2(xform.origin.x, xform.origin.z))
 		buffer[idx] = b.x.x
 		buffer[idx + 1] = b.y.x
 		buffer[idx + 2] = b.z.x
@@ -347,7 +356,7 @@ func _refresh_one(g: Dictionary, player_xz: Vector2, assets: Dictionary) -> void
 	var lod: int = _lod_for((lods as Array).size(), dist)
 	var node: MultiMeshInstance3D = g["node"]
 	if lod != int(g.get("lod_index", -1)) and node.multimesh != null:
-		node.multimesh.mesh = (lods as Array)[lod]
+		MeshSwap.to(node.multimesh, (lods as Array)[lod])
 		g["lod_index"] = lod
 	var want_shadow: int = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if float(g["range_m"]) >= 200.0 and dist < 40.0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if node.cast_shadow != want_shadow:
@@ -387,12 +396,15 @@ func _bucket_chunk(chunk: Vector2i, assets: Dictionary) -> Dictionary:
 	if not (data is Dictionary):
 		data = {}
 	_stamp += 1
-	var groups: Dictionary = _group_data(data, _valid_table(assets), _stamp, threaded)
+	var groups: Dictionary = _group_data(data, _valid_table(assets), _stamp, threaded, chunk)
 	_buckets[chunk] = {"data": data, "groups": groups}
 	return groups
 
-static func _group_data(data: Dictionary, valid: Dictionary, stamp: int, with_buffer: bool) -> Dictionary:
+## 나눠 짤 때(with_buffer) chunk 를 주면 그 조각(64m) 밖으로 넘친 것도 놓은 조각의 묶음에 둔다. 묶음 하나는 조각 하나의 것이어야 한다: 걸을 때 _sweep_chunk 가
+## 조각마다 묶음을 통째로 갈아 끼우므로, 이웃과 나눠 쓰면 넘친 한두 포기가 이웃의 묶음을 밀어낸다
+static func _group_data(data: Dictionary, valid: Dictionary, stamp: int, with_buffer: bool, chunk: Vector2i = Vector2i(-1, -1)) -> Dictionary:
 	var groups: Dictionary = {}
+	var low := Vector2(-1024.0 + 64.0 * float(chunk.x), -1024.0 + 64.0 * float(chunk.y))
 	for kind in (data as Dictionary).keys():
 		var kind_s: String = String(kind)
 		var ok_variants: PackedByteArray = valid.get(kind_s, PackedByteArray())
@@ -420,6 +432,8 @@ static func _group_data(data: Dictionary, valid: Dictionary, stamp: int, with_bu
 			var range_m: float = (custom as Color).a * 100.0
 			if range_m <= 0.0 or not is_finite(range_m):
 				continue
+			if with_buffer and chunk.x >= 0:
+				origin = Vector3(clampf(origin.x, low.x, low.x + 63.9), origin.y, clampf(origin.z, low.y, low.y + 63.9))
 			var unit_kind: int = 0
 			var unit: Vector2i = Vector2i(0, 0)
 			var center: Vector2 = Vector2.ZERO
@@ -444,7 +458,7 @@ static func _group_data(data: Dictionary, valid: Dictionary, stamp: int, with_bu
 	if with_buffer:
 		for key in groups:
 			var made: Dictionary = groups[key]
-			made["buffer"] = _buffer_of(made["items"], made["center"])
+			made["buffer"] = _buffer_of(made["items"], made["center"], String(made["kind"]))
 	return groups
 
 func _valid_table(assets: Dictionary) -> Dictionary:
@@ -623,7 +637,7 @@ static func _work(box: Dictionary, scatter: RefCounted, world: RefCounted, chunk
 	var placed: Variant = scatter.place(world, chunk, assets, seed_value, keep_out)
 	var data: Dictionary = placed if placed is Dictionary else {}
 	box["data"] = data
-	box["groups"] = _group_data(data, valid, stamp, true)
+	box["groups"] = _group_data(data, valid, stamp, true, chunk)
 
 ## 청크 하나의 묶음을 지금 거리와 자료에 맞춘다. 노드를 만들고 지우는 일은 줄에 넣기만 한다
 func _sweep_chunk(chunk: Vector2i, player_xz: Vector2) -> void:

@@ -59,6 +59,10 @@ func build_chunk(parent: Node3D, coord: Vector2i, waterways: Dictionary, biomes:
 						continue
 					var size: float = rng.randf_range(0.75, 1.35)
 					var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * size)
+					if kind == "scree":  # 비탈을 따라 눕는다
+						var here: float = TerrainMesh.surface_height(waterways, biomes, at)
+						var normal := Vector3(here - TerrainMesh.surface_height(waterways, biomes, at + Vector2(0.5, 0.0)), 0.5, here - TerrainMesh.surface_height(waterways, biomes, at + Vector2(0.0, 0.5))).normalized()
+						basis = Basis(Quaternion(Vector3.UP, normal)) * Basis(Vector3.UP, atan2(normal.x, normal.z)).scaled(Vector3.ONE * size)  # +Z 가 비탈 아래
 					var key := Vector2i(0 if kind == "scree" else 1, rng.randi_range(0, variants.size() - 1))
 					if not groups.has(key):
 						groups[key] = []

@@ -8,6 +8,8 @@ const MAX_ACTIVE := 200
 var _active := {} # agent_id(int) -> Dictionary
 var _active_order: Array[int] = []
 var _captured_ids := {} # agent_id(int) -> true
+var _counts := {} # species_id -> 활성 수(비어 있으면 다시 센다)
+var list_agents := true # activate/deactivate가 200마리 사본 목록도 돌려주는가. 게임 화면은 쓰지 않아 끈다
 var _pool: Array = []
 var _next_id := 1
 var _eco: RefCounted = null
@@ -104,11 +106,12 @@ func activate(player_pos: Vector2, ecosystem: RefCounted, species_ids: Array = [
 				_next_id += 1
 				var rec: Dictionary = _alloc_slot(aid, sid, cid, center + _spawn_offset(cid, aid))
 				_active[aid] = rec
+				_counts.clear()
 				_active_order.append(aid)
 				activated.append(_copy_agent(rec))
 	return {
 		"activated": activated,
-		"active_agents": get_active_agents(),
+		"active_agents": get_active_agents() if list_agents else [],
 		"aggregate_delta": delta,
 		"activated_count": activated.size(),
 		"active_total": _active.size(),
@@ -151,13 +154,14 @@ func deactivate(player_pos: Vector2, ecosystem: RefCounted) -> Dictionary:
 			continue
 		delta[sid] = int(delta.get(sid, 0)) + 1
 		_active.erase(aid)
+		_counts.clear()
 		_free_slot(rec)
 		deactivated_ids.append(aid)
 	_active_order = keep
 	deactivated_ids.sort()
 	return {
 		"deactivated_ids": deactivated_ids,
-		"active_agents": get_active_agents(),
+		"active_agents": get_active_agents() if list_agents else [],
 		"aggregate_delta": delta,
 		"deactivated_count": deactivated_ids.size(),
 		"active_total": _active.size(),
@@ -170,6 +174,7 @@ func capture_agent(agent_id: int, ecosystem: RefCounted = null) -> Dictionary:
 	var sid: String = str(rec["species_id"])
 	var cid: int = int(rec["home_cell_id"])
 	_active.erase(agent_id)
+	_counts.clear()
 	_active_order.erase(agent_id)
 	_captured_ids[agent_id] = true
 	_free_slot(rec)
@@ -197,11 +202,13 @@ func get_active_ids() -> Array[int]:
 func get_active_count(species_id: String = "") -> int:
 	if species_id == "":
 		return _active.size()
-	var n: int = 0
-	for aid in _active_order:
-		if _active.has(aid) and str(_active[aid]["species_id"]) == species_id:
-			n += 1
-	return n
+	# 종마다 200마리를 다시 세지 않는다(get_all_live_totals가 18종을 묻는다). 드나들 때만 비운다
+	if _counts.is_empty():
+		for aid in _active_order:
+			if _active.has(aid):
+				var sid: String = str(_active[aid]["species_id"])
+				_counts[sid] = int(_counts.get(sid, 0)) + 1
+	return int(_counts.get(species_id, 0))
 
 func is_captured(agent_id: int) -> bool:
 	return _captured_ids.has(agent_id)
@@ -262,6 +269,7 @@ func restore(state: Dictionary) -> bool:
 		new_caps[int(cid_v)] = true
 	_next_id = next_i
 	_active = new_active
+	_counts.clear()
 	_active_order = new_order
 	_captured_ids = new_caps
 	_pool.clear()

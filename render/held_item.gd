@@ -4,6 +4,16 @@ extends Node3D
 const HOLD_SECONDS: float = 0.3
 const TRAVEL_SECONDS: float = 0.6
 const PICKUP_SECONDS: float = 0.9
+const RUN_SPEED: float = 3.6  # 이보다 빠르면 손을 반쯤 쥔다
+const RUN_GRIP: float = 0.45
+const ROD_LENGTH: float = 1.75
+const CUP_GRIP: float = 0.3  # 물을 뜰 때 손가락을 이만큼 굽힌다
+# 손목에서 본 주먹 가운데(쉬는 자세, 뼈대 좌표. x 는 그 손 바깥쪽). action_pose 도 이 값을 쓴다
+const GRIP := Vector3(-0.0165, -0.079, 0.056)  # 쥔 손가락 고리의 가운데(PATCH_hands_sub 가 메시에서 잰다)
+const TIP := Vector3(-0.001, -0.164, 0.047)  # 손목에서 편 손의 손끝까지
+const GRIP_GAP := 0.24  # 아래 손에서 위 손까지
+const ROD_DIR := Vector3(0.0, 0.55, 0.835)  # 낚싯대가 뻗는 쪽(앞은 +z)
+const Tools := preload("res://render/tool_meshes.gd")
 
 var _skeleton: Skeleton3D = null
 var _hand_index: int = -1
@@ -13,6 +23,11 @@ var _pickup_id: String = ""
 var _pickup_time: float = 0.0
 var _tool_id: String = ""
 var _item_nodes: Dictionary = {}
+var _hands: Array = []  # [MeshInstance3D, 오른손 모양 번호, 왼손 모양 번호]
+var _grip: Vector2 = Vector2.ZERO
+var _last_at: Vector3 = Vector3.INF
+var _speed: float = 0.0
+var _line: MeshInstance3D = null
 
 func setup(skeleton: Skeleton3D) -> Dictionary:
 	if _setup_done:
@@ -26,11 +41,15 @@ func setup(skeleton: Skeleton3D) -> Dictionary:
 	_skeleton = skeleton
 	_hand_index = hand_idx
 	_pack_index = pack_idx
-	var ids: Array[String] = ["fiber", "berry", "branch", "stone", "axe"]
+	var ids: Array[String] = ["fiber", "berry", "branch", "stone", "axe", "rod"]
 	for item_name in ids:
 		var item_node: Node3D = _build_item(item_name)
 		_item_nodes[item_name] = item_node
 		add_child(item_node)
+	for child: Node in skeleton.get_children():
+		var body := child as MeshInstance3D
+		if body != null and body.find_blend_shape_by_name(&"grip1") >= 0:
+			_hands.append([body, body.find_blend_shape_by_name(&"grip1"), body.find_blend_shape_by_name(&"grip-1")])
 	visible = false
 	_setup_done = true
 	return {"ok": true}
@@ -63,8 +82,17 @@ func tick(delta: float) -> Dictionary:
 			_pickup_id = ""
 			_pickup_time = 0.0
 	var hand_pose: Transform3D = _skeleton.get_bone_global_pose(_hand_index)
+	var fishing: bool = _fishing()
+	_shape_hands(delta, fishing)
+	if fishing:
+		_hold_rod()
+		return {"ok": true, "mode": "tool", "item_id": "rod", "phase": 0.0, "visible": true}
 	if _pickup_id != "":
 		var phase_value: float = clampf(_pickup_time / PICKUP_SECONDS, 0.0, 1.0)
+		# 마디는 손 자세 그대로, 물건은 안쪽 마디에서 손바닥(쥔 고리 가운데)에 둔다. 배낭으로 갈수록 가운데로 모인다
+		var palm: Vector3 = hand_pose.affine_inverse() * grip_of(_skeleton, _hand_index).origin
+		var away: float = 1.0 - clampf((_pickup_time - HOLD_SECONDS) / TRAVEL_SECONDS, 0.0, 1.0)
+		(_item_nodes[_pickup_id] as Node3D).position = palm * away
 		if _pickup_time < HOLD_SECONDS:
 			transform = hand_pose
 		else:
@@ -76,13 +104,94 @@ func tick(delta: float) -> Dictionary:
 		_show_only(_pickup_id)
 		return {"ok": true, "mode": "pickup", "item_id": _pickup_id, "phase": phase_value, "visible": true}
 	if _tool_id == "axe":
-		transform = hand_pose
+		transform = hand_pose  # 마디는 손 자세 그대로, 자루를 두 손에 맞추는 것은 안쪽 마디
+		(_item_nodes["axe"] as Node3D).transform = hand_pose.affine_inverse() * _axe_at()
 		visible = true
 		_show_only("axe")
 		return {"ok": true, "mode": "tool", "item_id": "axe", "phase": 0.0, "visible": true}
 	visible = false
 	_show_only("")
 	return {"ok": true, "mode": "none", "item_id": "", "phase": 0.0, "visible": false}
+
+## 낚시 중인가(player_rig 와 같은 기준)
+func _fishing() -> bool:
+	return fishing_from(get_parent())
+
+static func fishing_from(at: Node) -> bool:
+	while at != null and not at.has_meta("action_view"):
+		at = at.get_parent()
+	if at == null:
+		return false
+	var view: Variant = at.get_meta("action_view")
+	return view is Dictionary and bool(view.get("active", false)) and view.get("kind", "") == "pick_low" and bool(at.get_meta("fish_first", false))
+
+## 지금 하는 몸짓 이름(없으면 "")
+static func doing_from(at: Node) -> String:
+	while at != null and not at.has_meta("action_view"):
+		at = at.get_parent()
+	if at == null:
+		return ""
+	var view: Variant = at.get_meta("action_view")
+	return str(view.get("kind", "")) if view is Dictionary and bool(view.get("active", false)) else ""
+
+## 쉬는 손(0), 뛰는 손(반), 쥔 손(1)
+func _shape_hands(delta: float, fishing: bool) -> void:
+	if _skeleton.is_inside_tree() and delta > 0.0:
+		var here: Vector3 = _skeleton.global_position
+		if _last_at.is_finite():
+			var v: float = Vector2(here.x - _last_at.x, here.z - _last_at.z).length() / delta
+			_speed = lerpf(_speed, v if v < 20.0 else 0.0, 1.0 - exp(-delta / 0.15))
+		_last_at = here
+	var base: float = RUN_GRIP if _speed > RUN_SPEED else 0.0
+	var want := Vector2(base, base)
+	if _tool_id == "axe":
+		want = Vector2.ONE
+	elif fishing:
+		want.x = 1.0
+	elif _pickup_id != "":
+		want.x = 0.55
+	elif doing_from(get_parent()) == "drink":
+		want = Vector2(CUP_GRIP, CUP_GRIP)  # 오목하게 모은 두 손
+	var next: Vector2 = _grip.move_toward(want, delta / 0.15) if delta > 0.0 else _grip
+	if next == _grip:
+		return  # 손 모양이 그대로면 다시 쓰지 않는다
+	_grip = next
+	for row: Array in _hands:
+		if is_instance_valid(row[0]):
+			row[0].set_blend_shape_value(row[1], _grip.x)
+			if row[2] >= 0:
+				row[0].set_blend_shape_value(row[2], _grip.y)
+
+static func grip_of(skeleton: Skeleton3D, hand: int) -> Transform3D:
+	var rest: Transform3D = skeleton.get_bone_global_rest(hand)
+	var delta: Transform3D = skeleton.get_bone_global_pose(hand) * rest.affine_inverse()
+	return Transform3D(delta.basis.orthonormalized(), delta * (rest.origin + Vector3(GRIP.x * signf(rest.origin.x), GRIP.y, GRIP.z)))
+
+## 자루 끝(+y)과 날(+z) 방향을 두 손에서 정한다. 위 손은 늘 감개 자리에 두고, 두 손이 가까우면 자루를 아래 손 쪽으로 겨눈다
+func _axe_at() -> Transform3D:
+	var upper: Transform3D = grip_of(_skeleton, _hand_index)
+	var dir: Vector3 = upper.basis.z
+	var other: int = _skeleton.find_bone("hand-1")
+	if other >= 0:
+		var lower: Vector3 = grip_of(_skeleton, other).origin
+		var span: Vector3 = upper.origin - lower
+		var near: float = clampf((0.42 - span.length()) / 0.12, 0.0, 1.0)
+		if near > 0.0 and span.length() > 0.05:
+			dir = dir.slerp(span.normalized(), near)
+	var edge: Vector3 = Vector3(0.0, -1.0, 1.0)
+	edge = (edge - dir * edge.dot(dir)).normalized()
+	return Transform3D(Basis(dir.cross(edge), dir, edge), upper.origin - dir * GRIP_GAP)
+
+func _hold_rod() -> void:
+	var grip: Vector3 = grip_of(_skeleton, _hand_index).origin
+	var dir: Vector3 = ROD_DIR.normalized()
+	var up: Vector3 = (Vector3.UP - dir * dir.y).normalized()
+	transform = Transform3D(Basis(dir.cross(up), dir, up), grip)
+	visible = true
+	_show_only("rod")
+	# 줄은 대 끝에서 곧게 아래로
+	var drop: float = clampf(grip.y + dir.y * ROD_LENGTH, 0.3, 2.4)
+	_line.transform = Transform3D(Basis(transform.basis.inverse()), Vector3(0.0, ROD_LENGTH, 0.0)) * Transform3D(Basis().scaled(Vector3(1.0, drop, 1.0)), Vector3(0.0, -drop * 0.5, 0.0))
 
 func _show_only(item_name: String) -> void:
 	for key in _item_nodes.keys():
@@ -104,8 +213,22 @@ func _build_item(item_name: String) -> Node3D:
 		"stone":
 			_build_stone(root_node)
 		"axe":
-			_build_axe(root_node)
+			_build_tool(root_node, {"Handle": ["axe_wood"], "Seams": ["axe_wrap0", "axe_wrap1", "axe_wrap2"], "Blade": ["axe_steel", "axe_edge"]})
+		"rod":
+			_build_tool(root_node, {"Cork": ["rod_cork"], "Blank": ["rod_blank"], "Reel": ["rod_reel"]})
+			_line = _instance("Line", _line_mesh(), _make_material(Color(0.82, 0.84, 0.86)))
+			root_node.add_child(_line)
 	return root_node
+
+## 선 도형은 아무리 멀어도 화면에서 한 화소 너비로 그려진다(2mm 막대는 4m 에서 반 화소도 안 된다)
+func _line_mesh() -> ArrayMesh:
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(0.0, -0.5, 0.0), Vector3(0.0, 0.5, 0.0)])
+	arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.UP, Vector3.UP])
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arrays)
+	return mesh
 
 func _build_fiber(root_node: Node3D) -> void:
 	var fiber_mat: StandardMaterial3D = _make_material(Color(0.58, 0.66, 0.30))
@@ -132,17 +255,25 @@ func _build_stone(root_node: Node3D) -> void:
 	var stone_mat: StandardMaterial3D = _make_material(Color(0.52, 0.52, 0.50))
 	root_node.add_child(_instance("Rock", _sphere_mesh(Vector3.ZERO, Vector3(0.078, 0.056, 0.066), Vector3(0.35, 0.50, 0.20), 4, 7, 0.16), stone_mat))
 
-func _build_axe(root_node: Node3D) -> void:
-	var wood_mat: StandardMaterial3D = _make_material(Color(0.45, 0.30, 0.17))
-	var seam_mat: StandardMaterial3D = _make_material(Color(0.72, 0.55, 0.32))
-	var steel_mat: StandardMaterial3D = _make_material(Color(0.62, 0.65, 0.68))
-	root_node.add_child(_instance("Handle", _cuboid_mesh(Vector3.ZERO, Vector3(0.045, 0.34, 0.045), Vector3.ZERO), wood_mat))
-	var seams_mesh: ArrayMesh = ArrayMesh.new()
-	seams_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _cuboid_mesh(Vector3(0.0, -0.11, 0.0), Vector3(0.064, 0.022, 0.064), Vector3.ZERO).surface_get_arrays(0))
-	seams_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _cuboid_mesh(Vector3(0.0, 0.0, 0.0), Vector3(0.064, 0.022, 0.064), Vector3.ZERO).surface_get_arrays(0))
-	seams_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _cuboid_mesh(Vector3(0.0, 0.11, 0.0), Vector3(0.064, 0.022, 0.064), Vector3.ZERO).surface_get_arrays(0))
-	root_node.add_child(_instance("Seams", seams_mesh, seam_mat))
-	root_node.add_child(_instance("Blade", _cuboid_mesh(Vector3(0.105, 0.125, 0.0), Vector3(0.20, 0.17, 0.020), Vector3(0.0, 0.0, -0.12)), steel_mat))
+## forge/player/tools.py 가 블렌더에서 만든 메시. 이름마다 마디 하나, 그 안의 부품마다 표면 하나
+func _build_tool(root_node: Node3D, nodes: Dictionary) -> void:
+	for node_name: String in nodes:
+		var mesh := ArrayMesh.new()
+		for name: String in nodes[node_name]:
+			var row: Array = Tools.PARTS[name]
+			var points := PackedVector3Array()
+			var normals := PackedVector3Array()
+			for i: int in range(0, (row[0] as Array).size(), 3):
+				points.append(Vector3(row[0][i], row[0][i + 1], row[0][i + 2]))
+				normals.append(Vector3(row[1][i], row[1][i + 1], row[1][i + 2]))
+			var mat: StandardMaterial3D = _make_material(row[3])
+			if name == "axe_steel" or name == "axe_edge" or name == "rod_reel":
+				mat.metallic = 0.45
+				mat.roughness = 0.4 if name == "axe_edge" else 0.62
+			var arrays: Array = _mesh_from(points, normals, PackedInt32Array(row[2])).surface_get_arrays(0)
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
+		root_node.add_child(_instance(node_name, mesh, null))
 
 func _make_material(tint: Color) -> StandardMaterial3D:
 	var mat_out: StandardMaterial3D = StandardMaterial3D.new()

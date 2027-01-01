@@ -192,7 +192,7 @@ func watch_animals(host: Variant, targets: Array, views: Dictionary) -> Dictiona
 		if not (page_value is Dictionary):
 			return {"ok": true}
 		page = page_value as Dictionary
-	host._hud.show_action_result({"ok": true, "code": String(page.get("sentence", "")), "amount": int(latest_state.get("count", 0))})
+	host._hud.show_action_result({"ok": true, "code": preload("res://play/notebook.gd").short_line(String(page.get("sentence", ""))), "amount": int(latest_state.get("count", 0))})
 	return {"ok": true, "page": page}
 
 func poll_hint(host: Variant) -> Dictionary:

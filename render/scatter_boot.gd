@@ -49,7 +49,7 @@ func _fill(view: RefCounted, world: RefCounted, player_xz: Vector2, assets: Dict
 		var placed: Dictionary = Scatter.new().place(world, chunks[n], assets, seed_value, keep_out)
 		var box: Dictionary = made[n]
 		box["data"] = placed
-		box["groups"] = view.call("_group_data", placed, valid, n + 1, true)
+		box["groups"] = view.call("_group_data", placed, valid, n + 1, true, chunks[n])
 	# 첫 청크는 혼자 만든다. 구운 자료를 읽는 도구가 처음 한 번 채우는 값을 여럿이 함께 건드리지 않게 하려는 것이다
 	one.call(0)
 	if chunks.size() > 1:

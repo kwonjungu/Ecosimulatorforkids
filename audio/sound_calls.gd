@@ -56,6 +56,8 @@ func _process_calls(host: Variant, animals: Array, counts: Dictionary, cam_pos: 
 			continue
 		var wet_day: bool = id == "A07" and float(host._amb_levels.get("rain", 0.0)) > 0.05
 		var activity: float = 1.0 if host._active_at(id, h) or wet_day else 0.15
+		if (id == "A08" or id == "A10") and float(host._amb_levels.get("rain", 0.0)) > 0.25:
+			activity *= 0.25  # 빗속에서는 새가 거의 울지 않는다
 		var rate: float = float(CALL_BASE_RATE[id]) * float(eff_nearby) * activity
 		if id == "A08":
 			var a04_count: int = 0

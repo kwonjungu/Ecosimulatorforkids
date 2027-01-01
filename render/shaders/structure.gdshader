@@ -12,6 +12,7 @@ uniform float night_factor : hint_range(0.0, 1.0) = 0.0;
 uniform float always_glow : hint_range(0.0, 1.0) = 0.0;
 uniform float time_sec = 0.0;
 uniform float sky_reflect = 0.0; // 창유리: 낮에 하늘이 비친다
+uniform float cabin_window = 0.0; // 구운 오두막의 창: 낮에는 하늘과 나무, 밤에는 안의 불빛
 uniform vec3 emission_color : source_color = vec3(1.0, 0.69, 0.40);
 uniform float emission_strength : hint_range(0.0, 6.0) = 2.6;
 uniform bool use_photo = false;
@@ -80,6 +81,32 @@ void fragment() {
 		sky = mix(sky, vec3(0.13, 0.22, 0.36), smoothstep(0.05, 0.6, r.y));
 		float glint = 0.55 + 0.45 * texture(noise_tex, UV * 0.4).r;
 		EMISSION += sky * glint * sky_reflect * (1.0 - night_factor) * 0.8;
+	}
+	if (cabin_window > 0.5 && material_kind > 4.5) {
+		vec3 m = (inverse(MODEL_MATRIX) * INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+		if (m.z < 2.15) { // 그보다 앞은 문 옆 등불 유리
+			// 창 가운데(u)와 문살에서의 거리. 창 자리는 forge/house/cabin.py OPENINGS
+			float u = m.x < -2.3 ? m.z : m.x;
+			float c = (m.x < -2.3 || abs(m.x) < 0.7) ? 0.0 : sign(m.x) * 1.45;
+			float h = clamp((m.y - 1.42) / 0.76, 0.0, 1.0);
+			float bars = min(abs(u - c), min(abs(m.y - 1.66), abs(m.y - 1.94)));
+			float near = 1.0 - smoothstep(3.0, 6.0, length(VERTEX)); // 가까이서는 문으로 보이는 방과 어긋나지 않게
+			vec3 r = (INV_VIEW_MATRIX * vec4(reflect(-VIEW, NORMAL), 0.0)).xyz;
+			float ry = r.y + (h - 0.45) * 0.5;
+			float a = atan(r.x, r.z) + (u - c) * 0.35;
+			float line = 0.05 + 0.22 * smoothstep(0.25, 0.75, texture(noise_tex, vec2(a * 0.7 + c, 0.37)).r);
+			float leaf = texture(noise_tex, vec2(a * 3.0, ry * 3.5)).r;
+			vec3 out_sky = mix(vec3(0.30, 0.38, 0.46), vec3(0.13, 0.23, 0.40), smoothstep(0.15, 0.6, ry));
+			vec3 trees = mix(vec3(0.030, 0.050, 0.028), vec3(0.11, 0.17, 0.085), leaf);
+			vec3 seen = mix(trees, out_sky, smoothstep(-0.09, 0.09, ry - line - (leaf - 0.5) * 0.3));
+			float streak = smoothstep(0.06, 0.0, abs(fract((u - c) * 0.9 + m.y * 0.6) - 0.5));
+			float room = texture(noise_tex, vec2(u * 0.8 + c, m.y * 0.8)).r;
+			float glow = mix(0.85, 0.08, smoothstep(0.0, 0.9, h)) * (0.4 + 0.6 * smoothstep(0.02, 0.1, bars)) * (0.88 + 0.24 * room);
+			ALBEDO = vec3(0.01, 0.013, 0.016);
+			ROUGHNESS = 0.08;
+			EMISSION = (seen + vec3(0.025) * streak) * (1.0 - night_factor) * mix(0.9, 0.6, near)
+				+ emission_color * emission_strength * night_factor * glow * mix(1.0, 0.4, near);
+		}
 	}
 }
 

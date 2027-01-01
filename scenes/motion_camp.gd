@@ -1,6 +1,8 @@
 # file: scenes/motion_camp.gd
 extends RefCounted
 
+const CampModel := preload("res://render/camp_model.gd")
+const CampFire := preload("res://render/camp_fire.gd")
 const FIRE_BASE_POS: Vector3 = Vector3(0.0, 0.0, 2.6)
 const FIRE_CENTER_LOCAL: Vector3 = Vector3(0.0, 0.2, 2.6)
 const FLAME_COUNT: int = 5
@@ -48,6 +50,7 @@ func tick(host: Variant, delta: float) -> Dictionary:
 	var motion: Node3D = _ensure_motion(camp_root, fire_glow)
 	if static_logs != null:
 		static_logs.visible = false
+	_fade_worn(camp_root)
 	var elapsed: float = _read_elapsed(host_node)
 	if active:
 		elapsed = minf(elapsed + delta, 3600.0)
@@ -89,6 +92,13 @@ func tick(host: Variant, delta: float) -> Dictionary:
 	_apply_fire_light(camp_root, flame_scale)
 	return {"ok": true, "active": active, "elapsed": elapsed, "flames": FLAME_COUNT, "smoke_top_m": smoke_top_m}
 
+## world_builder 가 나중에 까는 민무늬 흙 원판(WornGround)은 바닥 Decal 이 있으면 Decal 이 사라지는 거리부터만 보인다
+func _fade_worn(camp_root: Node3D) -> void:
+	var worn := camp_root.get_node_or_null("WornGround") as GeometryInstance3D
+	if worn != null and camp_root.has_node("CampModel/CampGround"):
+		worn.visibility_range_begin = 65.0
+
+
 func _ensure_motion(camp_root: Node3D, fire_glow: Node) -> Node3D:
 	var existing: Node = camp_root.get_node_or_null("CampMotion")
 	if _has_valid_motion(existing):
@@ -101,13 +111,29 @@ func _ensure_motion(camp_root: Node3D, fire_glow: Node) -> Node3D:
 	motion.name = "CampMotion"
 	motion.position = FIRE_BASE_POS
 	_add_mesh_node(motion, "CampLogs", _build_logs_mesh(), true)
-	var flame_mesh: ArrayMesh = _build_flame_mesh()
+	# 구운 야영지 모델이 있으면 일렁임 그림을 흘리는 불과 불티를 쓴다
+	var modeled: bool = camp_root.has_node("CampModel")
+	var burn: Texture2D = CampModel.flame_texture() if modeled else null
+	var flame_mesh: ArrayMesh = _build_flame_mesh() if burn == null else CampFire.flame_mesh(burn)
 	for i: int in FLAME_COUNT:
 		_add_mesh_node(motion, "Flame%d" % i, flame_mesh, false)
 	var smoke_mesh: QuadMesh = _build_smoke_mesh()
 	for i: int in SMOKE_COUNT:
 		_add_mesh_node(motion, "Smoke%d" % i, smoke_mesh, false)
 	camp_root.add_child(motion)
+	# 구운 야영지 모델에는 그을린 장작이 들어 있다. 민무늬 장작은 모델이 사라지는 거리부터만 보인다
+	if modeled:
+		(motion.get_node("CampLogs") as GeometryInstance3D).visibility_range_begin = 32.0
+		var ring := camp_root.get_node_or_null("CampModel/FireRing") as Node3D
+		motion.position.y = ring.position.y if ring != null else 0.0  # 돋운 화덕 위에서 탄다
+		if burn != null:
+			var sparks: MeshInstance3D = CampFire.sparks()
+			sparks.position = motion.position
+			var stale: Node = camp_root.get_node_or_null("CampSparks")
+			if stale != null:
+				camp_root.remove_child(stale)
+				stale.free()
+			camp_root.add_child(sparks)
 	if fire_glow is Node3D: (fire_glow as Node3D).visible = false
 	return motion
 

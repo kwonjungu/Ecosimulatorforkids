@@ -83,12 +83,16 @@ func update(host: Variant, delta: float) -> Dictionary:
 				var follow_target: float = clampf(float(follow_targets.get(follow_name, 0.0)), 0.0, 1.0)
 				var follow_pos: Vector3 = Vector3(p.x, float(world.height_at(follow_xz)) + (8.0 if follow_name == "rain" else _particle_height(follow_name)), p.z)
 				if follow_name == "spray":
-					follow_pos = follow_shore if follow_shore.is_finite() else follow_pos
+					if follow_shore.is_finite():
+						follow_pos = follow_shore
+					else:  # 물가를 모르면 끈다. 마른 땅의 주인공 자리로 물보라를 옮기지 않는다
+						follow_target = 0.0
 				_update_particle(follow_name, follow_target, follow_pos, _max_distance(follow_name), particles, runtime, follow_wind_dir, follow_wind_strength)
 				if (follow_name == "pollen" or follow_name == "grass_insects" or follow_name == "splash") and follow_target > 0.0 and follow_handles.has(follow_name):
 					var follow_kind: String = follow_name
 					var follow_sampler: Callable = func(center: Vector2, count: int) -> PackedVector3Array:
-						return _make_surface_points(world, follow_kind, center, count)
+						var points: PackedVector3Array = _make_surface_points(world, follow_kind, center, count)
+						return _open_sky(host, points) if follow_kind == "splash" else points
 					particles.hug_surface(follow_kind, follow_xz, follow_sampler)
 			for follow_name: String in ["morning_mist", "forest_rays"]:
 				var follow_target: float = clampf(float(follow_targets.get(follow_name, 0.0)), 0.0, 1.0)
@@ -136,9 +140,13 @@ func update(host: Variant, delta: float) -> Dictionary:
 	var base: Dictionary = _director_base(director, p, biome, minute, weather_raw, step_delta)
 	var handles: Dictionary = runtime["handles"]
 	var anchors: Dictionary = runtime["anchors"]
+	# 비 가림(rain_cover)을 먼저 잰다. 뒤에서 재면 불러온 직후와 지붕을 드나들 때 입자 비가 한 번 늦다
+	_update_curtain(host, air_root, clampf(rain_mm_h / 12.0, 0.0, 1.0) if weather_kind == "RAIN" else 0.0, wind_dir * wind_strength * 10.0, minute, biome)
 	var air_targets: Dictionary = {}
 	for name: String in ["pollen", "falling_leaves", "grass_insects", "firefly", "spray", "dust", "rain"]:
 		var target: float = clampf(_target_for(name, biome, minute, weather_kind, base, rain_mm_h), 0.0, 1.0)
+		if name == "rain" and host.has_meta("rain_cover") and float(host.get_meta("rain_cover")) >= 0.9:
+			target = 0.0  # 지붕 밑에서는 입자 빗줄기가 천장을 뚫고 내렸다. 바깥 비는 장막이 그린다
 		var cur_pos: Vector3 = Vector3(p.x, float(world.height_at(xz)) + (8.0 if name == "rain" else _particle_height(name)), p.z)
 		if name == "firefly" and target > 0.0:
 			var waterways: Dictionary = {}
@@ -168,8 +176,8 @@ func update(host: Variant, delta: float) -> Dictionary:
 			var hug_sampler := func(center: Vector2, count: int) -> PackedVector3Array:
 				return _make_surface_points(world, name, center, count)
 			particles.hug_surface(name, xz, hug_sampler)
-	_update_splash(world, p, weather_raw, particles, runtime, wind_dir, wind_strength)
-	air_targets["splash"] = clampf(rain_now / 12.0, 0.0, 1.0)
+	_update_splash(world, p, weather_raw, particles, runtime, wind_dir, wind_strength, host)
+	air_targets["splash"] = 0.0 if _indoors(host) else clampf(rain_now / 12.0, 0.0, 1.0)
 	var mist_water_data: bool = false
 	if world.has_method("get_world_data"):
 		var world_data_value: Variant = world.get_world_data()
@@ -216,8 +224,20 @@ func update(host: Variant, delta: float) -> Dictionary:
 	host.set_meta("air_state", result)
 	if particles.has_method("set_light"):  # 해가 낮으면 물방울도 어둡게
 		particles.set_light("spray", 0.2 + 0.7 * clampf(sin(PI * float(minute - 330) / 840.0), 0.0, 1.0))
+		if particles.has_method("set_rain_lean"):
+			particles.set_rain_lean(wind_dir * wind_strength * 10.0)
+		for drop_kind: String in ["rain", "splash"]:  # 흐린 하늘 빛. 밤에 빗줄기가 희게 뜨지 않게
+			var k: float = 0.15 + 0.75 * clampf(sin(PI * float(minute - 330) / 840.0), 0.0, 1.0)
+			if drop_kind == "rain":  # 장막과 같은 밝기(장막은 선형 색). 숲 안의 짙은 가지 앞에서는 옅게
+				var cover: float = float(host.get_meta("rain_cover")) if host.has_meta("rain_cover") else 0.0
+				k = Color(k * 0.8 * (1.0 - 0.8 * cover if cover < 0.9 else 1.0), 0.0, 0.0).linear_to_srgb().r
+			else:  # 튐도 빗줄기와 같은 색 공간. 선형 값을 그대로 넣으면 밤에 여섯 배 어두웠다
+				k = Color(k * 0.8, 0.0, 0.0).linear_to_srgb().r
+			particles.set_light(drop_kind, k)
 	preload("res://render/rainbow.gd").new().tick(host)
 	return result
+
+## 비 장막. 처음(켠 직후, 불러온 직후)에는 바로 맞는 세기로, 그 뒤로는 천천히 짙어지고 옅어진다
 
 func _ensure_root(host: Variant) -> Variant:
 	if host.has_meta("air_root"):
@@ -400,6 +420,9 @@ func _spawn(name: String, cur_pos: Vector3, target: float, particles: Variant, r
 	handles[name] = handle
 	anchors[name] = cur_pos
 	strengths[name] = target
+	# 비는 뿜기 시작할 때 곧게 서 있다. 같은 프레임에 바람을 얹어 나중에 갑자기 기울지 않게 한다
+	if name == "rain" and particles.has_method("move"):
+		particles.move(handle, cur_pos, target, wind_dir, wind_strength)
 
 func _release_handle(name: String, particles: Variant, runtime: Dictionary) -> void:
 	var handles: Dictionary = runtime["handles"]
@@ -678,6 +701,8 @@ func _make_surface_points(world: Variant, kind: String, center: Vector2, count: 
 		var frac: float = (float(i) + 0.5) / float(count)
 		var angle: float = float(i) * 2.399963
 		var radius: float = 1.5 + 13.5 * sqrt(frac)
+		if kind == "splash":  # 튐은 작아서 가까이에서만 보인다. 가까이에 모은다
+			radius = 0.4 + 4.6 * sqrt(frac)
 		var xz := Vector2(center.x + cos(angle) * radius, center.y + sin(angle) * radius)
 		var gy: float = float(world.height_at(xz))
 		if is_finite(gy):
@@ -734,19 +759,88 @@ func _mist_water_points(center: Vector2, count: int, world: Variant, minute: int
 				result.append(Vector3(pt_xz.x, surface_y + 2.0, pt_xz.y))
 	return result
 
-func _update_splash(world: Variant, p: Vector3, weather_raw: Dictionary, particles: Variant, runtime: Dictionary, wind_dir: Vector2, wind_strength: float) -> void:
+func _update_splash(world: Variant, p: Vector3, weather_raw: Dictionary, particles: Variant, runtime: Dictionary, wind_dir: Vector2, wind_strength: float, host: Variant = null) -> void:
 	var rain_mm_h: float = 0.0
 	var value: Variant = weather_raw.get("rain_mm_h", 0.0)
 	if (value is float or value is int) and is_finite(float(value)):
 		rain_mm_h = maxf(0.0, float(value))
-	var target: float = clampf(rain_mm_h / 12.0, 0.0, 1.0)
+	var target: float = 0.0 if _indoors(host) else clampf(rain_mm_h / 12.0, 0.0, 1.0)
 	var xz := Vector2(p.x, p.z)
 	var cur_pos := Vector3(p.x, float(world.height_at(xz)) + _particle_height("splash"), p.z)
 	_update_particle("splash", target, cur_pos, _max_distance("splash"), particles, runtime, wind_dir, wind_strength)
 	var handles: Dictionary = runtime["handles"]
 	if target > 0.0 and handles.has("splash"):
 		var sampler := func(center: Vector2, count: int) -> PackedVector3Array:
-			return _make_surface_points(world, "splash", center, count)
+			return _open_sky(host, _make_surface_points(world, "splash", center, count))
 		particles.hug_surface("splash", xz, sampler)
 
+static func _indoors(host: Variant) -> bool:
+	return host is Object and (host as Object).has_meta("in_cabin") and bool((host as Object).get_meta("in_cabin"))
 
+## 지붕과 다리 밑의 마른 땅에는 빗방울이 튀지 않는다
+static func _open_sky(host: Variant, points: PackedVector3Array) -> PackedVector3Array:
+	if not host is Node:
+		return points
+	var roofs: Array = preload("res://world/footprints.gd").of(host)
+	if roofs.is_empty():
+		return points
+	var out := PackedVector3Array()
+	for point: Vector3 in points:
+		if not preload("res://world/footprints.gd").inside(roofs, Vector2(point.x, point.z), 0.0):
+			out.append(point)
+	return out
+
+
+## 다른 저장을 불러오면 옛 자리의 효과를 모두 버린다(물보라 자리, 켜 둔 입자와 안개, 서서히 섞던 값). 비 장막은 바로 맞춘다
+static func forget_shore(host: Object) -> void:  # 시험의 흉내 장면은 Node가 아니다
+	host.set_meta("rain_snap", true)
+	if host.has_meta("rain_cover"):
+		host.remove_meta("rain_cover")
+	for pair: Array in [["air_particles", "release_all"], ["air_particles", "clear_surface"], ["air_volumes", "clear_all"], ["air_director", "reset"]]:
+		var held: Variant = host.get_meta(pair[0]) if host.has_meta(pair[0]) else null
+		if held is Object and held.has_method(pair[1]):
+			held.call(pair[1])
+	var runtime: Variant = host.get_meta("air_runtime") if host.has_meta("air_runtime") else null
+	if runtime is Dictionary:
+		for key: String in ["shore_job", "shore_key", "shore_point", "spray_at", "air_cached_result", "air_targets", "mist_sample_minute", "mist_sample_rain"]:
+			(runtime as Dictionary).erase(key)
+		for key: String in ["handles", "anchors", "suppressed", "strengths"]:
+			if (runtime as Dictionary).get(key) is Dictionary:
+				(runtime[key] as Dictionary).clear()
+
+func _update_curtain(host: Variant, parent: Variant, target: float, wind_ms: Vector2, minute: int, biome: String) -> void:
+	var curtain: Variant = host.get_meta("rain_curtain") if host.has_meta("rain_curtain") else null
+	var snap: bool = host.has_meta("rain_snap")  # 불러오기가 남긴 표시
+	if snap:
+		host.remove_meta("rain_snap")
+	if curtain == null or not is_instance_valid(curtain):
+		if target <= 0.0:
+			host.set_meta("rain_seen_dry", true)
+			return
+		curtain = preload("res://render/rain_curtain.gd").new()
+		parent.add_child(curtain)
+		host.set_meta("rain_curtain", curtain)
+		snap = snap or not host.has_meta("rain_seen_dry")
+	if host.has_method("get_settings"):
+		var settings: Variant = host.get_settings()
+		if settings != null and is_instance_valid(settings) and settings.has_method("get_state"):
+			var state: Variant = settings.get_state()
+			curtain.low = state is Dictionary and state.get("graphics_tier", "HIGH") == "LOW"
+	var light: float = 0.15 + 0.75 * clampf(sin(PI * float(minute - 330) / 840.0), 0.0, 1.0)
+	var cover: float = _rain_cover(host, biome) if target > 0.0 else 0.0
+	host.set_meta("rain_cover", cover)
+	curtain.aim(target, wind_ms, light, cover, snap)
+
+## 지붕 밑과 집 안은 1, 숲 안은 조금. 머리 위로 광선 하나만 쏜다
+
+func _rain_cover(host: Variant, biome: String) -> float:
+	if host.has_meta("in_cabin") and bool(host.get_meta("in_cabin")):
+		return 1.0
+	var body: Variant = host.get("_player")
+	if body is CollisionObject3D and body.is_inside_tree():
+		var from: Vector3 = body.global_position + Vector3(0.0, 1.8, 0.0)
+		var ray := PhysicsRayQueryParameters3D.create(from, from + Vector3(0.0, 6.0, 0.0))
+		ray.exclude = [body.get_rid()]
+		if not body.get_world_3d().direct_space_state.intersect_ray(ray).is_empty():
+			return 1.0
+	return 0.45 if biome.ends_with("FOREST") else 0.0

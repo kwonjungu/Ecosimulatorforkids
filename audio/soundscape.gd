@@ -16,8 +16,10 @@ const CALL_DURATION := {"A02": 0.60, "A05": 0.70, "A06": 0.50, "A07": 0.80, "A08
 
 const ACTIVITY_WINDOWS := {"A02": [[19.0, 24.0], [0.0, 5.0]], "A05": [[5.0, 12.0], [16.0, 20.0]], "A06": [[19.0, 24.0], [0.0, 4.0], [5.0, 10.0]], "A07": [[17.0, 24.0], [0.0, 6.0]], "A08": [[6.0, 18.0]], "A09": [[7.0, 18.0]], "A10": [[5.0, 19.0]]}
 
-const STRIDES := {"grass": 1.9, "sand": 1.7, "dirt": 1.8, "plank": 1.5, "water": 1.4}
-const SURFACE_GAIN := {"plank": 1.0, "water": 0.9, "sand": 0.65, "grass": 0.6}
+const STRIDES := {"grass": 1.9, "sand": 1.7, "dirt": 1.8, "plank": 1.5, "water": 1.4, "mud": 1.6, "rock": 1.75, "gravel": 1.75, "floor": 1.5}
+const StepVoice := preload("res://audio/step_voice.gd")
+const EXTRA_SURFACES: Array[String] = ["gravel", "floor"]  # 발이 닿을 때만 쓰는 것
+const SURFACE_GAIN := {"plank": 1.0, "water": 0.9, "sand": 0.65, "grass": 0.6, "mud": 0.7, "rock": 0.6, "gravel": 0.65, "floor": 0.9}
 
 var _parent: Node3D = null
 var _seed: int = 0
@@ -31,6 +33,8 @@ var _amb_players: Dictionary = {}
 var _amb_levels: Dictionary = {"wind": 0.0, "rain": 0.0, "waves": 0.0, "water": 0.0}
 var _shelter_gain: float = 1.0
 var _step_player: AudioStreamPlayer = null
+var _rain_streams: Array = []  # [바깥 비, 지붕 밑의 둔한 비]
+var _last_variant: Dictionary = {}
 var _master: float = 1.0
 var _ambience: float = 1.0
 var _effects: float = 1.0
@@ -49,6 +53,7 @@ var _craft_player: AudioStreamPlayer = null
 # 소리 합성은 하나에 10~45ms라 처음 낼 때 만들면 화면이 끊긴다. 켤 때 작업 스레드에서 미리 만든다
 var _warm_task: int = -1
 var _warm_box: Dictionary = {}
+var _kept: Dictionary = {}  # reset 이 남긴 미리 만든 소리. 다음에 소리를 쓸 때 _ear 로 돌아간다
 
 static func _warm_wavs(box: Dictionary, seed_value: int, call_ids: Array) -> void:
 	var calls: Dictionary = {}
@@ -56,15 +61,20 @@ static func _warm_wavs(box: Dictionary, seed_value: int, call_ids: Array) -> voi
 		calls[id] = Synth.make_call(id, seed_value + 53)
 	var steps: Dictionary = {}
 	for surface: String in STRIDES.keys():
-		steps[surface] = Synth.make_footstep(surface, seed_value + 67)
+		if not EXTRA_SURFACES.has(surface):
+			steps[surface] = Synth.make_footstep(surface, seed_value + 67)
 	var acts: Dictionary = {}
-	for act: String in ["cloth", "grass_pull", "fruit_pop", "swish", "axe_hit", "dirt_dig", "craft_tap", "drink_gulp"]:
+	for act: String in ["cloth", "grass_pull", "fruit_pop", "swish", "axe_hit", "dirt_dig", "craft_tap", "drink_gulp", "tree_crack", "tree_thud"]:
 		acts[act] = Synth.make_action_sound(act, seed_value + 173)
+	box["step_variants"] = StepVoice.make_all(STRIDES.keys(), seed_value)
 	box["call_wavs"] = calls
 	box["step_wavs"] = steps
 	box["action_wavs"] = acts
 
 func _take_warm(wait: bool) -> void:
+	if not _kept.is_empty():
+		_ear.merge(_kept)
+		_kept = {}
 	if _warm_task < 0 or (not wait and not WorkerThreadPool.is_task_completed(_warm_task)):
 		return
 	WorkerThreadPool.wait_for_task_completion(_warm_task)
@@ -116,6 +126,8 @@ func setup(parent: Node3D, seed_value: int = 0, max_voices: int = MAX_3D_VOICES)
 			ap.autoplay = true
 		_amb_players[String(d[0])] = ap
 		_amb_levels[String(d[0])] = 0.0
+	_rain_streams = [_amb_players["rain"].stream, Synth.make_rain_inside(seed_value + 29, 2.0)]
+	_limit_master()
 	_step_player = AudioStreamPlayer.new()
 	_step_player.name = "FootstepPlayer"
 	_step_player.volume_db = MIN_DB
@@ -147,8 +159,7 @@ func clear() -> void:
 				p.get_parent().remove_child(p)
 			p.free()
 	_amb_players.clear()
-	_amb_levels = {"wind": 0.0, "rain": 0.0, "waves": 0.0, "water": 0.0}
-	_shelter_gain = 1.0
+	_rain_streams = []
 	if is_instance_valid(_step_player):
 		if _step_player.get_parent() != null:
 			_step_player.get_parent().remove_child(_step_player)
@@ -254,6 +265,11 @@ func update(state: Dictionary, delta: float, cam_pos: Vector3, time_sec: float =
 		targets["water"] = water_prox
 	else:
 		targets["water"] = water_prox * 0.35
+	# 보이는 물까지의 거리를 받으면 그것을 따른다: 40m 안에서 가까울수록 크게
+	if state.has("sea_m"):
+		targets["waves"] = clamp(1.0 - _num_or(state.get("sea_m"), 1000.0) / 40.0, 0.0, 1.0) * tide_coef
+		var still: float = 0.35 if state.get("still", false) == true else 1.0
+		targets["water"] = clamp(1.0 - _num_or(state.get("fresh_m"), 1000.0) / 40.0, 0.0, 1.0) * still
 	targets["water"] = targets["water"] + rain_v * 0.25
 	var sheltered_value: Variant = state.get("sheltered", false)
 	var sheltered: bool = false
@@ -404,6 +420,7 @@ func update(state: Dictionary, delta: float, cam_pos: Vector3, time_sec: float =
 	return {"ambience": _amb_levels.duplicate(), "calls_triggered": triggered, "active_voices": get_active_voice_count(), "listen_focus": get_listen_focus(), "eat_sounds_triggered": eat_triggered}
 
 func update_footsteps(distance_moved: float, surface: String) -> int:
+	_take_warm(false)
 	if surface == "":
 		surface = "dirt"
 	_last_surface = surface
@@ -439,8 +456,31 @@ func update_footsteps(distance_moved: float, surface: String) -> int:
 	_step_count += steps
 	return steps
 
+## 발이 땅에 닿은 순간의 소리. 조각 고르기와 크기는 step_voice
+func step_contact(surface: String, speed: float, voice: String = "") -> int:
+	_take_warm(false)
+	if surface == "" or not STRIDES.has(surface):
+		surface = "dirt"
+	_last_surface = surface
+	if _step_player == null:
+		return 0
+	_step_count += 1
+	if surface != "water" or not _wade_sound:  # 물소리는 play_wade가 낸다
+		StepVoice.play(self, surface, speed, voice)
+	return 1
+
+## 겹친 소리가 1.0 을 넘어 찌그러지지 않게 마지막에 한 번 누른다
+static func _limit_master() -> void:
+	for i: int in AudioServer.get_bus_effect_count(0):
+		if AudioServer.get_bus_effect(0, i) is AudioEffectHardLimiter:
+			return
+	var limiter := AudioEffectHardLimiter.new()
+	limiter.ceiling_db = -0.5
+	AudioServer.add_bus_effect(0, limiter)
+
 ## 발이 물에 닿는 때의 소리. 깊을수록 낮고, 빠를수록 크다
 func play_wade(depth: float, strength: float) -> void:
+	_take_warm(false)
 	_wade_sound = true
 	if _step_player == null:
 		return
@@ -590,6 +630,12 @@ func _apply_ambience_db() -> void:
 	for k in _amb_players.keys():
 		var p: AudioStreamPlayer = _amb_players[k]
 		var v: float = float(_amb_levels.get(k, 0.0)) * gain
+		if k == "rain" and _rain_streams.size() == 2:  # 지붕 밑에서는 둔한 소리로 바꾼다
+			var wanted: AudioStream = _rain_streams[1 if _shelter_gain < 0.8 else 0]
+			if p.stream != wanted:
+				p.stream = wanted
+				if p.is_inside_tree():
+					p.play()
 		p.volume_db = MIN_DB if v <= 0.0005 else clamp(linear_to_db(v), MIN_DB, 0.0)
 
 func _apply_step_volume(norm: String) -> void:
@@ -745,6 +791,10 @@ func reset() -> void:
 	_call_acc.clear()
 	_call_counts.clear()
 	_call_cursor.clear()
+	# 미리 만든 소리 자료는 남기고 재생 상태만 지운다. 다시 만들면 첫 발소리와 울음에서 프레임이 6~40ms 늘어난다
+	for k: String in ["call_wavs", "step_wavs", "step_variants", "action_wavs", "eat_wav"]:
+		if _ear.has(k):
+			_kept[k] = _ear[k]
 	_ear.clear()
 	for k in _amb_levels.keys():
 		_amb_levels[k] = 0.0
@@ -752,7 +802,8 @@ func reset() -> void:
 	_apply_ambience_db()
 
 func play_action(kind: String, stage: String, position: Vector3) -> Dictionary:
-	var kinds: Array[String] = ["pick_low", "pick_high", "inspect", "chop", "plant", "craft", "drink"]
+	_take_warm(false)
+	var kinds: Array[String] = ["pick_low", "pick_high", "inspect", "chop", "plant", "craft", "drink", "fell"]
 	if not kinds.has(kind) or (stage != "start" and stage != "contact"):
 		return {"ok": false}
 	if _parent == null or _voice_players.is_empty():
@@ -774,6 +825,10 @@ func play_action(kind: String, stage: String, position: Vector3) -> Dictionary:
 				sound_id = "craft_tap"
 			"drink":
 				sound_id = "drink_gulp"
+			"fell":
+				sound_id = "tree_thud"
+	elif kind == "fell":
+		sound_id = "tree_crack"
 	if not _ear.has("action_wavs") or not _ear["action_wavs"] is Dictionary:
 		_ear["action_wavs"] = {}
 	var action_wavs: Dictionary = _ear["action_wavs"]

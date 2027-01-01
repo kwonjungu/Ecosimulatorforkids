@@ -98,6 +98,9 @@ static func water_in_view(world: Object, camera: Camera3D, aspect: float) -> boo
 static func _any_mesh_in_view(root: Node, planes: Array) -> bool:
 	for child: Node in root.get_children():
 		var mesh: MeshInstance3D = child as MeshInstance3D
+		# 평면 반사는 호수와 습지 물에만 쓴다. 바다나 강만 보이면 그릴 까닭이 없다
+		if mesh != null and String(mesh.name).begins_with("Water_") and not String(mesh.name) in ["Water_LAKE", "Water_WETLAND"]:
+			continue
 		if mesh != null and mesh.is_inside_tree() and box_in_view(mesh.global_transform * mesh.get_aabb(), planes):
 			return true
 	return false

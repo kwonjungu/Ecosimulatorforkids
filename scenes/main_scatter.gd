@@ -25,6 +25,9 @@ func update(host: Variant, delta: float) -> Dictionary:
 	if not have_assets:
 		assets = _merge_assets(host)
 		host.set_meta("scatter_assets", assets)
+		var tread: RefCounted = preload("res://render/tread.gd").new()
+		tread.bind(assets)
+		host.set_meta("tread", tread)
 	if assets.is_empty():
 		return {"ok": false}
 	var view: Variant = null
@@ -55,6 +58,9 @@ func update(host: Variant, delta: float) -> Dictionary:
 	var keep_out: Array[Rect2] = _keep_out(host, world, pxz)
 	var budget_ms: float = 25.0 if first_call else 3.0
 	var result: Variant = view.update(root, world, pxz, assets, 7, keep_out, budget_ms)
+	if host.has_method("_current_minute") and host.get("_sim") != null:
+		# 부팅 때의 ScatterBoot 는 update 안에서 진짜 ScatterView 로 바뀐다. 바뀐 것을 다시 읽는다
+		preload("res://render/float_follow.gd").run(host.get_meta("scatter_view"), world, host._current_minute(), host.get("_sim").get_weather())
 	if result is Dictionary:
 		return result
 	return {"ok": false}

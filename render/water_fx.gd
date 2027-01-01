@@ -250,6 +250,16 @@ func _init() -> void:
 	waves.fill(Vector4(0, 0, -100, 0))
 
 
+## 불러온 뒤: 떠 있던 방울, 고리, 물막, 발자국, 파문을 지운다
+func clear() -> void:
+	for pool: MultiMesh in [drops, rings, sheets, prints]:
+		for i in pool.instance_count:
+			pool.set_instance_color(i, Color(0, 0, 0, 0))
+			pool.set_instance_custom_data(i, Color(0, 0, -100.0, 0))
+	waves.fill(Vector4(0, 0, -100, 0))
+	_waves_new = true
+
+
 func bow(at: Vector3, heading: Vector2, strength: float) -> void:
 	_bow.visible = strength > 0.02 and heading.length_squared() > 0.5
 	if _bow.visible:
@@ -414,21 +424,28 @@ func _jet(from: Vector3, v: Vector3, width: float, floor_y: float, ring: bool) -
 		drop(from + _around(0.012), v * f + _around(0.07), width * (1.0 - 0.17 * k), floor_y, ring and k == 0, 0.85)
 
 
+## 발이 물을 친 쪽: 나아가는 중이면 앞과 옆으로 몰리고(뒤로는 거의 없다), 서 있으면 아무 쪽이나
+func _kicked(carry: Vector3) -> Vector3:
+	var a: float = _rng.randf() * TAU
+	if Vector2(carry.x, carry.z).length() > 0.5:
+		a = atan2(carry.z, carry.x) + _rng.randfn(0.0, 0.8)
+	return Vector3(cos(a), 0.0, sin(a))
+
+
 ## 디딜 때 얇은 막이 솟았다가 줄기와 방울로 갈라진다. power 0~1
 func crown(at: Vector3, power: float, carry: Vector3) -> void:
 	sheet(at, 0.08, 0.26 + 0.26 * power, 0.055 + 0.1 * power, 0.3 + 0.14 * power, false, 0.9, true)
 	var jets: int = int(6 + 8 * power)
 	for i in jets:
-		var a: float = TAU * float(i) / float(jets) + _rng.randf_range(-0.3, 0.3)
-		var out := Vector3(cos(a), 0.0, sin(a))
-		var v: Vector3 = out * _rng.randf_range(0.35, 0.8) * (1.0 + 1.1 * power) + carry * 0.3
-		v.y = _rng.randf_range(0.8, 1.6) * (0.8 + 1.2 * power)
-		_jet(at + out * 0.1 + Vector3(0, 0.03, 0), v, _size(0.006, 0.012), at.y, i % 2 == 0)
+		var out: Vector3 = _kicked(carry)
+		var v: Vector3 = out * _rng.randf_range(0.2, 1.1) * (1.0 + 1.1 * power) + carry * 0.3
+		v.y = _rng.randf_range(0.4, 1.9) * (0.8 + 1.2 * power)
+		_jet(at + out * _rng.randf_range(0.03, 0.16) + Vector3(0, 0.03, 0), v, _size(0.005, 0.015), at.y, i % 2 == 0)
 	for i in int(10 + 24 * power):
-		var out: Vector3 = _around(1.0)
-		var v: Vector3 = out * _rng.randf_range(0.5, 1.3) * (1.0 + power) + carry * 0.35
-		v.y = _rng.randf_range(0.6, 1.9) * (0.8 + 1.2 * power)
-		drop(at + out * 0.1, v, _size(0.003, 0.014), at.y, i % 6 == 0)
+		var out: Vector3 = _kicked(carry) * _rng.randf_range(0.3, 1.0)
+		var v: Vector3 = out * _rng.randf_range(0.4, 1.7) * (1.0 + power) + carry * 0.35
+		v.y = _rng.randf_range(0.3, 2.3) * (0.8 + 1.2 * power)
+		drop(at + out * 0.1, v, _size(0.003, 0.016), at.y, i % 3 == 0)
 	ring_at(at, 0.08, 0.45 + 0.5 * power, 1.0 + 0.6 * power, 0.55)
 	ring_at(at, 0.06, 0.16 + 0.22 * power, 0.45, 0.8, Vector2.ZERO, 0.0, 1.0)
 

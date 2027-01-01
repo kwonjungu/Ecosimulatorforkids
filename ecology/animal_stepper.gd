@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Grid: Script = preload("res://core/grid.gd")
+const SquirrelBush = preload("res://ecology/squirrel_bush.gd")
 const SquirrelTracker: Script = preload("res://ecology/squirrel_tracker.gd")
 const Activation: Script = preload("res://ecology/activation.gd")
 const Senses: Script = preload("res://ecology/senses.gd")
@@ -87,6 +88,8 @@ static func step(ctx: Dictionary, dt: float) -> Dictionary:
 	var at_now: Variant = ctx.get("player_pos", null)
 	var sense: Dictionary = Senses.read(store, at_now if at_now is Vector2 else Vector2.ZERO, dt, _dict_of(ctx.get("waterways", {})), int(ctx.get("minute", 0)), _dict_of(ctx.get("weather", {})))
 	ctx["sense"] = sense
+	# 덤불은 두 판이 같이 여기서 고른다(앞 걸음의 먹이 목록을 쓴다)
+	SquirrelBush.plan(store, activation, _dict_of(ctx.get("waterways", {})), _dict_of(ctx.get("plant_biomass_map", {})), _dict_of(ctx.get("landmarks", {})), int(ctx.get("minute", 0)), ctx["player_pos"] if ctx.get("player_pos") is Vector2 else Vector2.INF)
 	# Rust 판: 본체는 native\animals 의 stepper, 흔적 시계와 다람쥐는 아래 GDScript 를 같이 쓴다
 	if wander.get_script() == Wander:
 		var core: Object = wander.rust_core()
@@ -155,6 +158,13 @@ static func step(ctx: Dictionary, dt: float) -> Dictionary:
 			first_left -= 1
 			refresh = true
 		var species_id: String = str(agent.get("species_id", ""))
+		if species_id == "A04" and wander.has_method("rehome_fish"):
+			var was: Vector2 = _vec2_of(agent.get("position", Vector2.INF))
+			if was.is_finite():
+				var home: Vector2 = wander.rehome_fish(was, waterways, now_minute, weather)
+				if home != was:
+					agent["position"] = home
+					agent["home_cell_id"] = floori((home.y + 1024.0) / 16.0) * 128 + floori((home.x + 1024.0) / 16.0)
 		var food_sources: Array = []
 		if refresh:
 			var diet: Array = []
@@ -180,6 +190,10 @@ static func step(ctx: Dictionary, dt: float) -> Dictionary:
 		before_hunger[key] = hunger
 		if species_id == "A06":
 			agent["want"] = _want(store, key)
+			var bush: Dictionary = _dict_of(_dict_of(store.get("bush", {})).get(key, {}))
+			if bush.has("stand"):
+				agent["bush_stand"] = bush["stand"]
+				agent["bush_at"] = bush["at"]
 			before_by_id[key] = agent
 		enriched.append(agent)
 	if wander.has_method("set_held"):

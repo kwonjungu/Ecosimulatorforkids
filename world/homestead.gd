@@ -301,6 +301,8 @@ func plan(world: RefCounted, assets: Dictionary, seed_value: int = 7) -> Diction
 		"field": _make_path(world, settlement, field_goal, safe, n, cabin_xz, cabin_rect, bfs),
 	}
 	paths.merge(_landmark_paths(world, settlement, marks, safe, n, cabin_xz, cabin_rect, bfs))
+	for key: Variant in paths:  # 곧은 길을 굽힌다. world/landmark_trails.gd 의 풀도 같은 셈이라 띠와 어긋나지 않는다
+		paths[key] = preload("res://world/trail_bend.gd").meander(world, paths[key], cabin_rect, cabin_xz + Vector2(8.0, -7.5))
 	var trails: Dictionary = {}
 	if not _valid_variants(assets, "trail_grass").is_empty():
 		var arr: Array = []
@@ -309,7 +311,8 @@ func plan(world: RefCounted, assets: Dictionary, seed_value: int = 7) -> Diction
 			var step: int = 4 if key in ["camp", "lookout", "wetland"] else 1
 			for i in range(0, pts.size(), step):
 				var yaw: float = (pts[i + 1] - pts[i]).angle() if i + 1 < pts.size() else 0.0
-				var lateral: Vector2 = Vector2(-sin(yaw), cos(yaw)) * rng.randf_range(-0.35, 0.35)
+				var side: float = rng.randf_range(-0.35, 0.35)
+				var lateral: Vector2 = Vector2(-sin(yaw), cos(yaw)) * (side + (0.4 if side >= 0.0 else -0.4))  # 풀은 가운데가 아니라 가장자리에
 				var e4: Dictionary = _try_place(world, assets, "trail_grass", pts[i] + lateral, yaw, cabin_rect, door_rect, placed, rng, true)
 				if not e4.is_empty():
 					arr.append(e4)

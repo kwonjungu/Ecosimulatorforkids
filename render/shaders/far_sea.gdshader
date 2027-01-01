@@ -5,6 +5,7 @@ uniform vec3 deep_color : source_color = vec3(0.03, 0.14, 0.24);
 uniform vec3 horizon_color : source_color = vec3(0.46, 0.72, 0.94);
 uniform float time_sec = 0.0;
 uniform vec2 cam_xz = vec2(0.0, 0.0);
+uniform float dusk_mirror : hint_range(0.0, 1.0) = 0.0;  // 어스름에만: 먼 바다가 하늘을 비춰 수평선의 진한 띠가 없게
 uniform vec2 wind_dir_a = vec2(1.0, 0.0);
 uniform vec2 wind_dir_b = vec2(0.6, 0.8);
 uniform float wave_speed_a : hint_range(0.0, 4.0) = 0.35;
@@ -40,6 +41,13 @@ void fragment() {
 	n = mix(vec3(0.0, 1.0, 0.0), n, wave_strength * (1.0 - fade));
 	n = normalize(n);
 	NORMAL = normalize((MODEL_MATRIX * vec4(n, 0.0)).xyz);
+	float mirror = dusk_mirror * smoothstep(60.0, 420.0, dist_m);
+	// 어스름에는 수평선 바로 아래 몇 화소(내려다보는 각 0.6도 안)만 걷어 하늘이 보이게 한다. 비추기로는 하늘의 푸른 쪽이 섞여 띠가 남았다.
+	// 거리로 자르면 언덕에서 바다가 끊긴다
+	float down = (INV_VIEW_MATRIX * vec4(VIEW, 0.0)).y;
+	if (dusk_mirror * (1.0 - smoothstep(0.008, 0.012, down)) > fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))))) {
+		discard;
+	}
 	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 4.0);
 	// 빛받은 지평선색은 하늘보다 밝아 수평선 앞에 흰 띠가 생긴다. 바다는 멀리서도 하늘보다 조금 짙게 둔다
@@ -48,5 +56,10 @@ void fragment() {
 	ROUGHNESS = mix(0.24, 1.0, fade);
 	SPECULAR = mix(0.55, 0.0, fade);
 	EMISSION = horizon_color * (fade * 0.08);
+	METALLIC = mirror;
+	ALBEDO = mix(ALBEDO, vec3(0.62), mirror);
+	SPECULAR = mix(SPECULAR, 0.5, mirror);
+	ROUGHNESS = mix(ROUGHNESS, 0.04, mirror);
+	EMISSION *= 1.0 - mirror;
 }
 

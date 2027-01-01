@@ -1,10 +1,10 @@
 # file: ui/settings_state.gd
 extends RefCounted
 
-const ACTIONS: Array[String] = ["forward", "back", "left", "right", "sprint", "gather", "inventory", "crafting", "journal", "inspect", "save", "load"]
+const ACTIONS: Array[String] = ["forward", "back", "left", "right", "sprint", "gather", "map", "inventory", "crafting", "journal", "inspect", "save", "load"]
 const DEFAULT_BINDINGS := {
 	"forward": KEY_W, "back": KEY_S, "left": KEY_A, "right": KEY_D, "sprint": KEY_SHIFT,
-	"gather": KEY_E, "inventory": KEY_TAB, "crafting": KEY_C, "journal": KEY_J,
+	"gather": KEY_E, "map": KEY_TAB, "inventory": KEY_I, "crafting": KEY_C, "journal": KEY_J,
 	"inspect": KEY_F, "save": KEY_F5, "load": KEY_F9,
 }
 const GRAPHICS_TIERS: Array[String] = ["LOW", "MEDIUM", "HIGH"]
@@ -55,6 +55,10 @@ static func _sanitize_bindings(value: Variant) -> Dictionary:
 	if typeof(value) != TYPE_DICTIONARY:
 		return DEFAULT_BINDINGS.duplicate()
 	var src: Dictionary = value
+	# 지도가 생기기 전 저장: 소지품이 옛 기본 키(Tab) 그대로면 새 기본 키(I)로 옮기고 Tab은 지도에 준다. 바꿔 둔 키는 그대로
+	if not src.has("map") and typeof(src.get("inventory")) == TYPE_INT and int(src.get("inventory")) == KEY_TAB:
+		src = src.duplicate()
+		src.erase("inventory")
 	var used: Dictionary = {}
 	var out: Dictionary = {}
 	for action: String in ACTIONS:

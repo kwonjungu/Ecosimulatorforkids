@@ -22,7 +22,17 @@ static func of(main: Node) -> Array:
 			"farmland":
 				_add(out, node.transform, Rect2(-2.6, -1.9, 5.2, 3.8))
 			"bridge":
-				_add(out, node.transform, Rect2(-2.1, -8.2, 4.2, 16.4), true)
+				# 끝의 돌계단(EndRamps)까지 비운다
+				var near: float = -8.2
+				var far: float = 8.2
+				var ramps: Node = node.get_node_or_null("EndRamps")
+				for part: Node in ramps.get_children() if ramps != null else []:
+					var shape: CollisionShape3D = part as CollisionShape3D
+					if shape != null and shape.shape is ConvexPolygonShape3D:
+						for point: Vector3 in (shape.shape as ConvexPolygonShape3D).points:
+							near = minf(near, point.z)
+							far = maxf(far, point.z)
+				_add(out, node.transform, Rect2(-2.1, near, 4.2, far - near), true)
 			"wetland_deck":
 				var back: float = -3.1
 				var body: Node = node.get_node_or_null("DeckCollision")

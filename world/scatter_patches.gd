@@ -24,6 +24,23 @@ static func weight(kind: String, xz: Vector2, seed_value: int) -> float:
 		return 0.085 if bare_noise.get_noise_2d(xz.x, xz.y) > 0.50 else 1.06
 	return 1.0
 
+## 풀밭은 한결같지 않다. 짐승이 드나드는 열매 덤불(칸마다 한가운데) 둘레와 그 사이로 이어진 빈터는 뜯겨 짧다.
+## 온통 60cm 이삭이면 28cm 짐승은 어디 서 있어도 앞의 풀에 묻힌다(12-31). 심는 자리와 수는 그대로 두고 키만 준다
+const TURF: PackedStringArray = ["sward_meadow", "sward_tall", "sward_dry", "sward_low", "grass_seed", "grass_mid", "grass_tall", "grass_dry"]
+const TURF_LOW := 0.25
+const TURF_SEED := 505
+const _CELL := 16.0
+
+static func height_share(kind: String, xz: Vector2) -> float:
+	return lerpf(1.0, TURF_LOW, lawn(xz)) if TURF.has(kind) else 1.0
+
+## 0이면 키 큰 풀, 1이면 짧은 잔디
+static func lawn(xz: Vector2) -> float:
+	var middle: Vector2 = (xz / _CELL).floor() * _CELL + Vector2.ONE * _CELL * 0.5
+	var reach: float = 5.0 + 3.0 * _make_noise(TURF_SEED, 1.0 / 20.0).get_noise_2d(xz.x, xz.y)
+	var around: float = 1.0 - smoothstep(reach - 1.5, reach + 2.0, xz.distance_to(middle))
+	return maxf(around, smoothstep(0.15, 0.45, _make_noise(TURF_SEED + 1, 1.0 / 34.0).get_noise_2d(xz.x, xz.y)))
+
 static func yaw(kind: String, xz: Vector2, world: RefCounted) -> float:
 	if kind != "wrack_line" or world == null or not is_finite(xz.x) or not is_finite(xz.y) or not world.has_method("height_at"):
 		return NAN

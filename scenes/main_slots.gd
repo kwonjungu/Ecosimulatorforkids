@@ -7,7 +7,7 @@ const SaveFile := preload("res://core/save_file.gd")
 const SaveState := preload("res://play/save_state.gd")
 
 
-func save_game(host: Variant, slot: String = "quick") -> Dictionary:
+func save_game(host: Variant, slot: String = "quick", later: PackedByteArray = PackedByteArray()) -> Dictionary:  # later: 쓰지 않고 묶음만("pack"). 자동 저장
 	var case_obj: Variant = null
 	if host.has_meta("case"):
 		case_obj = host.get_meta("case")
@@ -15,13 +15,13 @@ func save_game(host: Variant, slot: String = "quick") -> Dictionary:
 	if host._sim == null or host._player == null or not (case_obj is RefCounted):
 		result = {"ok": false, "code": "NOT_READY"}
 	else:
-		var pack_result: Dictionary = SaveState.new().pack(host._sim, case_obj as RefCounted, host._player.position, host._yaw, host._pitch)
+		var pack_result: Dictionary = SaveState.new().pack(host._sim, case_obj as RefCounted, host._player.position, host._yaw, host._pitch, later)
 		pack_result["hint_memory"] = preload("res://play/hint_memory.gd").new().capture(host)
 		if host.has_meta("camera_zoom_distance"):
 			pack_result["camera_zoom"] = float(host.get_meta("camera_zoom_distance"))
 		if host is Node:
-			pack_result["stumps"] = preload("res://render/stumps.gd").pack(host)
-		pack_result["swim"] = host._player.swim_state() if host._player.has_method("swim_state") else {}
+			pack_result["stumps"] = preload("res://render/stumps.gd").pack(host); pack_result["felled"] = preload("res://render/tree_fall.gd").pack(host)
+		pack_result["swim"] = host._player.swim_state() if host._player.has_method("swim_state") else {}; pack_result["saved_at"] = Time.get_unix_time_from_system(); pack_result["map_seen"] = preload("res://scenes/main_map.gd").seen(host).duplicate()  # saved_at: 새것 견주기
 		if host.has_meta("case_book"):
 			var book_value: Variant = host.get_meta("case_book")
 			if book_value is RefCounted and (book_value as RefCounted).has_method("get_state"):
@@ -43,12 +43,12 @@ func save_game(host: Variant, slot: String = "quick") -> Dictionary:
 		if not bool(pack_result.get("ok", false)):
 			result = {"ok": false, "code": "PACK_FAILED"}
 		else:
-			var write_result: Dictionary = SaveFile.write(slot, pack_result)
+			var write_result: Dictionary = SaveFile.write(slot, pack_result) if later.is_empty() else {"ok": true}
 			if not bool(write_result.get("ok", false)):
 				result = {"ok": false, "code": String(write_result.get("code", "NO_WRITE"))}
 			else:
-				result = {"ok": true, "code": "OK", "slot": slot}
-	if host._hud != null:
+				result = {"ok": true, "code": "OK", "slot": slot}.merged({} if later.is_empty() else {"pack": pack_result})
+	if host._hud != null and later.is_empty():
 		var display_code: String = String(result.get("code", ""))
 		if bool(result.get("ok", false)):
 			display_code = "저장했다"
@@ -57,13 +57,13 @@ func save_game(host: Variant, slot: String = "quick") -> Dictionary:
 
 
 func load_game(host: Variant, slot: String = "quick") -> Dictionary:
-	var case_obj: Variant = null
-	if host.has_meta("case"):
-		case_obj = host.get_meta("case")
+	var case_obj: Variant = host.get_meta("case") if host.has_meta("case") else null
 	var result: Dictionary = {}
 	if host._sim == null or host._player == null or host._world == null or not (case_obj is RefCounted):
 		result = {"ok": false, "code": "NOT_READY"}
 	else:
+		if host.has_meta("autosave"):
+			host.get_meta("autosave").drop()  # 돌던 자동 저장이 불러오기 전 상태를 남기지 않게
 		var read_result: Dictionary = SaveFile.read(slot)
 		if not bool(read_result.get("ok", false)):
 			result = {"ok": false, "code": String(read_result.get("code", "NO_FILE"))}
@@ -144,7 +144,7 @@ func load_game(host: Variant, slot: String = "quick") -> Dictionary:
 				host._pitch = float(unpack_result.get("pitch", 0.0))
 				host._player.position = pos
 				host._player.velocity = Vector3.ZERO
-				host._player.set_camera_angles(host._yaw, host._pitch)
+				host._player.set_camera_angles(host._yaw, host._pitch); preload("res://scenes/main_map.gd").restore(host, (read_result.get("state") as Dictionary).get("map_seen"))
 				if host._player.has_method("restore_swim"):
 					var saved: Dictionary = read_result.get("state")
 					host._player.restore_swim(saved.get("swim"))
@@ -210,15 +210,15 @@ func load_game(host: Variant, slot: String = "quick") -> Dictionary:
 					var action_value: Variant = host.get_meta("player_action")
 					if action_value is Object and is_instance_valid(action_value as Object) and (action_value as Object).has_method("cancel"):
 						(action_value as Object).call("cancel")
-				host.set_meta("action_view", {"active": false, "kind": "", "phase": 0.0, "contact": false, "target": Vector3.ZERO, "payload": {}, "cancelled": false})
-				for stale_key: String in ["action_result", "player_inspect", "field_sight_recorded", "field_sight_seconds", "watch_seconds", "rain_trace_minute", "foot_pos", "foot_pos_3d", "prompt_look", "wildlife_traces"]:  # 발자리를 남기면 불러온 첫 프레임에 헛발소리가 난다
+				host.set_meta("action_view", {"active": false, "kind": "", "phase": 0.0, "contact": false, "target": Vector3.ZERO, "payload": {}, "cancelled": false}); preload("res://scenes/main_air.gd").forget_shore(host)  # 옛 자리의 물보라
+				for stale_key: String in ["action_result", "player_inspect", "field_sight_recorded", "field_sight_seconds", "watch_seconds", "rain_trace_minute", "foot_pos", "foot_pos_3d", "live_totals", "live_totals_wait", "inspect_next", "sky_overcast", "sky_overcast_total", "sky_overcast_time", "prompt_look", "wildlife_traces"]:  # 발자리를 남기면 불러온 첫 프레임에 헛발소리가 난다
 					if host.has_meta(stale_key):
 						host.remove_meta(stale_key)
 				var stumps: Node = host.get_node_or_null("Stumps") if host is Node else null
 				if stumps != null:
 					stumps.free()
 				if host is Node3D:  # 그루터기는 저장의 것으로 다시 세운다. 옛 저장에는 없다
-					preload("res://render/stumps.gd").restore(host, state_dict.get("stumps"))
+					preload("res://render/stumps.gd").restore(host, state_dict.get("stumps")); preload("res://render/tree_fall.gd").restore(host, state_dict.get("felled"))
 				# 포식 흔적의 기준값을 불러온 장부에 맞춘다. 안 그러면 지난 죽음이 지금 것으로 한꺼번에 남거나, 새 죽음이 안 남는다
 				var eco: Variant = host._sim.get_ecosystem() if host._sim.has_method("get_ecosystem") else null
 				if eco != null and eco.has_method("get_ledger"):
@@ -227,8 +227,8 @@ func load_game(host: Variant, slot: String = "quick") -> Dictionary:
 					for sid: Variant in ledger:
 						deaths[sid] = int((ledger[sid] as Dictionary).get("predation_deaths", 0))
 					host.set_meta("wildlife_predation_deaths", deaths)
-				if state_dict.get("camera_zoom") is float:
-					host.set_meta("camera_zoom_distance", clampf(float(state_dict["camera_zoom"]), 2.5, 8.0))
+				var zoom: Variant = state_dict.get("camera_zoom")  # 없는 옛 저장은 기본 거리
+				host.set_meta("camera_zoom_distance", clampf(float(zoom), 2.5, 8.0) if zoom is float else 4.5)
 				host.set_meta("hint_walk_seconds", 0.0)
 				var observations: int = 0
 				if host._sim.has_method("get_journal"):

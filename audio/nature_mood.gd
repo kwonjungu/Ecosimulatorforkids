@@ -253,6 +253,8 @@ func update(host: Node, state: Dictionary, delta: float) -> Dictionary:
 	if is_instance_valid(sound) and sound.has_method("get_master_volume") and sound.has_method("get_ambience_volume"):
 		volume = float(sound.call("get_master_volume")) * float(sound.call("get_ambience_volume"))
 	var gain: float = night_gain(minute, biome) * volume
+	if is_instance_valid(sound) and sound.has_method("get_ambience_level"):
+		gain *= 1.0 - 0.65 * clampf(float(sound.call("get_ambience_level", "rain")) * 2.0, 0.0, 1.0)  # 빗속의 밤벌레
 	if gain <= 0.0005:
 		chorus.volume_db = MIN_DB
 	else:

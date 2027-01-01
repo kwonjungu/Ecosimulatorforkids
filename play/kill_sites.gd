@@ -18,7 +18,7 @@ static func rows(sim: Variant) -> Array:
 	var log: Variant = sim.get_trace_log() if sim != null else null
 	if not (log is RefCounted):
 		return []
-	return (log.events() as Array).filter(func(e: Dictionary) -> bool: return e.get("kind") == "kill" and float(e.get("freshness", 0.0)) > 0.0)
+	return ((log.events_of("kill") if log.has_method("events_of") else log.events()) as Array).filter(func(e: Dictionary) -> bool: return e.get("kind") == "kill" and float(e.get("freshness", 0.0)) > 0.0)
 
 
 ## 눈앞(2.5m, 정면 45도, 발밑)의 사냥 자리 가운데 정면에 가장 가까운 것. "angle" 을 덧붙여 돌려준다

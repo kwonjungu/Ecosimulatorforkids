@@ -88,12 +88,12 @@ func _probe_incident_restore(incident: RefCounted, state: Dictionary) -> bool:
 	return _incident_state_matches(current_dict, state)
 
 
-func pack(sim: RefCounted, incident: RefCounted, position: Vector3, yaw: float, pitch: float) -> Dictionary:
+func pack(sim: RefCounted, incident: RefCounted, position: Vector3, yaw: float, pitch: float, later: PackedByteArray = PackedByteArray()) -> Dictionary:  # later: 시뮬레이션 글을 나중에 채울 때의 빈자리
 	if sim == null or incident == null:
 		return {"ok": false}
 	if not position.is_finite() or not is_finite(yaw) or not is_finite(pitch):
 		return {"ok": false}
-	var bytes: PackedByteArray = sim.encode_save()
+	var bytes: PackedByteArray = sim.encode_save() if later.is_empty() else later
 	if bytes.is_empty():
 		return {"ok": false}
 	var incident_state_value: Variant = incident.get_state()

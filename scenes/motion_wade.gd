@@ -19,7 +19,9 @@ uniform float water_h = 0.0;
 varying float h;
 void vertex() {
 	h = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y - base_y;
-	VERTEX += NORMAL * 0.002;
+	// 법선으로 부풀리면 윤곽 밖과 맞닿은 곳에 어두운 테가 생긴다. 눈 쪽으로만 아주 조금 당긴다(화면 자리는 그대로)
+	vec3 eye = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
+	VERTEX += normalize(eye - VERTEX) * 0.0006;
 }
 void fragment() {
 	float m = 1.0 - smoothstep(line - 0.05, line + 0.03, h);
@@ -46,7 +48,7 @@ var _cells: Dictionary = {}
 var _cells_at: float = -10.0
 var _wake_wait: float = 0.0
 var _drip_wait: float = 0.0
-var _body_y: float = 0.0
+var _body_y: float = -INF
 var _animals: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
 
@@ -63,6 +65,16 @@ static func drawn_surface(waterways: Dictionary, xz: Vector2, minute: int, weath
 	if gx < 0 or gz < 0 or gx >= n or gz >= n:
 		return -INF
 	var cid: int = gz * n + gx
+	if (waterways.get("shape2_corners", {}) as Dictionary).has(cid):  # 섬 모양 2의 새 강 칸(16 m 물 몸이 없다)
+		return float(Water.surface_at(xz, minute, weather, waterways)["y"])
+	# 새 물도 칸마다 모서리 넷을 한 번만 잰다(Water.surface_at 과 같은 식). 마리마다 다시 재면 3배 느렸다
+	if Water.unified and not cache.has(cid):
+		var body: Dictionary = Water.cell_body(cid, waterways)
+		var four := PackedFloat32Array()
+		if not body.is_empty():
+			for c: Array in [[gx, gz], [gx + 1, gz], [gx + 1, gz + 1], [gx, gz + 1]]:
+				four.append(Water.corner_surface(c[0], c[1], minute, weather, waterways, body))
+		cache[cid] = four
 	if not cache.has(cid):
 		var found: Dictionary = Water.water_at_cell(cid, minute, weather, waterways)
 		if String(found.get("kind", "DRY")) == "DRY":
@@ -81,6 +93,30 @@ static func drawn_surface(waterways: Dictionary, xz: Vector2, minute: int, weath
 	if fxz.y <= fxz.x:
 		return y[0] + (y[1] - y[0]) * fxz.x + (y[2] - y[1]) * fxz.y
 	return y[0] + (y[2] - y[3]) * fxz.x + (y[3] - y[0]) * fxz.y
+
+
+## 불러온 뒤: 앞 자리의 젖은 옷, 수면 높이, 발 상태와 물보라를 버린다. 물에 선 저장이면 다음 프레임에 다시 젖는다
+func reset(host: Variant) -> void:
+	wet = 0.0
+	wet_line = 0.0
+	depth = 0.0
+	_state = [{}, {}]
+	_cells.clear()
+	_cells_at = -10.0
+	_body_y = -INF
+	_animals.clear()
+	_wake_wait = 0.0
+	_drip_wait = 0.0
+	_drift_wait = 0.0
+	if _overlaid and is_instance_valid(_skeleton):
+		for mesh: Node in _skeleton.find_children("*", "MeshInstance3D", true, false):
+			(mesh as MeshInstance3D).material_overlay = null
+	_overlaid = false
+	if is_instance_valid(fx):
+		fx.clear()
+	var player: Variant = host.get("_player")
+	if player is Node:
+		(player as Node).remove_meta("wade_depth")
 
 
 func tick(host: Variant, delta: float) -> Dictionary:
@@ -127,8 +163,9 @@ func tick(host: Variant, delta: float) -> Dictionary:
 	var speed: float = Vector2(velocity.x, velocity.z).length()
 	body.set_meta("wade_depth", depth)
 	# 위에서 떨어져 물에 든다
-	if depth > 0.12 and velocity.y < -2.5 and _body_y - surface >= -0.05:
-		fx.plunge(Vector3(here.x, surface, here.y), velocity)
+	var fall: float = (_body_y - feet_y) / delta  # 헤엄이 시작되면 velocity.y 는 0 이라 자리로 잰다
+	if _body_y >= surface and feet_y < surface and fall > 2.0 and fall < 30.0:
+		fx.plunge(Vector3(here.x, surface, here.y), Vector3(velocity.x, -fall, velocity.z))
 		_note("plunge", -1)
 		_sound(1.0, 1.0)
 	_body_y = feet_y
@@ -160,6 +197,7 @@ func tick(host: Variant, delta: float) -> Dictionary:
 		var on_water := Vector3(xz.x, water_y, xz.y)
 		if under and not was_under and deep > 0.02:  # 발이 물낯을 뚫고 들어간다
 			fx.crown(on_water, power, velocity)
+			_spray(on_water, power, velocity)
 			_note("enter", side)
 			_sound(deep, power)
 		elif was_under and not under and speed > 0.3:  # 발이 물에서 나온다
@@ -240,6 +278,20 @@ func _deep_step(at: Vector3, deep: float, power: float, velocity: Vector3, flow:
 		v.y = _rng.randf_range(0.6, 1.4) + 1.3 * power
 		fx.drop(at + Vector3(_rng.randf_range(-0.1, 0.1), 0.0, _rng.randf_range(-0.1, 0.1)), v, _rng.randf_range(0.007, 0.017), at.y, i % 4 == 0)
 	fx.ring_at(at, 0.1, 0.25 + 0.2 * power, 0.5, 0.45 + 0.4 * power, flow, 0.0, 1.0)
+	_spray(at, power, velocity)
+
+
+# 뛰는 발이 닿으면 앞과 양옆으로 크게 튄다. 걷기(power 0.45 아래)에는 더하지 않는다
+func _spray(at: Vector3, power: float, velocity: Vector3) -> void:
+	if power < 0.45:
+		return
+	var forward := Vector3(velocity.x, 0.0, velocity.z).normalized()
+	var aside := Vector3(-forward.z, 0.0, forward.x)
+	for i in int(34.0 * power):
+		var s: float = 1.0 if i % 2 == 0 else -1.0
+		var v: Vector3 = forward * _rng.randf_range(0.6, 2.6) + aside * s * _rng.randf_range(0.5, 1.7)
+		v.y = _rng.randf_range(1.0, 2.6) * power
+		fx.drop(at + forward * 0.08 + aside * s * 0.07, v, _rng.randf_range(0.01, 0.024), at.y, i % 5 == 0)
 
 
 ## 뒤로 벌어지는 물결 자국과 몸 둘레의 거품
@@ -358,6 +410,11 @@ func _note(kind: String, side: int) -> void:
 
 
 func _sound(deep: float, power: float) -> void:
+	# 사람에게 들리는 물소리를 동물도 듣는다(ecology/senses.gd). 걸음 사이가 비지 않게 0.6초 남긴다
+	var sim: Variant = _host.get("_sim")
+	var ears: Variant = (sim as Object).get("_squirrel") if sim is Object else null
+	if ears is Dictionary:
+		(ears as Dictionary)["splash"] = 0.6
 	if not _host.has_meta("sound"):
 		return
 	var sound: Variant = _host.get_meta("sound")

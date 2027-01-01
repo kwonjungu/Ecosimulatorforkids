@@ -166,12 +166,20 @@ static func compute_shader_params(minute: int, weather: Dictionary, wind_vec: Ve
 			zenith = zenith_a.lerp(zenith_b, blend)
 			horizon = horizon.lerp(Color(0.62, 0.66, 0.72), overcast_blend)
 			zenith = zenith.lerp(Color(0.42, 0.48, 0.56), overcast_blend)
-		sky_color = horizon.lerp(zenith, 0.5)
+		# 섞인 구름 색은 낮 것이다. 해가 진 만큼 덜어 내야 흐린 밤의 수면이 낮처럼 밝지 않다
+		var dim: float = lerpf(0.14, 1.0, smoothstep(-0.30, 0.0, sun_elevation))
+		# 흐림 값은 천천히 바뀌고 weights는 바로 바뀐다. 색에 실제로 섞인 만큼만 덜어야 음수나 낮 밝기가 안 나온다
+		var mixed_gray: float = overcast_blend
+		if weights_ok and weight_sum > 0.0:
+			mixed_gray = clampf(float((raw_weights as Dictionary).get("OVERCAST", 0.0)), 0.0, 1.0)
+		sky_color = horizon.lerp(zenith, 0.5) - Color(0.52, 0.57, 0.64) * (mixed_gray * (1.0 - dim))
+		sky_color = Color(maxf(sky_color.r, 0.0), maxf(sky_color.g, 0.0), maxf(sky_color.b, 0.0), 1.0)
 		sunset_color = horizon.lerp(Color(1.0, 0.42, 0.16), 0.65)
 		sunset_strength = clampf(clampf(1.0 - absf(sun_elevation) / 0.35, 0.0, 1.0) * (1.0 - overcast_blend), 0.0, 1.0)
 	return {
 		"time_sec": tsec,
 		"tide_y": Water.tide_height(minute),
+		"wet_y": Water.wet_level(weather),
 		"wind_dir": wdir,
 		"wind_strength": wstrength,
 		"wind_dir_a": wdir,
@@ -203,6 +211,7 @@ static func _get_or_make_layer(layers: Dictionary, kind: String) -> Dictionary:
 			"uv2s": PackedVector2Array(),
 			"colors": PackedColorArray(),
 			"indices": PackedInt32Array(),
+			"custom": [],
 		}
 	return layers[kind]
 
@@ -221,16 +230,26 @@ static func _append_cell_quad(layers: Dictionary, kind: String, gx: int, gz: int
 	for i: int in range(4):
 		var cg: Array = corner_grid[i]
 		var xz: Array = corner_xz[i]
-		# 고인 물(바다, 호수)은 그 칸의 수면 그대로, 흐르는 물만 모서리를 이웃과 고른다
-		var y: float = surf if kind == "OCEAN" or kind == "LAKE" else Water.corner_level(int(cg[0]), int(cg[1]), surf, minute, weather, waterways)
-		var ground: float = Water.corner_ground(int(cg[0]), int(cg[1]), waterways)
+		var y: float
+		var ground: float
+		if Water.unified:
+			var profile: Color = Water.corner_profile(int(cg[0]), int(cg[1]), waterways, {"kind": kind, "fixed": surf})
+			if profile.r <= Water.NO_LEVEL and (int(profile.a) & 3) == 0:  # 둘레에 물 몸이 없으면 받은 수면
+				profile.r = surf
+			y = Water.profile_level(profile, Water.tide_height(minute), Water.wet_level(weather))
+			(layer["custom"] as Array).append_array([profile.r, profile.g, profile.b, profile.a])
+			ground = profile.b
+		else:
+			# 고인 물(바다, 호수)은 그 칸의 수면 그대로, 흐르는 물만 모서리를 이웃과 고른다
+			y = surf if kind == "OCEAN" or kind == "LAKE" else Water.corner_level(int(cg[0]), int(cg[1]), surf, minute, weather, waterways)
+			ground = Water.corner_ground(int(cg[0]), int(cg[1]), waterways)
 		var d: float = maxf(0.0, y - ground)
 		var p: Vector3 = Vector3(float(xz[0]), y, float(xz[1]))
 		verts.append(p)
 		normals.append(Vector3.UP)
 		uvs.append(flow)
 		uv2s.append(Vector2(d, flen))
-		colors.append(Color(flow.x, flow.y, d, 1.0))
+		colors.append(Color(flow.x, flow.y, d, planar_corner(int(cg[0]), int(cg[1]), kind, waterways)))
 	indices.append(base)
 	indices.append(base + 1)
 	indices.append(base + 2)
@@ -243,6 +262,22 @@ static func _append_cell_quad(layers: Dictionary, kind: String, gx: int, gz: int
 	layer["uv2s"] = uv2s
 	layer["colors"] = colors
 	layer["indices"] = indices
+
+## 평면 반사는 호수와 습지에만 있다. 바다나 강 칸에 닿는 모서리는 0: 셰이더가 여기서부터 풀어 경계가 곧은 변으로 안 선다
+static func planar_corner(gx: int, gz: int, kind: String, waterways: Dictionary) -> float:
+	if kind != "LAKE" and kind != "WETLAND":
+		return 1.0
+	var n: int = int(waterways.get("size", 128))
+	for dz: int in [-1, 0]:
+		for dx: int in [-1, 0]:
+			var x: int = gx + dx
+			var z: int = gz + dz
+			if x < 0 or z < 0 or x >= n or z >= n:
+				continue
+			var other: String = String(Water.cell_body(z * n + x, waterways).get("kind", ""))
+			if other == "OCEAN" or other == "RIVER":
+				return 0.0
+	return 1.0
 
 static func build_chunk_water_data(chunk_coord: Vector2i, minute: int, weather: Dictionary, waterways: Dictionary) -> Dictionary:
 	var n: int = int(waterways.get("size", 128))
@@ -271,23 +306,36 @@ static func build_chunk_water_data(chunk_coord: Vector2i, minute: int, weather: 
 			var cid: int = gz * n + gx
 			var res: Dictionary = Water.water_at_cell(cid, minute, weather, waterways)
 			var kind: String = String(res.get("kind", "DRY"))
-			if kind == "OCEAN" or kind == "LAKE" or kind == "RIVER" or kind == "WETLAND":
-				var surf: float = float(res.get("surface_y", 0.0))
-				var flow: Vector2 = res.get("flow", Vector2.ZERO)
-				if kind == "RIVER":
-					river_count += 1
-				total += 1
-				levels[cid] = surf
-				_append_cell_quad(layers, kind, gx, gz, cx0, cx1, cz0, cz1, surf, flow, minute, weather, waterways)
+			if Water.unified:
+				var body: Dictionary = Water.cell_body(cid, waterways)
+				if kind == "OCEAN" or kind == "LAKE" or kind == "RIVER" or kind == "WETLAND":
+					var surf: float = float(res.get("surface_y", 0.0))
+					if kind == "RIVER":
+						river_count += 1
+					total += 1
+					levels[cid] = surf
+				if not body.is_empty():
+					_append_cell_quad(layers, String(body["kind"]), gx, gz, cx0, cx1, cz0, cz1, float(body["fixed"]), res.get("flow", Vector2.ZERO), minute, weather, waterways)
 			else:
-				var shore: Dictionary = Water.shore_water(cid, minute, weather, waterways)
-				if not shore.is_empty():
-					var skind: String = String(shore.get("kind", ""))
-					if skind == "OCEAN" or skind == "LAKE" or skind == "RIVER" or skind == "WETLAND":
-						var ssurf: float = float(shore.get("surface_y", 0.0))
-						_append_cell_quad(layers, skind, gx, gz, cx0, cx1, cz0, cz1, ssurf, Vector2.ZERO, minute, weather, waterways)
+				if kind == "OCEAN" or kind == "LAKE" or kind == "RIVER" or kind == "WETLAND":
+					var surf: float = float(res.get("surface_y", 0.0))
+					var flow: Vector2 = res.get("flow", Vector2.ZERO)
+					if kind == "RIVER":
+						river_count += 1
+					total += 1
+					levels[cid] = surf
+					_append_cell_quad(layers, kind, gx, gz, cx0, cx1, cz0, cz1, surf, flow, minute, weather, waterways)
+				else:
+					var shore: Dictionary = Water.shore_water(cid, minute, weather, waterways)
+					if not shore.is_empty():
+						var skind: String = String(shore.get("kind", ""))
+						if skind == "OCEAN" or skind == "LAKE" or skind == "RIVER" or skind == "WETLAND":
+							var ssurf: float = float(shore.get("surface_y", 0.0))
+							_append_cell_quad(layers, skind, gx, gz, cx0, cx1, cz0, cz1, ssurf, Vector2.ZERO, minute, weather, waterways)
 	return {"chunk_coord": chunk_coord, "layers": layers, "total_cells": total, "river_cells": river_count, "surface_levels": levels}
 
+static var ssr_steps := 20  # 화면 공간 반사의 걸음 수(화질에 따라 main_reflection_fx 가 정한다)
+static var ssr_steps_low := 10  # LOW 에서 0 으로 두면 끈다
 var _planar_tex: Texture2D = null
 
 var _planar_strength: float = 0.0
@@ -318,7 +366,7 @@ func get_material_for_kind(kind: String) -> ShaderMaterial:
 		apply_params(base, null)
 		return mat
 	var source_params: Dictionary = {}
-	var param_names: Array[String] = ["time_sec", "wind_dir", "wind_strength", "wind_dir_a", "wind_dir_b", "wave_speed_a", "wave_speed_b", "wave_strength", "foam_strength", "rain_mm_h", "sky_color", "sun_direction", "sunset_color", "sunset_strength", "shallow_color", "deep_color", "has_planar_reflection", "reflection_strength"]
+	var param_names: Array[String] = ["tide_level", "wet_level", "time_sec", "wind_dir", "wind_strength", "wind_dir_a", "wind_dir_b", "wave_speed_a", "wave_speed_b", "wave_strength", "foam_strength", "rain_mm_h", "sky_color", "sun_direction", "shallow_color", "deep_color", "has_planar_reflection", "reflection_strength"]
 	for param_name: String in param_names:
 		var param_value: Variant = source.get_shader_parameter(param_name)
 		if param_value != null:
@@ -327,9 +375,12 @@ func get_material_for_kind(kind: String) -> ShaderMaterial:
 		source_params["has_planar_reflection"] = 1.0
 		source_params["reflection_strength"] = _planar_strength
 		apply_params(source_params, _planar_tex)
-	else:
+	else:  # 그림이 없으면 옛 재질에서 복사한 값이 비친 그림을 다시 켜지 않게 한다
+		source_params["has_planar_reflection"] = 0.0
+		source_params["reflection_strength"] = 0.0
 		apply_params(source_params, null)
-	var offset_names: Array[String] = ["wave_offset_a", "wave_offset_b"]
+	# 셰이더에는 노을 세기가 없고 섞은 해 색만 있다. 그 색을 그대로 옮긴다
+	var offset_names: Array[String] = ["wave_offset_a", "wave_offset_b", "sun_color", "overcast_blend", "tide_level", "wet_level"]  # 물때 값은 apply_params 가 tide_y 로만 받는다
 	for offset_name: String in offset_names:
 		var offset_value: Variant = source.get_shader_parameter(offset_name)
 		if offset_value != null:
@@ -337,6 +388,10 @@ func get_material_for_kind(kind: String) -> ShaderMaterial:
 	return mat
 
 func apply_params(params: Dictionary, planar_tex: Texture2D = null) -> void:
+	if params.has("tide_y") and params.has("wet_y"):
+		for level_mat: ShaderMaterial in _materials.values():
+			level_mat.set_shader_parameter("tide_level", params["tide_y"])
+			level_mat.set_shader_parameter("wet_level", params["wet_y"])
 	if planar_tex != null:
 		var raw_strength: float = float(params.get("reflection_strength", 0.0))
 		var clean_strength: float = clampf(raw_strength, 0.0, 1.0) if is_finite(raw_strength) else 0.0
@@ -393,14 +448,19 @@ func apply_params(params: Dictionary, planar_tex: Texture2D = null) -> void:
 		mat.set_shader_parameter("wave_strength", float(params.get("wave_strength", 0.25)))
 		mat.set_shader_parameter("foam_strength", float(params.get("foam_strength", 0.5)))
 		mat.set_shader_parameter("rain_mm_h", rain_clean)
+		if params.has("overcast_blend"):
+			mat.set_shader_parameter("overcast_blend", clampf(float(params["overcast_blend"]), 0.0, 1.0))
 		# 밀려오는 파도 줄은 바다에만 있다. 강과 호수에 그리면 얕은 곳이 흰 고리로 덮인다
+		mat.set_shader_parameter("ssr_steps", ssr_steps)
 		mat.set_shader_parameter("surf_on", 1.0 if key == "OCEAN" else 0.0)
+		mat.set_shader_parameter("shore_foam", 0.12 if is_calm else 1.0)
 		mat.set_shader_parameter("sky_color", params.get("sky_color", Color(0.55, 0.72, 0.90)))
 		mat.set_shader_parameter("sun_direction", sun_direction_clean)
 		mat.set_shader_parameter("sunset_color", sunset_color_clean)
 		mat.set_shader_parameter("sunset_strength", sunset_strength_clean)
 		# 해 반짝임: 낮게 걸린 해에서는 노을빛. 한낮(세기 0)은 셰이더 기본색 그대로
-		mat.set_shader_parameter("sun_color", SUN_COLOR.lerp(sunset_color_clean, sunset_strength_clean))
+		if params.has("sunset_strength"):
+			mat.set_shader_parameter("sun_color", SUN_COLOR.lerp(sunset_color_clean, sunset_strength_clean))
 		mat.set_shader_parameter("shallow_color", params.get("shallow_color", Color(0.14, 0.48, 0.50)))
 		mat.set_shader_parameter("deep_color", params.get("deep_color", Color(0.03, 0.14, 0.24)))
 		mat.set_shader_parameter("wave_normal_a", texs.get("wave_normal_a"))
@@ -446,7 +506,7 @@ func attach_chunk(parent: Node3D, chunk_coord: Vector2i, minute: int, weather: D
 	if _attached.has(chunk_coord):
 		detach_chunk(chunk_coord)
 	var data: Dictionary = build_chunk_water_data(chunk_coord, minute, weather, waterways)
-	var sensitive: bool = (data["layers"] as Dictionary).is_empty() or (data["layers"] as Dictionary).has("OCEAN") or (data["layers"] as Dictionary).has("WETLAND")
+	var sensitive: bool = (data["layers"] as Dictionary).is_empty() or (data["layers"] as Dictionary).has("OCEAN") or (data["layers"] as Dictionary).has("WETLAND") or _tidal_chunk(chunk_coord, waterways)  # 뒤의 것: 지금은 말라도 잠길 수 있는 칸
 	_baked[chunk_coord] = {"parent": parent, "tide": Water.tide_height(minute), "wet": _wet_level(weather), "sensitive": sensitive}
 	var has_drawable_layer: bool = false
 	for kind: String in (data["layers"] as Dictionary).keys():
@@ -472,7 +532,12 @@ func attach_chunk(parent: Node3D, chunk_coord: Vector2i, minute: int, weather: D
 		arrays[Mesh.ARRAY_TEX_UV2] = layer["uv2s"]
 		arrays[Mesh.ARRAY_COLOR] = layer["colors"]
 		arrays[Mesh.ARRAY_INDEX] = layer["indices"]
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		if Water.unified:
+			arrays[Mesh.ARRAY_CUSTOM0] = PackedFloat32Array(layer["custom"])
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+			mesh.custom_aabb = mesh.get_aabb().grow(2.0)
+		else:
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		var inst: MeshInstance3D = MeshInstance3D.new()
 		inst.name = "Water_" + kind
 		inst.mesh = mesh
@@ -484,6 +549,23 @@ func attach_chunk(parent: Node3D, chunk_coord: Vector2i, minute: int, weather: D
 		apply_params(params, planar_tex)
 	return root
 
+static func _tidal_chunk(chunk_coord: Vector2i, waterways: Dictionary) -> bool:
+	var n: int = int(waterways.get("size", 128))
+	var cs: float = float(waterways.get("cell_size", DEFAULT_CELL_SIZE))
+	if n <= 0 or not (cs > 0.0):
+		return false
+	var half: float = float(n) * cs * 0.5
+	var from := Vector2(-1024.0 + float(chunk_coord.x) * CHUNK_SIZE + half, -1024.0 + float(chunk_coord.y) * CHUNK_SIZE + half)
+	# 새 물은 모서리 높이와 물가가 옆 칸의 물을 함께 읽는다. 두 칸 바깥까지 본다
+	var pad: int = 2 if Water.unified else 0
+	for gz: int in range(maxi(0, floori(from.y / cs) - pad), mini(n, ceili((from.y + CHUNK_SIZE) / cs) + pad)):
+		for gx: int in range(maxi(0, floori(from.x / cs) - pad), mini(n, ceili((from.x + CHUNK_SIZE) / cs) + pad)):
+			for key: String in ["ocean_mask", "coast_mask", "wetland_mask", "intertidal_mask"]:
+				var mask: PackedByteArray = waterways.get(key, PackedByteArray())
+				if gz * n + gx < mask.size() and mask[gz * n + gx] == 1:
+					return true
+	return false
+
 static func _wet_level(weather: Dictionary) -> float:
 	var rain: float = float(weather.get("rain_mm_h", 0.0))
 	return 0.25 + clampf(maxf(0.0, rain) * 0.015, 0.0, 0.35) if is_finite(rain) else 0.25
@@ -492,7 +574,14 @@ static func _wet_level(weather: Dictionary) -> float:
 func refresh_tide(parent: Node3D, minute: int, weather: Dictionary, waterways: Dictionary, threshold_m: float = 0.12) -> Dictionary:
 	if parent == null or not is_instance_valid(parent) or not waterways.has("size"):
 		return {"ok": false, "refreshed": false, "chunks": 0, "delta_m": 0.0}
+	# 조각을 다시 굽지 않는다. 공유 값만 올리면 모든 조각이 같은 순간에 따라온다
 	var tide: float = Water.tide_height(minute)
+	if Water.unified:
+		var wet: float = Water.wet_level(weather)
+		for mat: ShaderMaterial in _materials.values():
+			mat.set_shader_parameter("tide_level", tide)
+			mat.set_shader_parameter("wet_level", wet)
+		return {"ok": true, "refreshed": false, "chunks": 0, "delta_m": 0.0}
 	var wet: float = _wet_level(weather)
 	var worst: float = 0.0
 	var worst_key: Variant = null

@@ -4,6 +4,7 @@ extends RefCounted
 const Grid = preload("res://core/grid.gd")
 const CAP: float = 50.0
 const WET_FEET_M: float = 0.1
+const START_CLEAR_M: float = 14.0  # 새 게임의 첫 눈길을 키 큰 떨기나무가 막지 않는다
 const SPECIES: Array[String] = ["P04", "P05", "P06", "P02", "P03", "P03_fruit"]
 
 const Footprints = preload("res://world/footprints.gd")
@@ -71,7 +72,7 @@ func update(host: Node3D, sim: RefCounted, world: RefCounted, player_xz: Vector2
 		var from_cell: Vector2i = state.get("cell", Vector2i(-999, -999))
 		if int(state.get("plant_version", -1)) != version or maxi(absi(from_cell.x - player_cell.x), absi(from_cell.y - player_cell.y)) > 1:
 			spread = false
-	var rooms: Array = Footprints.rooms(host)
+	var rooms: Array = Footprints.of(host)  # 다리, 데크, 선착장 위에도 덤불이 나지 않는다
 	if int(state.get("rooms", 0)) != rooms.size():  # 시설이 생기거나 없어지면 모두 다시 놓는다
 		state["rooms"] = rooms.size()
 		state.erase("cells")
@@ -89,6 +90,10 @@ func update(host: Node3D, sim: RefCounted, world: RefCounted, player_xz: Vector2
 		state["cells_of"] = world.get_instance_id()
 		placements = _compute_placements(biomass, world, player_cell, kept, rooms)
 		state["cells"] = kept
+		if host.has_meta("start_xz"):
+			start_at = host.get_meta("start_xz")
+			for sid: String in ["P02", "P03"]:
+				placements[sid] = (placements[sid] as Array).filter(func(p: Dictionary) -> bool: return Vector2(p["origin"].x, p["origin"].z).distance_to(start_at) > START_CLEAR_M)
 		state["placements"] = placements
 		state["plant_version"] = (version if version_valid else -1)
 		state["cell"] = player_cell
@@ -156,8 +161,8 @@ func _make_mesh() -> ArrayMesh:
 func _height_of(sid: String) -> float:
 	match sid:
 		"P04": return 0.6
-		"P05": return 0.9
-		"P06": return 0.5
+		"P05": return 0.45  # 초롱꽃 30~50cm
+		"P06": return 0.35  # 데이지 20~40cm
 		"P02": return 1.8
 		"P03": return 2.0
 	return 0.0
@@ -179,6 +184,22 @@ func _offsets_of(sid: String) -> Array:
 		"P02": return [Vector2(0.0, 0.0)]
 		"P03": return [Vector2(0.0, 0.0)]
 	return []
+
+static var start_at: Vector2 = Vector2.INF  # 새 게임의 시작 자리(host의 start_xz)
+
+## 칸의 떨기나무(P03)가 서는 자리(물가에서 옮긴 것은 빼고). 시작 자리 곁이라 안 그리면 INF. 짐승이 눈길을 셀 때 쓴다
+static func shrub_spot(cell_id: int) -> Vector2:
+	if not _spots.has(cell_id):
+		_spots[cell_id] = _shrub_roll(cell_id)
+	var spot: Vector2 = _spots[cell_id]
+	return Vector2.INF if spot.distance_to(start_at) <= START_CLEAR_M else spot
+
+static var _spots: Dictionary = {}  # 칸 -> 자리(칸 번호로만 정해져 바뀌지 않는다)
+
+static func _shrub_roll(cell_id: int) -> Vector2:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = cell_id * 9176 + 4 * 131 + 12345  # P03은 다섯째 종, 한 포기
+	return Grid.cell_center(Grid.id_to_cell(cell_id)) + Vector2(rng.randf_range(-2.5, 2.5), rng.randf_range(-2.5, 2.5))
 
 ## 이 칸에 물이 가장 많이 찼을 때(만조)의 수면. 물이 없으면 -INF. depth는 칸마다 한 값이라 쓰지 않는다
 func _water_top(world: RefCounted, center: Vector2) -> float:
@@ -270,7 +291,7 @@ func _compute_placements(biomass: Dictionary, world: RefCounted, player_cell: Ve
 						if not is_finite(y) or top - y > WET_FEET_M:
 							continue
 					var origin: Vector3 = Vector3(gxz.x, y, gxz.y)
-					mine[sid].append({"origin": origin, "height": h, "width": w, "yaw": yaw})
+					mine[sid].append({"origin": origin, "height": h, "width": w, "yaw": yaw, "sink": _sink_of(world, gxz, y, h, w)})
 			kept[cell_id] = [amounts, mine]
 			for sid: String in species:
 				(placements[sid] as Array).append_array(mine[sid])
@@ -278,6 +299,16 @@ func _compute_placements(biomass: Dictionary, world: RefCounted, player_cell: Ve
 		if not used.has(old_id):
 			kept.erase(old_id)
 	return placements
+
+## 비탈에서 낮은 쪽 밑동이 뜨는 만큼 그릴 때 내린다(키의 0.4, 0.5 m 까지). 자리(origin)는 그대로다
+static func _sink_of(world: RefCounted, at: Vector2, y: float, tall: float, wide: float) -> float:
+	var reach: float = minf(wide * 0.35, 1.0)
+	var drop: float = 0.0
+	for side: Vector2 in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+		var low: float = float(world.height_at(at + side * reach))
+		if is_finite(low):
+			drop = maxf(drop, y - low)
+	return clampf(drop - 0.02, 0.0, minf(0.5, tall * 0.4)) if drop > 0.03 else 0.0
 
 func _find_child(parent: Node, name: String) -> Node:
 	for child: Node in parent.get_children():
@@ -434,7 +465,7 @@ func _pack(list: Array, mesh: Mesh, tall: float) -> Dictionary:
 		turn.append(Vector3(sin(yaw) * s, cos(yaw) * s, s))
 		data[k] = cos(yaw) * s
 		data[k + 3] = origin.x
-		data[k + 7] = origin.y
+		data[k + 7] = origin.y - float(p.get("sink", 0.0))
 		data[k + 8] = -sin(yaw) * s
 		data[k + 11] = origin.z
 	var mm: MultiMesh = MultiMesh.new()

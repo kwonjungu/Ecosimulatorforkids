@@ -6,7 +6,8 @@ const DIR := "res://assets/baked/"
 const SEED := 7
 const RECT := Rect2(-48, -48, 96, 96)
 const SCATTER_SRC: Array = ["world/scatter.gd", "world/scatter_rules.gd", "world/scatter_patches.gd", "world/terrain.gd", "world/hydrology.gd",
-	"world/stream_bed.gd", "world/biomes.gd", "world/water.gd", "world/world_builder.gd", "core/grid.gd", "render/terrain_mesh.gd"]
+	"world/stream_bed.gd", "world/biomes.gd", "world/water.gd", "world/world_builder.gd", "core/grid.gd", "render/terrain_mesh.gd",
+	"world/shape2.gd", "world/shape2_data.gd", "world/woods2.gd", "world/woods2_data.gd"]  # 섬 모양 2(없으면 빈 값)
 const GRASS_SRC: Array = ["grove/field.gd", "grove/trees.gd", "grove/grass.gd"]
 
 var _manifest: Variant = null
@@ -32,7 +33,9 @@ func scatter_sig(world: Object, assets: Dictionary) -> String:
 	var ground := PackedFloat64Array()
 	for i in 16:
 		ground.append(float(world.height_at(Vector2(-900.0 + float(i % 4) * 577.0, -870.0 + float(i / 4) * 563.0))))
-	return var_to_str([_md5(SCATTER_SRC), SEED, table, ground])
+	var ways: Variant = world.get("_waterways")  # 섬 모양이 다르면 구운 것을 섞어 쓰지 않는다(시작 자리 흩뿌림도 이 서명을 쓴다)
+	var shape: int = int((ways as Dictionary).get("shape", 1)) if ways is Dictionary else 1
+	return var_to_str([_md5(SCATTER_SRC), SEED, table, ground] + ([shape] if shape != 1 else []))
 
 func grass_sig() -> String:
 	return var_to_str([_md5(GRASS_SRC), SEED, RECT])

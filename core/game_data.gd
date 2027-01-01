@@ -38,6 +38,10 @@ static func ground_textures() -> Dictionary:
 			if not ResourceLoader.exists(path):
 				return {}
 			out[key] = load(path)
+	for kind: String in ["albedo", "normal", "hra"]:  # 완만한 바위 바닥(없으면 terrain_mesh 가 rock_cliff 를 쓴다)
+		var flat: Resource = _asset("res://assets/textures/rock_flat_%s.png" % kind)
+		if flat is Texture2D:
+			out["rock_flat_" + kind] = flat
 	return out
 
 # 있으면 읽고 없으면 null

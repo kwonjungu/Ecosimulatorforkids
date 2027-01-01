@@ -258,6 +258,9 @@ func update_recipes(recipes: Array, craftable_map: Dictionary = {}, inventory_sl
 			if int(counts.get(tool_key, 0)) < 1:
 				shortfall.append("%s 없음" % str(ITEM_LABELS.get(tool_key, tool_key)))
 		var text: String = display
+		var outputs: Variant = d.get("outputs", {})
+		if outputs is Dictionary and outputs.size() == 1:  # 한 번에 몇 개가 나오는지
+			text += " (%d개)" % int(outputs.values()[0])
 		if item_parts.size() > 0:
 			text += " — " + ", ".join(item_parts)
 		if shortfall.size() > 0:

@@ -8,6 +8,8 @@ const Grid = preload("res://core/grid.gd")
 ## 위쪽 막대 단추: 눌러서 뒤집힌 옛 창 보임을 되돌리고 키와 같은 길로 연다(마우스도 거기서 푼다)
 
 func _toggle_panel(host: Variant, panel_name: String, paper: Texture2D = null, sketches: Dictionary = {}) -> Dictionary:
+	if host is Node and bool((host as Node).get_meta("map_open", false)):  # 화면 단추로 열어도 지도 뒤에 겹치지 않게
+		preload("res://scenes/main_map.gd").close(host as Node)
 	if panel_name == "journal" and paper == null and host.has_meta("notebook_paper"):
 		var paper_value: Variant = host.get_meta("notebook_paper")
 		if paper_value is Texture2D:
@@ -158,7 +160,7 @@ static func _name_pages(tags: Array, added: Array, group: String) -> void:
 		tags.append("%s:%s" % [group, str(added[i].get("sketch", i)) if group == "guide" and added[i] is Dictionary else str(i)])
 
 static func window_open(host: Variant) -> bool:
-	if bool(host.get_meta("settings_open", false)):
+	if bool(host.get_meta("settings_open", false)) or bool(host.get_meta("map_open", false)):
 		return true
 	for key: String in ["notebook_panel", "settings_panel", "pause_menu", "game_pause_menu"]:
 		var v: Variant = host.get_meta(key) if host.has_meta(key) else null  # 기본값 null은 엔진 오류를 낸다
@@ -225,7 +227,7 @@ func _update_prompt(host: Variant, delta: float) -> void:
 				break
 	var can_inspect: bool = false
 	const KillSites := preload("res://play/kill_sites.gd")
-	if host._player.has_method("compute_move_direction") and not KillSites.pick(KillSites.rows(host._sim), host._player.position, host._player.compute_move_direction(Vector2.DOWN, host._yaw)).is_empty():
+	if host._player.has_method("compute_move_direction") and not KillSites.pick(KillSites.rows(host._sim), host._player.position, host._player.compute_move_direction(Vector2.DOWN, host._drive_yaw if host._drive_active else host._yaw)).is_empty():
 		can_inspect = true
 	if host.has_meta("trail") and host.has_meta("case") and host.get_meta("trail") is RefCounted and host.get_meta("case") is RefCounted:
 		var trail: RefCounted = host.get_meta("trail") as RefCounted
@@ -239,7 +241,8 @@ func _update_prompt(host: Variant, delta: float) -> void:
 				var last_actor: String = String(state.get("actor", ""))
 				var last_minute: int = int(state.get("last", -1))
 				if count < 3:
-					var events_result: Variant = trace.events()
+					# 쓰는 줄은 밤송꼬리의 먹은 자리(첫 단서)나 발자국뿐이다. 그것만 받는다
+					var events_result: Variant = trace.events_of("forage" if count == 0 else "move", "A06") if trace.has_method("events_of") else trace.events()
 					if events_result is Array:
 						var rows: Array = events_result as Array
 						var events: Array = []
@@ -390,6 +393,9 @@ func _name_e(host: Variant, prompt: Control) -> void:
 			name = "물 마시기"
 		elif name == "":
 			name = "낚시" if fishing else "등불실이 잡기"
+	elif name == "" and host.has_meta("prompt_look") and not bool((host.get_meta("prompt_look") as Array)[1]) and not preload("res://scenes/main_actions.gd")._indoors(host):
+		# 물을 등지거나 물가를 벗어나도 E 는 곁의 고기와 등불실이를 잡는다(gather_here). 안내도 같은 판정
+		name = {"fish": "낚시", "net": "등불실이 잡기"}.get(preload("res://play/fishing_spot.gd").catch_kind(host), "")
 	prompt.set_meta("sip", fishing or netting)
 	prompt.set_meta("tool_name", name)
 

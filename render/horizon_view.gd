@@ -29,6 +29,17 @@ static func _finite_float(value: Variant, fallback: float) -> float:
 	return f if is_finite(f) else fallback
 
 
+## 흐림, 안개, 비 때의 안개색. 해가 진 뒤에는 하늘 셰이더의 구름층(선형 (0.55,0.57,0.61) x night_dim 0.008)과 같게, 해가 떠 있으면 예전 회색
+static func overcast_gray(elevation: float) -> Color:
+	var day := Color(0.55, 0.57, 0.61)
+	var deck: Color = day.srgb_to_linear()
+	var night: Color = Color(deck.r * 0.008, deck.g * 0.008, deck.b * 0.008).linear_to_srgb()
+	return night.lerp(day, smoothstep(-0.30, 0.0, elevation))
+
+## 밤에는 맑은 밤의 푸른 지평선색이 남지 않게 회색 몫을 더 준다
+static func overcast_weight(overcast: float, elevation: float) -> float:
+	return clampf(overcast * lerpf(1.18, 0.85, smoothstep(-0.30, 0.0, elevation)), 0.0, 1.0)
+
 static func _preset_color(preset: String) -> Color:
 	match preset:
 		"DAWN":
@@ -62,8 +73,8 @@ static func compute_horizon_fog(minute: float, weather: Dictionary, sky_blend: D
 		preset_b = pb
 	var day_factor: float = smoothstep(-0.15, 0.25, elevation)
 	var color: Color = _preset_color(preset_a).lerp(_preset_color(preset_b), blend)
-	var overcast_color: Color = Color(0.10, 0.13, 0.20).lerp(Color(0.58, 0.62, 0.68), day_factor)
-	color = color.lerp(overcast_color, overcast * 0.80)
+	# 흐린 안개색은 scenes/main_sky.gd 의 안개와 같은 식으로 낸다. 다르면 해 질 녘 수평선에 이음매가 보인다
+	color = dusk_fog(color, elevation, 0.0).lerp(overcast_gray(elevation), overcast_weight(overcast, elevation))  # 맑은 색에만 얹고 흐림은 그 뒤에 섞는다
 	var energy: float = lerpf(lerpf(0.55, 0.80, day_factor), 0.88, overcast)
 	var depth_begin: float = lerpf(140.0, 45.0, overcast)
 	if kind == "FOG":
@@ -276,6 +287,19 @@ func setup(parent: Node3D, textures: Dictionary, seed_value: int = 2026) -> Dict
 	update(Vector3(0.0, 2.0, 0.0), 720.0, {}, {}, 0.0)
 	return {"ok": true, "root": _root, "islands": 3, "sea_radius": 3500.0}
 
+## 해 진 뒤의 안개색은 하늘 셰이더(dusk_warm)의 지평선과 같은 살구색이다. 다르면 가장 먼 바다(안개 95%)가 수평선에 띠를 긋는다
+static var fog_toward := 1.0  # 눈길이 해 진 쪽을 향하는 정도(main_sky 가 정한다). 반대쪽 안개는 푸른 땅 그림자 색이다
+
+static func dusk_fog(color: Color, elevation: float, overcast: float, toward: float = -1.0) -> Color:
+	var side: float = fog_toward if toward < 0.0 else toward
+	var weight: float = (1.0 - smoothstep(-0.03, 0.02, elevation)) * smoothstep(-0.45, -0.30, elevation) * (1.0 - smoothstep(0.2, 0.75, overcast)) * 0.85
+	var bright: float = lerpf(0.09, 1.0, smoothstep(-0.30, -0.04, elevation))
+	var sunny: Color = color.lerp(Color(0.58 * bright, 0.33 * bright, 0.21 * bright).linear_to_srgb(), weight)
+	var dim: float = lerpf(0.25, 1.0, smoothstep(-0.30, -0.02, elevation))
+	var away_weight: float = (1.0 - smoothstep(-0.03, 0.02, elevation)) * smoothstep(-0.70, -0.50, elevation) * (1.0 - smoothstep(0.2, 0.75, overcast)) * 0.92
+	var away: Color = color.lerp(Color(0.12 * dim, 0.14 * dim, 0.23 * dim).linear_to_srgb(), away_weight)
+	return away.lerp(sunny, side)
+
 func update(cam_pos: Vector3, minute: float, weather: Dictionary, sky_blend: Dictionary, time_sec: float = 0.0) -> Dictionary:
 	if not is_instance_valid(_root) or not cam_pos.is_finite() or not is_finite(minute):
 		return {"ok": false}
@@ -302,6 +326,8 @@ func update(cam_pos: Vector3, minute: float, weather: Dictionary, sky_blend: Dic
 	_sea_material.set_shader_parameter("time_sec", time_sec)
 	_sea_material.set_shader_parameter("cam_xz", Vector2(cam_pos.x, cam_pos.z))
 	_sea_material.set_shader_parameter("horizon_color", fog["color"])
+	var sun_up: float = _finite_float(sky_blend.get("sun_elevation", 0.0), 0.0)
+	_sea_material.set_shader_parameter("dusk_mirror", (1.0 - smoothstep(0.02, 0.2, sun_up)) * smoothstep(-0.45, -0.40, sun_up) * (1.0 - clampf(_finite_float(sky_blend.get("overcast_blend", 0.0), 0.0), 0.0, 1.0)))
 	_sea_material.set_shader_parameter("deep_color", deep)
 	_sea_material.set_shader_parameter("wind_dir_a", wp.get("wind_dir_a", Vector2(1.0, 0.3)))
 	_sea_material.set_shader_parameter("wind_dir_b", wp.get("wind_dir_b", Vector2(0.3, 1.0)))

@@ -14,6 +14,9 @@ const DOCK_MIN_EMBED_M := 0.35
 const DOCK_MAX_LEN_M := 64.0
 const CABIN_EAVE_M := 0.55
 const CabinModel := preload("res://render/cabin_model.gd")
+const Timber := preload("res://render/timber.gd")
+const StoneWork := preload("res://render/stone_work.gd")
+const DeckWood := preload("res://render/deck_wood.gd")
 const PHOTO_KEYS := {0: "wood_planks", 2: "roof_shingles", 6: "bark_oak"}
 static var _textures := {}
 static var _photos := {}
@@ -107,6 +110,18 @@ static func _sample_ground_y(waterways: Dictionary, xz: Vector2) -> float:
 		return -26.0
 	return TerrainMesh.sample_grid_bilinear(heights, n, cell, xz)
 
+static var _ground: Array = []  # [waterways, biomes]: 그 세계의 그려진 땅
+
+static func use_ground(waterways: Dictionary, biomes: Dictionary) -> void:
+	_ground = [waterways, biomes]
+
+## 말뚝·계단·다리 끝을 놓는 높이 = 그려지고 걸어지는 땅. 자리를 찾을 때는 _sample_ground_y(원본)를 써서 시설이 옮겨지지 않게 한다
+static func _drawn_y(waterways: Dictionary, xz: Vector2) -> float:
+	var raw: float = _sample_ground_y(waterways, xz)
+	if raw <= -26.0 or _ground.is_empty() or not is_same(_ground[0], waterways):
+		return raw
+	return TerrainMesh.surface_height(waterways, _ground[1], xz)
+
 static func find_dock_plan(dock_cell: Vector2i, waterways: Dictionary, max_len_m: float = DOCK_MAX_LEN_M, min_depth_m: float = DOCK_MIN_LOW_DEPTH_M) -> Dictionary:
 	var cell := float(waterways.get("cell_size", 16.0))
 	var origin := (Vector2(dock_cell) + Vector2.ONE * (0.5 - float(waterways.get("size", 128)) * 0.5)) * cell
@@ -151,16 +166,26 @@ static func _planks(part: Part, width: float, start: float, length: float, y: fl
 	var step := DOCK_PLANK_WIDTH_M + DOCK_PLANK_GAP_M
 	var count := maxi(1, floori((length + DOCK_PLANK_GAP_M) / step))
 	var offset := (length - (count - 1) * step - DOCK_PLANK_WIDTH_M) * 0.5
+	var sawn: bool = DeckWood.material() != null
 	for i in count:
-		part.box(Vector3(0, y - 0.04, start + offset + i * step + 0.09), Vector3(width, 0.08, DOCK_PLANK_WIDTH_M))
+		var at := Vector3(0, y - 0.04, start + offset + i * step + 0.09)
+		if sawn:
+			DeckWood.plank(part.surface, at, Vector3(width, 0.08, DOCK_PLANK_WIDTH_M))
+		else:
+			part.box(at, Vector3(width, 0.08, DOCK_PLANK_WIDTH_M))
+
+## 널의 재질: 결 그림이 있으면 그것, 없으면 옛 판자
+static func _plank_material() -> ShaderMaterial:
+	var sawn: ShaderMaterial = DeckWood.material()
+	return sawn if sawn != null else make_material()
 
 static func _deck(root: Node3D, waterways: Dictionary, start: float, length: float, y: float, width: float, fallback: float) -> void:
 	var dock: bool = root.get_meta("structure_type") == "dock"
 	var lantern: bool = root.has_meta("has_lantern")
 	var boards: Part = Part.new()
-	var beams: Part = Part.new()
-	var posts: Part = Part.new()
-	var rails: Part = Part.new()
+	var beams: Part = _timber_part("sawn")
+	var posts: Part = _timber_part("log")
+	var rails: Part = _timber_part("rope" if dock else "sawn")
 	_planks(boards, width, start, length, y)
 	var intervals: int = maxi(1, ceili(length / DOCK_PILING_SPACING_M))
 	var edge: float = width * 0.5 - 0.12
@@ -169,7 +194,7 @@ static func _deck(root: Node3D, waterways: Dictionary, start: float, length: flo
 		for i: int in range(intervals + 1):
 			var z: float = start + minf(i * DOCK_PILING_SPACING_M, length)
 			var point: Vector3 = root.position + root.basis * Vector3(side, 0, z)
-			var ground: float = fallback if waterways.is_empty() else _sample_ground_y(waterways, Vector2(point.x, point.z))
+			var ground: float = fallback if waterways.is_empty() else _drawn_y(waterways, Vector2(point.x, point.z))
 			var top: float = y + (1.9 if lantern and i == intervals and side > 0 else 0.95)
 			posts.pole(Vector3(side, minf(ground - 0.5, y - 0.3), z), Vector3(side, top, z), DOCK_PILING_RADIUS_M)
 			if i == 0:
@@ -181,10 +206,10 @@ static func _deck(root: Node3D, waterways: Dictionary, start: float, length: flo
 				var next: Vector3 = Vector3(side, y + 0.8 - (0.16 if dock else 0.04) * sin(PI * t), lerpf(previous, z, t))
 				rails.pole(last, next, 0.025)
 				last = next
-	boards.attach(root, "Planks", make_material())
-	beams.attach(root, "Beams", make_material())
-	posts.attach(root, "Pilings", make_material(6))
-	rails.attach(root, "Ropes" if dock else "Rails", make_material(3))
+	boards.attach(root, "Planks", _plank_material())
+	beams.attach(root, "Beams", _timber_material("sawn", make_material()))
+	posts.attach(root, "Pilings", _timber_material("log", make_material(6)))
+	rails.attach(root, "Ropes" if dock else "Rails", _timber_material("rope" if dock else "sawn", make_material(3)))
 	if lantern:
 		var frame: Part = Part.new()
 		var glow: Part = Part.new()
@@ -205,7 +230,7 @@ static func build_dock(dock_cell: Vector2i, waterways: Dictionary, parent: Node3
 	for key in ["deck_y", "deck_bottom_y", "direction", "length_m", "outer_median_low_depth_m", "min_piling_embed_m"]:
 		root.set_meta(key, plan[key])
 	_deck(root, waterways, 0, plan.length_m, plan.deck_y, DOCK_WIDTH_M, -1.0)
-	var coil: Part = Part.new()
+	var coil: Part = _timber_part("rope")
 	var coil_x: float = -0.95
 	var coil_z: float = plan.length_m - 1.1
 	for layer: int in 2:
@@ -216,7 +241,7 @@ static func build_dock(dock_cell: Vector2i, waterways: Dictionary, parent: Node3
 			var next: Vector3 = Vector3(coil_x + 0.16 * cos(angle), layer_y, coil_z + 0.16 * sin(angle))
 			coil.pole(previous, next, 0.035)
 			previous = next
-	coil.attach(root, "RopeCoil", make_material(3))
+	coil.attach(root, "RopeCoil", _timber_material("rope", make_material(3)))
 	var cleat: Part = Part.new()
 	var cleat_x: float = -0.95
 	var cleat_z: float = plan.length_m - 0.58
@@ -248,29 +273,30 @@ static func build_dock(dock_cell: Vector2i, waterways: Dictionary, parent: Node3
 					break
 				dist += 0.5
 		if best_reach >= 0.0:
-			var end_y: float = _sample_ground_y(waterways, o + best_way * best_reach) + 0.1
+			var end_y: float = _drawn_y(waterways, o + best_way * best_reach) + 0.1
 			var walkway := Node3D.new()
 			walkway.name = "Walkway"
 			walkway.rotation.y = atan2(best_way.x, best_way.y) - atan2(d.x, d.y)
 			root.add_child(walkway)
 			var boards := Part.new()
-			var count: int = ceili(best_reach / 1.5)
+			# 널 한 장은 평평하니, 비탈이 급하면 더 잘게 나눠 밟는 경사면과 0.06m 안에서 만나게 한다
+			var count: int = maxi(ceili(best_reach / 1.5), ceili(absf(end_y - float(plan.deck_y)) / 0.12))
 			var piece: float = best_reach / float(count)
 			for i: int in count:
-				var y_i: float = lerpf(plan.deck_y, end_y, float(i + 1) / float(count))
+				var y_i: float = lerpf(plan.deck_y, end_y, (float(i) + 0.5) / float(count))
 				_planks(boards, 1.6, float(i) * piece, piece, y_i)
-			var posts := Part.new()
+			var posts := _timber_part("log")
 			var z: float = 0.0
 			while z <= best_reach:
 				var board_y: float = lerpf(plan.deck_y, end_y, z / best_reach)
-				var ground: float = _sample_ground_y(waterways, o + best_way * z)
+				var ground: float = _drawn_y(waterways, o + best_way * z)
 				var bottom: float = minf(ground, board_y) - 0.5
 				var top: float = board_y - 0.08
 				for side: float in [-0.65, 0.65]:
 					posts.box(Vector3(side, (bottom + top) * 0.5, z), Vector3(DOCK_PILING_RADIUS_M * 2.0, top - bottom, DOCK_PILING_RADIUS_M * 2.0))
 				z += DOCK_PILING_SPACING_M
-			boards.attach(walkway, "Planks", make_material())
-			posts.attach(walkway, "Pilings", make_material(6))
+			boards.attach(walkway, "Planks", _plank_material())
+			posts.attach(walkway, "Pilings", _timber_material("log", make_material(6)))
 			walkway.set_meta("reach", best_reach)
 			walkway.set_meta("end_y", end_y)
 			_walkway_collision(walkway, best_reach, plan.deck_y, end_y)
@@ -307,9 +333,11 @@ static func dock_top(dock: Node3D, point: Vector3) -> float:
 		return INF
 	local = walkway.transform.affine_inverse() * local
 	var reach: float = float(walkway.get_meta("reach"))
-	if absf(local.x) > 1.2 or local.z < 0.0 or local.z > reach:
+	if absf(local.x) > 1.2 or local.z < -0.4 or local.z > reach + 0.4:  # 충돌체(_walkway_collision)와 같은 자리
 		return INF
-	return lerpf(deck_y, float(walkway.get_meta("end_y")) if walkway.has_meta("end_y") else deck_y, local.z / maxf(reach, 0.001))
+	var end: float = float(walkway.get_meta("end_y")) if walkway.has_meta("end_y") else deck_y
+	var beyond: float = maxf(maxf(-local.z, local.z - reach), absf(local.x) - 0.8)  # 끝 너머와 옆 빗면은 깎은 면을 따라 낮아진다
+	return lerpf(deck_y, end, clampf(local.z / maxf(reach, 0.001), 0.0, 1.0)) - 0.35 * clampf(beyond / 0.4, 0.0, 1.0)
 
 static func build_bridge(origin: Vector3, flow_dir: Vector2 = Vector2(0.0, 1.0), span_m: float = 16.0, parent: Node3D = null, waterways: Dictionary = {}) -> Node3D:
 	var span: float = span_m if is_finite(span_m) and span_m > 0.0 else 16.0
@@ -324,13 +352,13 @@ static func build_bridge(origin: Vector3, flow_dir: Vector2 = Vector2(0.0, 1.0),
 	var bank_b_y: float = origin_y
 	var center_ground_y: float = origin_y
 	if not waterways.is_empty():
-		var sampled_a: float = _sample_ground_y(waterways, end_a_xz)
+		var sampled_a: float = _drawn_y(waterways, end_a_xz)
 		if is_finite(sampled_a) and sampled_a > -25.0:
 			bank_a_y = sampled_a
-		var sampled_b: float = _sample_ground_y(waterways, end_b_xz)
+		var sampled_b: float = _drawn_y(waterways, end_b_xz)
 		if is_finite(sampled_b) and sampled_b > -25.0:
 			bank_b_y = sampled_b
-		var sampled_center: float = _sample_ground_y(waterways, center_xz)
+		var sampled_center: float = _drawn_y(waterways, center_xz)
 		if is_finite(sampled_center) and sampled_center > -25.0:
 			center_ground_y = sampled_center
 	var water_y: float = minf(bank_a_y, bank_b_y) - 1.0
@@ -365,12 +393,16 @@ static func build_bridge(origin: Vector3, flow_dir: Vector2 = Vector2(0.0, 1.0),
 			var s_b: float = t_b * t_b * (3.0 - 2.0 * t_b)
 			top = end_top_b + (apex_top_y - end_top_b) * s_b
 		tops.append(top)
-	var stone: ShaderMaterial = make_material(1)
+	var cut: ShaderMaterial = StoneWork.material()  # 돌 그림이 있으면 돌을 쌓은 모습(치수는 같다)
+	var stone: ShaderMaterial = cut if cut != null else make_material(1)
 	for i: int in range(slab_count):
 		var slab_center_z: float = -span * 0.5 + (float(i) + 0.5) * step_m
 		var top: float = tops[i]
 		var slab: Part = Part.new()
-		slab.box(Vector3(0.0, top - thickness_m * 0.5, slab_center_z), Vector3(width_m, thickness_m, slab_len_m))
+		if cut != null:
+			StoneWork.wall(slab.surface, Vector3(0.0, top - thickness_m * 0.5, slab_center_z), Vector3(width_m, thickness_m, step_m), 3 + i % 2, 1)
+		else:
+			slab.box(Vector3(0.0, top - thickness_m * 0.5, slab_center_z), Vector3(width_m, thickness_m, slab_len_m))
 		slab.attach(root, "Slab_%d" % i, stone)
 	var body: StaticBody3D = StaticBody3D.new()
 	body.name = "SlabCollision"
@@ -390,7 +422,15 @@ static func build_bridge(origin: Vector3, flow_dir: Vector2 = Vector2(0.0, 1.0),
 		var slab_center_z: float = -span * 0.5 + (float(i) + 0.5) * step_m
 		var top: float = tops[i]
 		for side_x: float in [-1.72, 1.72]:
-			edge_stones.box(Vector3(side_x, top + 0.06, slab_center_z), Vector3(0.36, 0.24, slab_len_m))
+			if cut == null:
+				edge_stones.box(Vector3(side_x, top + 0.06, slab_center_z), Vector3(0.36, 0.24, slab_len_m))
+				continue
+			for part: int in 2:  # 난간 돌: 칸마다 길이와 높이가 다른 둘
+				var seed: float = fposmod(sin(float(i * 4 + part) * 12.9898 + side_x) * 43758.5453, 1.0)
+				var long: float = step_m * (0.5 + (seed - 0.5) * 0.24 * (1.0 if part == 0 else -1.0))
+				var z0: float = slab_center_z - step_m * 0.5 + (0.0 if part == 0 else step_m - long)
+				var tall: float = 0.2 + 0.07 * fposmod(seed * 7.0, 1.0)
+				StoneWork.stone(edge_stones.surface, Vector3(side_x, top - 0.06 + tall * 0.5, z0 + long * 0.5), Vector3(0.34 + 0.05 * seed, tall, long - 0.02), seed)
 	edge_stones.attach(root, "EdgeStones", stone)
 	for end_index: int in range(2):
 		var end_top: float = end_top_a if end_index == 0 else end_top_b
@@ -402,9 +442,74 @@ static func build_bridge(origin: Vector3, flow_dir: Vector2 = Vector2(0.0, 1.0),
 			abutment_bottom = abutment_top - 0.5
 		var height: float = abutment_top - abutment_bottom
 		var abutment: Part = Part.new()
-		abutment.box(Vector3(0.0, (abutment_top + abutment_bottom) * 0.5, center_z), Vector3(4.2, height, 1.4))
+		if cut != null:
+			StoneWork.wall(abutment.surface, Vector3(0.0, (abutment_top + abutment_bottom) * 0.5, center_z), Vector3(4.2, height, 1.4), 4, maxi(1, roundi(height / 0.34)), 0.03)
+		else:
+			abutment.box(Vector3(0.0, (abutment_top + abutment_bottom) * 0.5, center_z), Vector3(4.2, height, 1.4))
 		abutment.attach(root, "Abutment_%d" % end_index, stone)
+	if cut != null:  # 난간 끝은 큰 돌이 땅에 반쯤 묻혀 마무리된다
+		var ends: Part = Part.new()
+		for end_index: int in 2:
+			var side: float = -1.0 if end_index == 0 else 1.0
+			var end_top: float = end_top_a if end_index == 0 else end_top_b
+			for side_x: float in [-1.78, 1.78]:
+				for k: int in 3:
+					var seed: float = fposmod(sin(float(end_index * 7 + k) * 4.7 + side_x * 3.3) * 43758.5453, 1.0)
+					var at := Vector3(side_x + signf(side_x) * 0.16 * float(k), 0.0, side * (span * 0.5 + 0.12 + 0.28 * float(k)))
+					var world_at: Vector3 = root.transform * at
+					var ground: float = _drawn_y(waterways, Vector2(world_at.x, world_at.z)) if not waterways.is_empty() else end_top - 0.3
+					var crown: float = clampf(ground + 0.3 - 0.07 * float(k), end_top - 0.55, end_top + 0.34 - 0.14 * float(k))
+					var size := Vector3(0.5 - 0.08 * float(k) + 0.14 * seed, maxf(0.25, crown - ground + 0.2), 0.42 - 0.05 * float(k))
+					at.y = crown - size.y * 0.5
+					StoneWork.stone(ends.surface, at, size, seed)
+		ends.attach(root, "EndStones", stone)
+	if not waterways.is_empty():
+		_end_ramps(root, waterways, span, [end_top_a, end_top_b], stone)
 	return root
+
+## 다리 끝이 땅(물밑)보다 턱 높이 넘게 떠 있으면 돌계단을 놓는다. 그쪽에서도 올라탄다
+static func _end_ramps(root: Node3D, waterways: Dictionary, span: float, tops: Array, stone: Material) -> void:
+	var body: StaticBody3D = null
+	var steps: Part = Part.new()
+	for i: int in 2:
+		var side: float = -1.0 if i == 0 else 1.0
+		var top: float = tops[i]
+		var from: float = side * (span * 0.5 - 0.05)
+		var reach: float = 0.0
+		var foot: float = top
+		for k: int in 3:  # 발치의 땅을 보고 길이를 다시 잡는다. 경사 37도 남짓
+			var p: Vector3 = root.transform * Vector3(0.0, 0.0, from + side * reach)
+			foot = _drawn_y(waterways, Vector2(p.x, p.z))
+			reach = clampf((top - foot) / 0.75, 0.0, 5.0)
+		if top - foot <= 0.36:
+			continue
+		if body == null:
+			body = StaticBody3D.new()
+			body.name = "EndRamps"
+			root.add_child(body)
+		var points := PackedVector3Array()
+		for x: float in [-1.6, 1.6]:
+			points.append(Vector3(x, top, from))
+			points.append(Vector3(x, foot - 0.02, from + side * reach))
+			points.append(Vector3(x, foot - 0.4, from + side * reach))
+			points.append(Vector3(x, foot - 0.4, from))
+		var shape := CollisionShape3D.new()
+		var hull := ConvexPolygonShape3D.new()
+		hull.points = points
+		shape.shape = hull
+		body.add_child(shape)
+		var count: int = ceili((top - foot) / 0.22)
+		var rise: float = (top - foot) / float(count)
+		var tread: float = reach / float(count)
+		for n: int in count:
+			var y: float = top - rise * (float(n) + 0.5)
+			var h: float = y - (foot - 0.4)
+			if StoneWork.material() != null:
+				StoneWork.wall(steps.surface, Vector3(0.0, y - h * 0.5, from + side * tread * (float(n) + 0.5)), Vector3(3.2, h, tread), 2 + (n + i) % 3, 1)
+			else:
+				steps.box(Vector3(0.0, y - h * 0.5, from + side * tread * (float(n) + 0.5)), Vector3(3.2, h, tread))
+	if body != null:
+		steps.attach(root, "EndSteps", stone)
 
 static func build_wetland_deck(origin: Vector3, yaw_rad: float = 0.0, parent: Node3D = null, waterways: Dictionary = {}) -> Node3D:
 	var at := Vector2(origin.x, origin.z)
@@ -427,7 +532,10 @@ static func build_wetland_deck(origin: Vector3, yaw_rad: float = 0.0, parent: No
 	_deck_furniture(root, maxf(origin.y + 0.75, 1.5), 3.1)
 	var deck_y: float = maxf(origin.y + 0.75, 1.5)
 	var land: Vector3 = root.position + root.basis * Vector3(0.0, 0.0, -3.1)
-	var ground: float = origin.y if waterways.is_empty() else _sample_ground_y(waterways, Vector2(land.x, land.z))
+	var ground: float = origin.y if waterways.is_empty() else _drawn_y(waterways, Vector2(land.x, land.z))
+	if not waterways.is_empty():  # 계단 발치의 땅이 더 낮으면 거기까지 내린다
+		var foot: Vector3 = root.position + root.basis * Vector3(0.0, 0.0, -3.1 - 0.3 * float(maxi(0, ceili((deck_y - ground) / 0.25))))
+		ground = minf(ground, _drawn_y(waterways, Vector2(foot.x, foot.z)))
 	var count: int = ceili((deck_y - ground) / 0.25)
 	if count > 1:
 		var rise: float = (deck_y - ground) / float(count)
@@ -650,12 +758,12 @@ static func build_lookout(origin: Vector3, yaw_rad: float = 0.0, parent: Node3D 
 	lantern_frame.box(Vector3(1.72, 4.2, 1.5), Vector3(0.3, 0.06, 0.06))
 	lantern_glow.box(center, Vector3(0.2, 0.24, 0.2))
 	feet.attach(root, "Footings", make_material(1))
-	posts.attach(root, "Posts", make_material(6))
-	braces.attach(root, "Braces", make_material())
-	platform.attach(root, "Platform", make_material())
-	rails.attach(root, "Rails", make_material())
+	posts.attach(root, "Posts", _timber_material("log", make_material(6)))
+	braces.attach(root, "Braces", _timber_material("sawn", make_material()))
+	platform.attach(root, "Platform", _plank_material())
+	rails.attach(root, "Rails", _timber_material("sawn", make_material()))
 	roof.attach(root, "Roof", make_material(2))
-	var props := Part.new()
+	var props := _timber_part("sawn")  # 긴 의자도 널과 같은 나무
 	props.box(Vector3(0.0, 3.88, -1.3), Vector3(2.0, 0.08, 0.4))
 	for leg_x in [-0.85, 0.85]:
 		props.box(Vector3(leg_x, 3.65, -1.3), Vector3(0.1, 0.4, 0.35))
@@ -664,9 +772,9 @@ static func build_lookout(origin: Vector3, yaw_rad: float = 0.0, parent: Node3D 
 		props.pole(Vector3(0.95 + cos(angle) * 0.25, 3.5, 1.15 + sin(angle) * 0.25), Vector3(0.95, 4.45, 1.15), 0.03)
 	props.pole(Vector3(0.95, 4.52, 0.9), Vector3(0.95, 4.52, 1.4), 0.06)
 	props.box(Vector3(-1.35, 4.42, -1.35), Vector3(0.3, 0.04, 0.3))
-	props.attach(root, "LookoutProps", make_material())
-	ladder.attach(root, "Ladder", make_material(6))
-	rungs.attach(root, "LadderRungs", make_material())
+	props.attach(root, "LookoutProps", _timber_material("sawn", make_material()))
+	ladder.attach(root, "Ladder", _timber_material("log", make_material(6)))
+	rungs.attach(root, "LadderRungs", _timber_material("sawn", make_material()))
 	lantern_frame.attach(root, "Lantern", make_material(4))
 	lantern_glow.attach(root, "LanternGlow", make_material(5))
 	_light(root, "LanternLight", center, 2.0)
@@ -735,7 +843,7 @@ static func _side_windows(frames: Part, panes: Part) -> void:
 		frames.box(back_at + Vector3.UP * offset, Vector3(0.8, 0.1, 0.14))
 
 static func _deck_furniture(root: Node3D, y: float, end: float) -> void:
-	var wood: Part = Part.new()
+	var wood: Part = _timber_part("sawn")
 	for x in [-0.98, 0.0, 0.98]:
 		wood.pole(Vector3(x, y, end - 0.05), Vector3(x, y + 0.8, end - 0.05), 0.05)
 	wood.box(Vector3(0, y + 0.78, end - 0.05), Vector3(2.04, 0.07, 0.09))
@@ -744,7 +852,7 @@ static func _deck_furniture(root: Node3D, y: float, end: float) -> void:
 		wood.box(Vector3(-0.75, y + 0.2, z), Vector3(0.3, 0.4, 0.08))
 	wood.pole(Vector3(0.72, y, end - 0.9), Vector3(0.72, y + 0.9, end - 0.9), 0.04)
 	wood.box(Vector3(0.72, y + 1.0, end - 0.9), Vector3(0.4, 0.04, 0.6), Basis(Vector3.BACK, deg_to_rad(30.0)))
-	wood.attach(root, "DeckFurniture", make_material())
+	wood.attach(root, "DeckFurniture", _timber_material("sawn", make_material()))
 
 static var _glass: ShaderMaterial = null
 
@@ -779,7 +887,18 @@ static func flame_material() -> ShaderMaterial:
 		_flame.set_shader_parameter("night_factor", 1.0)
 	return _flame
 
+## 겉모양만 바꾼다: "log" 둥근 통나무, "sawn" 널과 같은 각목, "rope" 꼬인 밧줄. 그림이 없으면 옛 모양이다
+static func _timber_part(style: String) -> Part:
+	var part := Part.new()
+	if Timber.ready():
+		part.style = style
+	return part
+
+static func _timber_material(style: String, plain: ShaderMaterial) -> ShaderMaterial:
+	return Timber.material(style) if Timber.ready() else plain
+
 class Part:
+	var style := ""
 	var surface := SurfaceTool.new()
 	func _init() -> void:
 		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -793,6 +912,12 @@ class Part:
 			surface.set_uv(uv[i])
 			surface.add_vertex(corners[i])
 	func box(center: Vector3, size: Vector3, basis := Basis.IDENTITY) -> void:
+		if style == "sawn":
+			Timber.beam(surface, center, size, basis)
+			return
+		if style == "log":
+			Timber.round_bar(surface, center - basis.y * size.y * 0.5, center + basis.y * size.y * 0.5, size.x * 0.5, true)
+			return
 		var axes := [basis.x * size.x, basis.y * size.y, basis.z * size.z]
 		for i in 3:
 			for sign_x in [-1.0, 1.0]:
@@ -801,6 +926,15 @@ class Part:
 				var a: Vector3 = center + (axes[i] * sign_x - u - v) * 0.5
 				face(a, a + u, a + u + v, a + v)
 	func pole(a: Vector3, b: Vector3, radius: float) -> void:
+		if style == "log":
+			Timber.round_bar(surface, a, b, radius, true)
+			return
+		if style == "rope":
+			Timber.round_bar(surface, a, b, radius * 1.2, false, a.z + a.x)
+			return
+		if style == "sawn":
+			Timber.beam_between(surface, a, b, radius)
+			return
 		var axis := (b - a).normalized()
 		var side := Vector3.RIGHT if absf(axis.y) > 0.9 else Vector3.UP
 		var edge := axis.cross(side).normalized() * radius

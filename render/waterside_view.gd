@@ -147,6 +147,10 @@ func _scan_candidate(world: RefCounted, cell_id: int, xz: Vector2, offset_index:
 	var w: Variant = world.water_at(at, minute, weather)
 	if not (w is Dictionary):
 		return []
+	var drawn: Dictionary = w
+	var ask: RefCounted = preload("res://world/scatter.gd").old_water(world)  # 수련만 그려지는 물을 따른다
+	if ask != world:
+		w = ask.water_at(at, minute, weather)
 	var kind: Variant = (w as Dictionary).get("kind", "")
 	if not (kind is String):
 		return []
@@ -162,7 +166,7 @@ func _scan_candidate(world: RefCounted, cell_id: int, xz: Vector2, offset_index:
 	var k: String = kind as String
 	var is_shore: bool = false
 	if k == "DRY" and depth == 0.0:
-		is_shore = _probe(world, at, minute, weather)
+		is_shore = _probe(ask, at, minute, weather)
 	var is_shallow: bool = k == "WETLAND" and depth > 0.0 and depth <= 0.4
 	var ground: bool = is_shore or is_shallow
 	var picks: Array[String] = []
@@ -172,7 +176,8 @@ func _scan_candidate(world: RefCounted, cell_id: int, xz: Vector2, offset_index:
 		picks.append("stream_stones")
 	if k == "LAKE":
 		picks.append("pond_weed")
-	if (k == "LAKE" or k == "WETLAND") and depth > 0.0 and surface_y - height > 0.05:
+	var lily_y: float = _num(drawn, "surface_y", height)
+	if str(drawn.get("kind", "")) in ["LAKE", "WETLAND"] and lily_y - height > 0.05:
 		picks.append("lily_pads")
 	var open_kinds: Array[String] = []
 	for name: String in picks:
@@ -182,13 +187,14 @@ func _scan_candidate(world: RefCounted, cell_id: int, xz: Vector2, offset_index:
 		return []
 	var kind_name: String = open_kinds[rng.randi() % open_kinds.size()]
 	if kind_name in ["lily_pads", "pond_weed", "cattail"]:  # 소금기가 있는 물에는 살지 못한다
-		if not salt.has(cell_id):  # 시각이나 비와 상관없으니 칸마다 한 번만 묻는다
-			salt[cell_id] = _salty(world, xz, offset_index)
-		if salt[cell_id]:
+		var salt_key: int = -cell_id - 1 if kind_name == "lily_pads" else cell_id
+		if not salt.has(salt_key):  # 시각이나 비와 상관없으니 칸마다 한 번만 묻는다
+			salt[salt_key] = _salty(world if kind_name == "lily_pads" else ask, xz, offset_index)
+		if salt[salt_key]:
 			return []
 	var yaw: float = rng.randf_range(0.0, TAU)
 	var size: float = 0.8 + 0.45 * _hash01(at, 1.0)
-	return [kind_name, Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * size), Vector3(at.x, surface_y if kind_name == "lily_pads" else height, at.y))]
+	return [kind_name, Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * size), Vector3(at.x, lily_y if kind_name == "lily_pads" else height, at.y))]
 
 ## 이 자리가 든 칸이 만조 바닷물 곁인가
 func _salty(world: RefCounted, xz: Vector2, offset_index: int) -> bool:
@@ -278,6 +284,7 @@ func _build_kind(root: Node3D, kind: String, list: Array, mesh: Mesh) -> void:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = false
 	mm.use_custom_data = false
+	mm.mesh = mesh  # 자료보다 먼저. 나중에 넣으면 GPU에서 되읽는다(render/mesh_swap.gd)
 	mm.instance_count = list.size()
 	var data: PackedFloat32Array = PackedFloat32Array()
 	data.resize(list.size() * 12)
@@ -297,7 +304,6 @@ func _build_kind(root: Node3D, kind: String, list: Array, mesh: Mesh) -> void:
 		data[o + 10] = xf.basis.z.z
 		data[o + 11] = xf.origin.z
 	mm.buffer = data
-	mm.mesh = mesh
 	node.multimesh = mm
 	node.set_meta("trace_buffer", data)
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

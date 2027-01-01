@@ -3,12 +3,15 @@ extends RefCounted
 
 var _nodes: Dictionary = {}
 var _species: Dictionary = {}
+var _spare: Dictionary = {}    # 종 -> [[모델, 만든 원본], ...]. 숨겨 둔다
+var _source: Dictionary = {}   # 키 -> 만든 원본
 
 var _headings: Dictionary = {}
 
 var _gait: Dictionary = {}
 
 var _stale: Dictionary = {}  # 계산을 건너뛴 시간(초): 그동안은 속도·방향으로 이어 그린다
+var _glide: Dictionary = {}    # 물고기: [그려진 x,z, 가는 쪽]. 계산이 드문 사이를 나눠 따라간다
 var _tilt: Dictionary = {}  # [땅 기울기를 잰 x,z, 그 법선]
 
 # 배율이 0.6~1.8 밖이라 잘린 횟수. 키는 "종/동작"
@@ -20,7 +23,24 @@ var _corners: Dictionary = {}  # 물낯 모서리(게임 1분 동안 쓴다)
 var _corner_minute: int = -1
 var _weather: Dictionary = {}
 var _air: RefCounted = preload("res://render/animal_air.gd").new()
+const AIR_CLIMB_MPS := 6.0
+const AIR_JUMP_M := 10.0  # 이보다 크면 새로 놓인 것이라 잇지 않는다
+var _air_y := {}
 var _walker: Vector2 = Vector2.INF  # 앞 프레임의 내 자리
+const Water := preload("res://world/water.gd")
+const DRAWN := 24
+const FISH_DRAWN := 6          # 뼈 모델 물고기의 한도. 나머지 자리는 개구리·물새의 것
+const PICK_SEC := 0.25         # 24마리 고르기와 까닭 찾기의 간격
+const SPARE := 6               # 떠난 동물의 모델을 종마다 이만큼 남겨 같은 종의 새 동물에게 다시 쓴다
+const NEW_A_FRAME := 1          # 모델 하나를 만드는 데 1~3ms. 한꺼번에 여럿이 들어오면 프레임을 나눈다
+const FAR_FISH_M := 15.0       # 이 밖의 물고기는 4프레임에 한 번 움직이고 그림자가 없다
+var _picked: Dictionary = {}   # 고른 agent_id -> true
+var _pick_age: float = 0.0
+var _pick_at: Vector3 = Vector3.INF
+var _pick_size: int = -1
+var _last_size: int = -1       # 앞 프레임의 동물 수
+var _cause: Dictionary = {}
+var _swim: Dictionary = {}     # 키 -> [x,z, 수면 높이, 분]
 
 # forge/rig의 *_anim.json speed_mps: 동작 1배속일 때 발이 땅을 미는 속도(m/s)
 const STRIDE := {
@@ -38,7 +58,37 @@ func _result_ok(result: Variant) -> bool:
 		return false
 	return result["ok"] == true
 
+## 떠난 동물의 모델을 남겨 둔다. 자리가 찼거나 상태를 비울 수 없는 것은 지운다
+func _park(key: String) -> void:
+	var node: Variant = _nodes[key]
+	var kept: Array = _spare.get(_species.get(key, ""), [])
+	if kept.size() >= SPARE or not node.has_method("rest") or not _source.has(key):
+		node.free()
+	else:
+		node.rest()
+		kept.append([node, _source[key]])
+		_spare[_species[key]] = kept
+	_source.erase(key)
+
+func _take(species_id: String, source: Variant, parent: Node3D) -> Variant:
+	var kept: Array = _spare.get(species_id, [])
+	while not kept.is_empty():
+		var row: Array = kept.pop_back()
+		if not is_instance_valid(row[0]):
+			continue
+		if is_same(row[1], source) and (row[0] as Node).get_parent() == parent:
+			row[0].visible = true
+			return row[0]
+		row[0].free()
+	return null
+
 func _clear_all() -> void:
+	for kept: Array in _spare.values():
+		for row: Array in kept:
+			if is_instance_valid(row[0]):
+				row[0].free()
+	_spare.clear()
+	_source.clear()
 	for key in _nodes.keys():
 		var node: Variant = _nodes[key]
 		node.free()
@@ -55,25 +105,61 @@ func update(parent: Node3D, animals: Array, scenes: Dictionary, camera_pos: Vect
 		return {}
 	var result: Dictionary = {}
 	var count: int = 0
-	var near: Array = []
-	# 24마리 안에 사건의 까닭(달아나게 한 천적과 그 먹이)과 보고 있는 동물이 먼저 든다
-	var cause: Dictionary = _air.causes(animals, camera_pos)
-	var camera: Camera3D = parent.get_viewport().get_camera_3d() if parent.is_inside_tree() else null
 	var walker: Vector2 = Vector2(camera_pos.x, camera_pos.z)
 	var walked: float = walker.distance_to(_walker) / delta if _walker.is_finite() and delta > 0.0 else 0.0
 	_walker = walker
-	var wet_y: Variant = _shore_height(parent, camera_pos)
-	var wading: bool = walked > 0.4 and walked < 20.0 and wet_y != null and float(wet_y) - float(_floor_height(parent, camera_pos)) > 0.05
-	for i in animals.size():
-		if animals[i] is Dictionary and animals[i].has("position_3d") and scenes.has(str(animals[i].get("species_id", ""))):
-			var d: float = camera_pos.distance_to(animals[i]["position_3d"])
-			if d <= 80.0:
-				near.append([_air.rank(animals[i], cause, camera), d, i])
-	near.sort()
+	var wading: bool = false
+	if walked > 0.4 and walked < 20.0:
+		var wet_y: Variant = _shore_height(parent, camera_pos)
+		wading = wet_y != null and float(wet_y) - float(_floor_height(parent, camera_pos)) > 0.05
+	_pick_age += maxf(0.0, delta)
+	# 동물 수가 바뀐 프레임에는 활성 갱신(update_activation, 1~2ms)이 이미 돌았다. 고르기는 그다음 프레임에 한다
+	var many: bool = animals.size() > DRAWN * 2 and _pick_size >= 0 and not _nodes.is_empty()
+	var just_changed: bool = animals.size() != _last_size and _pick_age < PICK_SEC * 2.0
+	_last_size = animals.size()
+	var due: bool = _pick_age >= PICK_SEC or animals.size() != _pick_size or _pick_at.distance_squared_to(camera_pos) > 9.0
+	var repick: bool = not many or (due and not just_changed)
+	var born: int = 0
+	var near: Array = []
+	if repick:
+		# 24마리 안에 사건의 까닭(달아나게 한 천적과 그 먹이)과 보고 있는 동물이 먼저 든다
+		_cause = _air.causes(animals, camera_pos)
+		var camera: Camera3D = parent.get_viewport().get_camera_3d() if parent.is_inside_tree() else null
+		for i in animals.size():
+			if animals[i] is Dictionary and animals[i].has("position_3d") and scenes.has(str(animals[i].get("species_id", ""))):
+				var d: float = camera_pos.distance_to(animals[i]["position_3d"])
+				if d <= 80.0:
+					near.append([_air.rank(animals[i], _cause, camera), d, i])
+		near.sort()
+		_pick_age = 0.0
+		_pick_at = camera_pos
+		_pick_size = animals.size()
+		_picked.clear()
+		var fish: int = 0
+		for entry in near:
+			if _picked.size() >= DRAWN:
+				break
+			var row: Dictionary = animals[entry[2]]
+			if not row.has("agent_id"):
+				continue
+			if str(Wander._profile(str(row.get("species_id", ""))).get("loco", "")) == "water":
+				if _no_water(parent, row["position_3d"]):  # 물 없는 땅에 놓인 물고기는 그리지 않는다(그림 몫도 안 쓴다)
+					continue
+				if fish >= FISH_DRAWN:
+					continue
+				fish += 1
+			_picked[int(row["agent_id"])] = true
+	else:
+		for i in animals.size():
+			if animals[i] is Dictionary and _picked.has(int(animals[i].get("agent_id", -1))):
+				near.append([0, 0.0, i])
+	var cause: Dictionary = _cause
 	for entry in near:
 		var animal: Variant = animals[entry[2]]
-		if count >= 24:
+		if count >= DRAWN:
 			break
+		if repick and animal is Dictionary and not _picked.has(int(animal.get("agent_id", -1))):
+			continue
 		if not (animal is Dictionary):
 			continue
 		var data: Dictionary = animal
@@ -107,22 +193,28 @@ func update(parent: Node3D, animals: Array, scenes: Dictionary, camera_pos: Vect
 				node = _nodes[key]
 				reuse = true
 			else:
-				var stale: Variant = _nodes[key]
-				stale.free()
+				_park(key)
 				_nodes.erase(key)
 				_species.erase(key)
 				_headings.erase(key)
 				_gait.erase(key)
 				_stale.erase(key)
+				_glide.erase(key)
 				_tilt.erase(key)
 		if not reuse:
-			var view: Variant = preload("res://render/rigged_view.gd").new()
-			var setup_result: Variant = view.setup(source)
-			if not _result_ok(setup_result):
-				view.free()
-				continue
-			parent.add_child(view)
-			node = view
+			node = _take(species_id, source, parent)
+			if node == null:
+				if many and born >= NEW_A_FRAME:
+					continue  # 다음 프레임에 만든다
+				born += 1
+				var view: Variant = preload("res://render/rigged_view.gd").new()
+				var setup_result: Variant = view.setup(source)
+				if not _result_ok(setup_result):
+					view.free()
+					continue
+				parent.add_child(view)
+				node = view
+			_source[key] = source
 			_nodes[key] = node
 			_species[key] = species_id
 		var profile: Dictionary = Wander._profile(species_id)  # 읽기만
@@ -130,6 +222,14 @@ func update(parent: Node3D, animals: Array, scenes: Dictionary, camera_pos: Vect
 		var action: String = str(data.get("action", ""))
 		var floor_y: Variant = _floor_height(parent, position_3d) if loco == "air" else null
 		var shown_y: float = position_3d.y
+		# 나는 새: 시뮬레이션은 몇 걸음에 한 번 높이를 바꾼다. 계단처럼 튀지 않게 잇는다
+		if loco == "air" and action != "REST":
+			var was: float = float(_air_y.get(key, shown_y)) if reuse else shown_y
+			if absf(was - shown_y) < AIR_JUMP_M:
+				shown_y = move_toward(was, shown_y, AIR_CLIMB_MPS * clampf(delta, 0.0, 0.1))
+			_air_y[key] = shown_y
+		else:
+			_air_y.erase(key)
 		# 쉬는 새는 초당 3m로 내려앉는다
 		if floor_y != null and action == "REST":
 			var from_y: float = node.position.y if reuse else position_3d.y
@@ -148,7 +248,7 @@ func update(parent: Node3D, animals: Array, scenes: Dictionary, camera_pos: Vect
 				shown_y = float(feet)
 		# 물고기: 물이 탁해 바닥에 붙이면 안 보인다. 그려지는 수면 바로 밑으로 올라와 헤엄친다(바닥보다는 위)
 		if loco == "water":
-			var swim: Variant = _swim_height(parent, position_3d) if data.get("action", "") != "REST" else null
+			var swim: Variant = _swim_cached(key, parent, position_3d) if data.get("action", "") != "REST" else null
 			if swim != null:
 				shown_y = float(swim)
 			else:  # 쉬는 물고기와 아주 얕은 물: 그려지는 바닥 위
@@ -157,7 +257,8 @@ func update(parent: Node3D, animals: Array, scenes: Dictionary, camera_pos: Vect
 				if bed != null and top != null and float(bed) + 0.03 > shown_y and float(top) - float(bed) > 0.05:
 					shown_y = float(bed) + 0.03
 		var lead: Vector2 = Vector2.ZERO
-		if data.has("turn_still") and action != "REST":
+		var glides: bool = loco == "water" and action != "REST"
+		if data.has("turn_still") and action != "REST" and not glides:
 			var age: float = minf(float(_stale.get(key, 0.0)) + maxf(0.0, delta), 0.1)
 			_stale[key] = age
 			var pace: float = float(data.get("speed_mps", 0.0))
@@ -165,6 +266,23 @@ func update(parent: Node3D, animals: Array, scenes: Dictionary, camera_pos: Vect
 				lead = Vector2.from_angle(heading) * pace * age
 		else:
 			_stale.erase(key)
+		if glides:  # 뒤로 밀렸다 튀지 않게: 받은 자리 쪽으로, 몸이 보는 만큼만 나아간다
+			var goal := Vector2(position_3d.x, position_3d.z)
+			var glide: Array = _glide.get(key, []) if reuse else []
+			if glide.is_empty() or (glide[0] as Vector2).distance_squared_to(goal) > 9.0:
+				glide = [goal, heading]
+			var to: Vector2 = goal - (glide[0] as Vector2)
+			var gap: float = to.length()
+			if gap > 0.01:
+				glide[1] = to.angle()
+			if gap > 0.0005:
+				var faces: float = maxf(0.0, cos(angle_difference(float(_headings.get(key, glide[1])), to.angle())) - 0.1) / 0.9
+				glide[0] = (glide[0] as Vector2) + to / gap * minf(gap, maxf(float(data.get("speed_mps", 0.0)), gap * 6.0) * maxf(0.0, delta) * faces)
+			_glide[key] = glide
+			lead = (glide[0] as Vector2) - goal
+			heading = float(glide[1])
+		else:
+			_glide.erase(key)
 		node.position = Vector3(position_3d.x + lead.x, shown_y, position_3d.z + lead.y)
 		var swim_way: Vector2 = Vector2.ZERO
 		if loco == "water" and not data.get("action", "") == "REST":
@@ -172,7 +290,7 @@ func update(parent: Node3D, animals: Array, scenes: Dictionary, camera_pos: Vect
 			var moved: Dictionary = _air.fish(key, here, walker, wading, delta)
 			var there: Vector2 = here + (moved["off"] as Vector2)
 			var there_3d := Vector3(there.x, shown_y, there.y)
-			var swim_there: Variant = _swim_height(parent, there_3d)
+			var swim_there: Variant = shown_y if (moved["off"] as Vector2) == Vector2.ZERO else _swim_height(parent, there_3d)
 			if swim_there != null:
 				node.position = Vector3(there.x, float(swim_there), there.y)
 				if moved["fled"]:
@@ -180,6 +298,9 @@ func update(parent: Node3D, animals: Array, scenes: Dictionary, camera_pos: Vect
 			else:  # 뭍으로는 안 밀린다
 				_air.keep(key, moved["from"])
 				node.position += Vector3((moved["from"] as Vector2).x, 0.0, (moved["from"] as Vector2).y)
+		if loco == "water":
+			if node.has_method("slow"):
+				node.slow(4 if distance > FAR_FISH_M else 1)
 		var target_heading: float = heading
 		if not is_finite(target_heading):
 			target_heading = 0.0
@@ -198,7 +319,9 @@ func update(parent: Node3D, animals: Array, scenes: Dictionary, camera_pos: Vect
 				diff -= 2.0 * PI
 			while diff < -PI:
 				diff += 2.0 * PI
-			current_heading = previous_heading + clampf(diff, -4.5 * dt, 4.5 * dt)
+			# 달아날 때 시뮬레이션은 초당 10라디안으로 돈다(wander.gd). 그보다 느리게 돌면 옆걸음이나 뒷걸음으로 보인다
+			var rate: float = 10.0 if _air._fleeing(data) else 4.5
+			current_heading = previous_heading + clampf(diff, -rate * dt, rate * dt)
 		_headings[key] = current_heading
 		var at_xz: Vector2 = Vector2(position_3d.x, position_3d.z)
 		var tilt: Array = _tilt.get(key, [])
@@ -242,15 +365,17 @@ func update(parent: Node3D, animals: Array, scenes: Dictionary, camera_pos: Vect
 		count += 1
 	for key in _nodes.keys():
 		if not result.has(key):
-			var stale_node: Variant = _nodes[key]
-			stale_node.free()
+			_park(key)
 			_nodes.erase(key)
 			_species.erase(key)
 			_headings.erase(key)
 			_gait.erase(key)
 			_stale.erase(key)
+			_glide.erase(key)
 			_tilt.erase(key)
+			_swim.erase(key)
 			_air.forget(key)
+		_air_y.erase(key)
 	return result
 
 func _floor_height(parent: Node3D, at: Vector3) -> Variant:
@@ -277,6 +402,31 @@ func _shore_height(parent: Node3D, at: Vector3) -> Variant:
 	if float(water.get("depth", 0.0)) <= 0.0:
 		return floor_y
 	return maxf(float(floor_y), float(water.get("surface_y", floor_y)) - 0.02)
+
+# 수면 높이는 0.25m 넘게 옮겼거나 분이 바뀔 때만 다시 잰다
+func _swim_cached(key: String, parent: Node3D, at: Vector3) -> Variant:
+	var sim: Variant = parent.call("get_simulation") if parent.has_method("get_simulation") else null
+	var minute: int = sim.get_total_minutes() if sim != null else 720
+	var xz := Vector2(at.x, at.z)
+	var kept: Array = _swim.get(key, [])
+	if kept.is_empty() or kept[2] != minute or (kept[0] as Vector2).distance_squared_to(xz) > 0.0625:
+		kept = [xz, _swim_height(parent, at), minute]
+		_swim[key] = kept
+	return kept[1]
+
+# 새 물에서 그 자리에 물이 아예 없는가(사라진 윗강에 놓인 물고기)
+func _no_water(parent: Node3D, at: Vector3) -> bool:
+	var world: Variant = parent.call("get_world_builder") if parent.has_method("get_world_builder") else null
+	if world == null or not Water.unified or not world.has_method("get_world_data"):
+		return false
+	var ways: Dictionary = world.get_world_data().get("waterways", {})
+	var bed: Variant = _floor_height(parent, at)
+	if bed == null or not ways.has("heights") or not ways.has("size"):
+		return false
+	var sim: Variant = parent.call("get_simulation") if parent.has_method("get_simulation") else null
+	var minute: int = sim.get_total_minutes() if sim != null else 720
+	var top: Dictionary = Water.surface_at(Vector2(at.x, at.z), minute, sim.get_weather() if sim != null else {}, ways)
+	return top.is_empty() or float(top["y"]) - float(bed) <= 0.025
 
 # 물고기가 뜨는 높이. 물이 8cm 보다 얕으면 null
 func _swim_height(parent: Node3D, at: Vector3) -> Variant:
@@ -380,7 +530,8 @@ func _gait_motion(node: Variant, species_id: String, table: Dictionary, speed: f
 	if clip == "":
 		return {"clip": still, "speed": speed, "stride_speed": speed / clampf(speed / float(table.get(still, 1.0)), 0.6, 1.8)}
 	var ratio: float = speed / float(table[clip])
-	var held: float = clampf(ratio, 0.6, 1.8)
+	# 밤송꼬리는 초당 4.5m로 다닌다(wander.gd). 1.8배에서 자르면 발이 1.8m/s씩 미끄러진다. 작은 짐승은 발이 잦다
+	var held: float = clampf(ratio, 0.6, 2.7 if species_id == "A06" and clip == "run" else 1.8)
 	if absf(held - ratio) > 0.001:
 		var tag: String = species_id + "/" + clip
 		clipped[tag] = int(clipped.get(tag, 0)) + 1

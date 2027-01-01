@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Structures := preload("res://world/structures.gd")
+const CampModel := preload("res://render/camp_model.gd")
 
 
 static func build(camp: Node3D) -> Dictionary:
@@ -40,4 +41,5 @@ static func build(camp: Node3D) -> Dictionary:
 	var pot := Structures.Part.new()
 	pot.pole(Vector3(0.0, 0.72, 2.6), Vector3(0.0, 0.98, 2.6), 0.2)
 	pot.attach(gear, "Pot", Structures.make_material(4))
+	CampModel.dress(camp)  # 구운 야영지 모델이 있으면 위의 면들 대신 그것을 보인다
 	return {"ok": true, "root": gear}

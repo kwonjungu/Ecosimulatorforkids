@@ -1,6 +1,9 @@
 # file: render/trail_ribbon.gd
 extends RefCounted
 
+const StepGround := preload("res://render/step_ground.gd")
+var _cells: Array[Vector2i] = []
+
 
 func build(parent: Node3D, world: RefCounted, paths: Variant, textures: Dictionary = {}, seed_value: int = 7) -> Dictionary:
 	if parent == null or not is_instance_valid(parent):
@@ -13,6 +16,7 @@ func build(parent: Node3D, world: RefCounted, paths: Variant, textures: Dictiona
 	if not bool(parsed.get("ok", false)):
 		return {"ok": false}
 	_clear_existing(parent)
+	_cells.clear()
 	var entries: Array = parsed.get("entries", [])
 	var runs: Array = []
 	for entry_v: Variant in entries:
@@ -25,6 +29,8 @@ func build(parent: Node3D, world: RefCounted, paths: Variant, textures: Dictiona
 	var root: Node3D = Node3D.new()
 	root.name = "TrailRibbonRoot"
 	parent.add_child(root)
+	for cell: Vector2i in _cells:
+		StepGround.trail[cell] = root.get_instance_id()
 	var total_vertices: int = 0
 	for run_v: Variant in runs:
 		var run: Dictionary = run_v as Dictionary
@@ -144,8 +150,9 @@ func _is_dry(world: RefCounted, center: Vector2) -> bool:
 	if not (w is Dictionary):
 		return false
 	var wd: Dictionary = w as Dictionary
-	var depth: float = float(wd.get("depth", 0.0))
-	return String(wd.get("kind", "")) == "DRY" and is_finite(depth) and depth <= 0.0 and is_finite(float(world.height_at(center)))
+	var ground: float = float(world.height_at(center))
+	# depth 는 칸 기준이다. 물 칸이라도 땅이 수면보다 솟은 곳은 길이 이어진다
+	return is_finite(ground) and (String(wd.get("kind", "")) == "DRY" or float(wd.get("surface_y", INF)) <= ground)
 
 
 func _collect_runs(world: RefCounted, path_name: String, stations: Array, seed_value: int, runs: Array) -> void:
@@ -170,7 +177,9 @@ func _emit_run(world: RefCounted, safe_name: String, run: Array, seed_value: int
 		var c: Vector2 = (run[i] as Array)[0] as Vector2
 		var dir: Vector2 = _direction(run, i)
 		var perp: Vector2 = Vector2(-dir.y, dir.x)
-		var half: float = (1.1 + 0.2 * sin(1.7 * float((run[i] as Array)[1]) + float(seed_value) * 0.37)) * 0.5
+		var d: float = float((run[i] as Array)[1])
+		# 가장자리는 풀려 눈에 보이는 폭은 이 값의 2/3 (0.6~0.9m), 다져진 가운데가 불규칙하게 넓고 좁다
+		var half: float = (1.1 + 0.12 * sin(1.7 * d + float(seed_value) * 0.37) + 0.08 * sin(0.63 * d + float(seed_value))) * 0.5
 		var p_l: Vector2 = c + perp * half
 		var p_r: Vector2 = c - perp * half
 		var y_l: float = float(world.height_at(p_l))
@@ -180,6 +189,12 @@ func _emit_run(world: RefCounted, safe_name: String, run: Array, seed_value: int
 			var next_idx: int = _emit_run(world, safe_name, run.slice(0, i), seed_value, run_index, runs)
 			return _emit_run(world, safe_name, run.slice(i + 1), seed_value, next_idx, runs)
 		rows.append([p_l, y_l, c, y_c, p_r, y_r])
+		# 발밑 겉모습(render/step_ground.gd)도 다져진 가운데를 흙으로 본다
+		var next: Vector2 = (run[mini(i + 1, run.size() - 1)] as Array)[0] as Vector2
+		for j: int in range(5):
+			for k: int in range(-2, 3):
+				var on: Vector2 = c.lerp(next, float(j) / 5.0) + perp * half * float(k) * 0.3
+				_cells.append(Vector2i(floori(on.x * 2.0), floori(on.y * 2.0)))
 	runs.append({"name": "Trail_" + safe_name + "_" + str(run_index), "mesh": _build_mesh(world, rows), "vertices": rows.size() * 3})
 	return run_index + 1
 
@@ -189,15 +204,20 @@ func _build_mesh(world: RefCounted, rows: Array) -> ArrayMesh:
 	var norms: PackedVector3Array = PackedVector3Array()
 	var uvs: PackedVector2Array = PackedVector2Array()
 	var cols: PackedColorArray = PackedColorArray()
+	var tangents: PackedFloat32Array = PackedFloat32Array()
 	var idxs: PackedInt32Array = PackedInt32Array()
 	for row_v: Variant in rows:
 		var r: Array = row_v as Array
 		for k: int in range(3):
 			var xz: Vector2 = r[k * 2] as Vector2
 			verts.append(Vector3(xz.x, float(r[k * 2 + 1]) + 0.03, xz.y))
-			norms.append(_normal_at(world, xz))
+			var n: Vector3 = _normal_at(world, xz)
+			norms.append(n)
+			var t: Vector3 = (Vector3.RIGHT - n * n.x).normalized()
+			tangents.append_array(PackedFloat32Array([t.x, t.y, t.z, 1.0]))
 			uvs.append(xz * 0.5)
-			cols.append(Color(1.0, 1.0, 1.0, 1.0 if k == 1 else 0.0))
+			# 가운데는 밝게 다져진 흙, 가장자리는 풀빛이 도는 흙
+			cols.append(Color(1.0, 1.0, 1.0, 1.0) if k == 1 else Color(0.7, 0.86, 0.5, 0.0))
 	for s: int in range(rows.size() - 1):
 		var a: int = s * 3
 		var b: int = a + 3
@@ -206,6 +226,7 @@ func _build_mesh(world: RefCounted, rows: Array) -> ArrayMesh:
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_TANGENT] = tangents
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_COLOR] = cols
 	arrays[Mesh.ARRAY_INDEX] = idxs
@@ -231,14 +252,17 @@ func _make_material(textures: Dictionary) -> StandardMaterial3D:
 	mat.albedo_texture = textures.get("ground_soil_albedo", null) as Texture2D
 	mat.vertex_color_use_as_albedo = true
 	# 흙 그림은 젖은 흙처럼 거의 검다. 밟혀 마른 흙의 밝기로 올리고 밑의 땅이 조금 비치게 한다
-	mat.albedo_color = Color(1.8, 2.1, 2.1, 0.82)
+	mat.albedo_color = Color(2.3, 2.55, 2.5, 0.82)
 	for prop_v: Variant in mat.get_property_list():
 		if String((prop_v as Dictionary).get("name", "")) == "texture_repeat":
 			mat.set("texture_repeat", 1)
 			break
 	mat.roughness = 1.0
 	mat.metallic = 0.0
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.metallic_specular = 0.08  # 기본 반사(0.5)는 비스듬히 볼 때 하늘빛이 얹혀 흙이 잿빛 검은 띠가 된다
+	# 삼각형이 위에서 보면 뒷면이다(차례는 옛 시험이 정해 둠). 양면으로 그리면 엔진이 뒷면의 법선을 뒤집어
+	# 땅 밑에서 비춘 것처럼 검은 띠가 된다. 앞면만 버리면 법선을 그대로 쓴다
+	mat.cull_mode = BaseMaterial3D.CULL_FRONT
 	var normal_tex: Variant = textures.get("ground_soil_normal", null)
 	if normal_tex is Texture2D:
 		mat.normal_enabled = true

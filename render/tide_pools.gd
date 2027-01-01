@@ -155,8 +155,8 @@ static func _make_disk(radii: PackedFloat32Array, depth: float) -> ArrayMesh:
 		colors.append(Color(0.0, 0.0, depth, 1.0))
 	for i in range(SEGMENTS):
 		indices.append(0)
+		indices.append(1 + i)  # 위에서 볼 때 시계 방향이 앞면. 거꾸로면 물밑 화면으로 그려진다
 		indices.append(1 + (i + 1) % SEGMENTS)
-		indices.append(1 + i)
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices

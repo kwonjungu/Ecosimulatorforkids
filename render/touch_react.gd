@@ -5,6 +5,8 @@ const REACT_SECONDS := 0.8
 const PRESS_METERS := 0.14
 const FIND_RADIUS := 12.0
 const HAND_RADIUS := 2.5
+const CELL_REACH := 8.0  # 딴 칸(16m)의 덤불은 칸 한가운데 있다
+const Grid := preload("res://core/grid.gd")
 const _HIDE_ORIGIN := Vector3(0.0, -1000.0, 0.0)
 
 var _parent: Node3D = null
@@ -36,8 +38,10 @@ func react(parent: Node3D, target: Vector3, hand: Vector3, info: Dictionary) -> 
 	var species_id: String = String(species_value) if species_value is String else ""
 	var item_id: String = String(item_value) if item_value is String else ""
 	var known: bool = info.has("species_id") or info.has("item_id")
-	var plan: Dictionary = _plan(parent, target, hand, amount, species_id, item_id, known)
+	var spot: Variant = info.get("spot")
+	var plan: Dictionary = _plan(parent, target, hand, amount, species_id, item_id, known, spot if spot is Vector2 else Vector2.INF)
 	if not bool(plan.get("ok", false)): return _fail()
+	target = plan.get("at", target)  # 다른 자리의 덤불이면 흔들림과 잎 조각도 거기서
 	_parent = parent
 	_target = target
 	_hand = hand
@@ -76,7 +80,7 @@ func _nearest(picks: Array[Dictionary], limit: int) -> Array[Dictionary]:
 		picks.remove_at(nearest)
 	return chosen
 
-func _plan(parent: Node3D, target: Vector3, hand: Vector3, amount: int, species_id: String, item_id: String, known: bool) -> Dictionary:
+func _plan(parent: Node3D, target: Vector3, hand: Vector3, amount: int, species_id: String, item_id: String, known: bool, spot: Vector2 = Vector2.INF) -> Dictionary:
 	var bush_react: bool = species_id == "P03" or item_id == "berry"
 	var grass_react: bool = species_id == "P04" or item_id == "fiber"
 	if known and not bush_react and not grass_react:
@@ -90,7 +94,11 @@ func _plan(parent: Node3D, target: Vector3, hand: Vector3, amount: int, species_
 		for i: int in range(body_mm.instance_count):
 			var o: Vector3 = _xf(body_mm, body_buf, i).origin
 			var d: float = o.distance_to(target)
-			if d <= FIND_RADIUS and (not known or Vector2(o.x, o.z).distance_to(Vector2(hand.x, hand.z)) <= HAND_RADIUS) and d < best:
+			var near: bool = d <= FIND_RADIUS and (not known or Vector2(o.x, o.z).distance_to(Vector2(hand.x, hand.z)) <= HAND_RADIUS)
+			if spot.is_finite():
+				d = Vector2(o.x, o.z).distance_to(spot)
+				near = d <= CELL_REACH
+			if near and d < best:
 				best = d
 				body_i = i
 				body_o = o
@@ -103,7 +111,7 @@ func _plan(parent: Node3D, target: Vector3, hand: Vector3, amount: int, species_
 				var fo: Vector3 = _xf(fruit_mm, fruit_buf, j).origin
 				if fo.distance_to(body_o) <= 2.0: picks.append({"mm": fruit_mm, "index": j, "origin": fo, "d": fo.distance_to(target)})
 			picks = _nearest(picks, amount)
-		return {"ok": true, "kind": "bush", "hidden": picks, "has_shake": true, "shake_mm": body_mm, "shake_index": body_i, "orig": _xf(body_mm, _buffer(body_mm), body_i)}
+		return {"ok": true, "at": body_o if spot.is_finite() else target, "kind": "bush", "hidden": picks, "has_shake": true, "shake_mm": body_mm, "shake_index": body_i, "orig": _xf(body_mm, _buffer(body_mm), body_i)}
 	if known and bush_react:
 		return {"ok": false}
 	var grass_picks: Array[Dictionary] = []
@@ -112,7 +120,9 @@ func _plan(parent: Node3D, target: Vector3, hand: Vector3, amount: int, species_
 		for gi: int in range(gm.instance_count):
 			var go: Vector3 = _xf(gm, grass_buf, gi).origin
 			var gd: float = go.distance_to(target)
-			if go != _HIDE_ORIGIN and (not known or Vector2(go.x, go.z).distance_to(Vector2(hand.x, hand.z)) <= HAND_RADIUS): grass_picks.append({"mm": gm, "index": gi, "origin": go, "d": gd})
+			var at_hand: bool = not known or Vector2(go.x, go.z).distance_to(Vector2(hand.x, hand.z)) <= HAND_RADIUS
+			if spot.is_finite(): at_hand = Grid.world_to_cell(Vector2(go.x, go.z)) == Grid.world_to_cell(spot)
+			if go != _HIDE_ORIGIN and at_hand: grass_picks.append({"mm": gm, "index": gi, "origin": go, "d": gd})
 	var nearest: Array[Dictionary] = _nearest(grass_picks, 1)
 	if nearest.is_empty() or nearest[0]["d"] > FIND_RADIUS: return {"ok": false}
 	grass_picks.push_front(nearest[0])
@@ -241,6 +251,20 @@ func _spawn_particles(target: Vector3, plucked: int, kind: String) -> int:
 	node.amount = count; node.one_shot = true
 	node.lifetime = 0.7; node.explosiveness = 1.0
 	node.position = target + Vector3(0.0, 0.45, 0.0)
+	var parts: Array = leaf_parts(kind)
+	node.process_material = parts[0]
+	node.draw_pass_1 = parts[1]
+	node.emitting = true
+	add_child(node)
+	return count
+
+static var _leaf: Dictionary = {}
+
+## 흩날리는 잎의 움직임과 모양. 덤불과 그 밖, 두 가지를 한 번씩만 만들어 나눠 쓴다
+static func leaf_parts(kind: String) -> Array:
+	var key: String = "bush" if kind == "bush" else ""
+	if _leaf.has(key):
+		return _leaf[key]
 	var pm: ParticleProcessMaterial = ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 	pm.emission_sphere_radius = 0.35
@@ -249,7 +273,6 @@ func _spawn_particles(target: Vector3, plucked: int, kind: String) -> int:
 	pm.initial_velocity_min = 1.0; pm.initial_velocity_max = 2.5
 	pm.gravity = Vector3(0.0, -3.0, 0.0)
 	pm.color = Color(0.30, 0.42, 0.16) if kind == "bush" else Color(0.78, 0.72, 0.58)
-	node.process_material = pm
 	var img: Image = Image.create(32, 32, false, Image.FORMAT_RGBA8)
 	for i: int in range(1024):
 		var dx: float = (float(i & 31) + 0.5 - 16.0) / 16.0
@@ -265,7 +288,5 @@ func _spawn_particles(target: Vector3, plucked: int, kind: String) -> int:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var mesh: QuadMesh = QuadMesh.new()
 	mesh.size = Vector2(0.12, 0.12); mesh.material = mat
-	node.draw_pass_1 = mesh
-	node.emitting = true
-	add_child(node)
-	return count
+	_leaf[key] = [pm, mesh]
+	return _leaf[key]

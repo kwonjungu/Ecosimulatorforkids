@@ -11,6 +11,8 @@ pub struct Sense {
     noise: f64,
     sight: f64,
     still: f64,
+    /// 바람이 부는 쪽과 빠르기(m/s)
+    wind: V2,
 }
 
 impl Sense {
@@ -23,6 +25,7 @@ impl Sense {
             noise: dfloat(d, &key("noise"), 0.0),
             sight: dfloat(d, &key("sight"), 2.0),
             still: dfloat(d, &key("still"), 0.0),
+            wind: dvec(d, &key("wind")).unwrap_or(V2::ZERO),
         }
     }
 }
@@ -32,6 +35,7 @@ pub enum Mode {
     Calm,
     Ear,
     Look,
+    Back,
     Flee,
 }
 
@@ -41,6 +45,7 @@ impl Mode {
             Mode::Calm => "",
             Mode::Ear => "ear",
             Mode::Look => "look",
+            Mode::Back => "back",
             Mode::Flee => "flee",
         }
     }
@@ -89,7 +94,7 @@ impl Mind {
         V2::of(self.x, self.y)
     }
 
-    pub fn notice(&mut self, ground: &mut Ground, pos: V2, dt: f64, sense: &Sense, shy: Option<[f64; 3]>) -> Mode {
+    pub fn notice(&mut self, ground: &mut Ground, pos: V2, dt: f64, sense: &Sense, shy: Option<[f64; 3]>, nose: f64) -> Mode {
         let at = sense.at;
         let speed = sense.speed;
         let away = pos.dist(at);
@@ -111,7 +116,7 @@ impl Mind {
                 } else {
                     0.0
                 }
-            } else if flee > 0.0 && away <= flee * k {
+            } else if flee > 0.0 && away <= flee * if speed > 4.0 { 3.0 } else { k } {
                 1.0
             } else if away <= see * k {
                 0.6
@@ -127,6 +132,14 @@ impl Mind {
                 level = 0.6;
             } else if speed > 0.5 {
                 level = 0.3;
+            }
+        }
+        // 바람 아래에서는 냄새를 맡는다: 보이지 않아도 그쪽을 본다(냄새만으로는 달아나지 않는다)
+        let gust = f64::from(sense.wind.len());
+        if nose > 0.0 && gust > 0.5 && away > 0.01 && away <= nose * minf(1.0, gust / 3.0) && shy.is_some_and(|s| sense.still <= s[2]) {
+            let along = (f64::from(pos.x) - f64::from(at.x)) / away * f64::from(sense.wind.x) / gust + (f64::from(pos.y) - f64::from(at.y)) / away * f64::from(sense.wind.y) / gust;
+            if along > 0.75 {
+                level = maxf(level, 0.6);
             }
         }
         if sense.noise > 0.0 && away <= sense.noise {
@@ -185,6 +198,24 @@ impl Mind {
         } else {
             Mode::Calm
         }
+    }
+
+    /// 더 다가오면 몸을 돌려 몇 걸음 물러난다
+    pub fn backs(&self, pos: V2, sense: &Sense, back: f64) -> bool {
+        let from = self.at();
+        let away = pos.dist(from);
+        let k = if sense.speed > 4.0 {
+            2.0
+        } else if sense.speed < 0.3 {
+            0.5
+        } else {
+            1.0
+        };
+        if away > back * k || away <= 0.01 {
+            return false;
+        }
+        let closing = f64::from(sense.vel.x) * ((f64::from(pos.x) - f64::from(from.x)) / away) + f64::from(sense.vel.y) * ((f64::from(pos.y) - f64::from(from.y)) / away);
+        closing > 0.3
     }
 
     pub fn around(ground: &mut Ground, pos: V2, by: V2, heading: f64, loco: Loco) -> V2 {

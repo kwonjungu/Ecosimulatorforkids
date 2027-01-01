@@ -74,7 +74,10 @@ func _ensure_root(host_node: Node, host_obj: Object) -> Node3D:
 
 func _is_sand(host_obj: Object, world: Object, xz: Vector2) -> bool:
 	# 군계 이름이 아니라 보이는 땅으로 가른다. 눈앞의 모래밭 칸이 "숲"이라 발자국이 하나도 안 남던 것(12-31)
-	if not StepGround.at(world, xz) in ["sand", "mud"]:
+	var ground_kind: String = StepGround.at(world, xz)
+	if not ground_kind in ["sand", "mud"]:
+		return false
+	if ground_kind == "mud" and StepGround.rocky >= 0.07:  # 자갈 깔린 펄: 자국이 검은 구멍이나 뜬 원반처럼 보였다(m9)
 		return false
 	if not world.has_method("water_at"):
 		return true
@@ -118,4 +121,6 @@ func _add_print(root: Node3D, host_obj: Object, world: Object, xz: Vector2, dir:
 
 
 func _print_material(_host_obj: Object) -> ShaderMaterial:
-	return PrintArt.material("boot")
+	var material: ShaderMaterial = PrintArt.material("boot")
+	material.set_shader_parameter("shallow", 1.0)  # 흙과 모래에 얕게 눌린 자국
+	return material

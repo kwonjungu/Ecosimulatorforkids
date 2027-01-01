@@ -5,8 +5,12 @@ const State := preload("res://ui/settings_state.gd")
 ## 화살표는 걷기의 둘째 키다(그 키에 다른 동작을 묶지 않았을 때)
 const ARROWS := {KEY_UP: "forward", KEY_DOWN: "back", KEY_LEFT: "left", KEY_RIGHT: "right"}
 ## 따로 묶지 않아도 되는 패드 단추. 값은 (동작 이름 | 키)
-const PAD := {JOY_BUTTON_A: "gather", JOY_BUTTON_B: "inspect", JOY_BUTTON_X: "crafting", JOY_BUTTON_Y: "inventory", JOY_BUTTON_BACK: "journal", JOY_BUTTON_LEFT_STICK: "sprint", JOY_BUTTON_LEFT_SHOULDER: "sprint", JOY_BUTTON_START: KEY_ESCAPE, JOY_BUTTON_RIGHT_SHOULDER: KEY_G}
+const PAD := {JOY_BUTTON_A: "gather", JOY_BUTTON_B: "inspect", JOY_BUTTON_X: "crafting", JOY_BUTTON_Y: "inventory", JOY_BUTTON_BACK: "journal", JOY_BUTTON_LEFT_STICK: "sprint", JOY_BUTTON_LEFT_SHOULDER: "sprint", JOY_BUTTON_START: KEY_ESCAPE, JOY_BUTTON_RIGHT_SHOULDER: KEY_G, JOY_BUTTON_RIGHT_STICK: "map"}
+## 게임 코드(main.gd)가 그 동작으로 알아듣는 키. 소지품은 기본 키가 I로 옮겨졌지만 main 은 Tab 으로 묻는다. 지도는 여기서 끝낸다
+const GAME := {"inventory": KEY_TAB, "map": KEY_NONE}
 const LOOK_PIXELS_PER_SEC := 900.0
+static var _guide_for: Dictionary = {}
+static var _guide_text: String = ""
 
 ## 연결된 패드 목록. 시험이 가짜 패드를 꽂는 자리
 static var pads: Callable = Input.get_connected_joypads
@@ -15,9 +19,12 @@ static func _state(host: Object) -> Dictionary:
 	var settings: Variant = host.call("get_settings") if host.has_method("get_settings") else null
 	return settings.get_state() if settings is RefCounted else State.sanitize(null)
 
+static func _game_key(action: String) -> int:
+	return int(GAME.get(action, State.DEFAULT_BINDINGS[action]))
+
 static func _action_of(key: int) -> String:
 	for action: String in State.ACTIONS:
-		if State.DEFAULT_BINDINGS[action] == key:
+		if _game_key(action) == key:
 			return action
 	return ""
 
@@ -92,15 +99,32 @@ static func canon(host: Object, event: InputEvent) -> InputEventKey:
 		return null
 	out.pressed = event.is_pressed()
 	var key: int = 0
+	var asked: String = ""
 	for action: String in State.ACTIONS:
 		if int(bindings.get(action, 0)) == code:
-			key = State.DEFAULT_BINDINGS[action]
+			asked = action
+			key = _game_key(action)
+	if asked == "" and event is InputEventJoypadButton and PAD.get(code - 1000, 0) is String:
+		asked = String(PAD[code - 1000])
+	if host is Node and out.pressed and not out.echo:
+		var MainMap := preload("res://scenes/main_map.gd")
+		if asked == "map":
+			MainMap.toggle(host)
+			return null
+		# Alt+Tab 이나 Shift, Ctrl 만 누른 것으로는 지도를 닫지 않는다
+		if MainMap.is_open(host) and not code in [KEY_ALT, KEY_CTRL, KEY_SHIFT, KEY_META, KEY_CAPSLOCK]:
+			MainMap.close(host)
+			# 첫 누름은 지도만 닫는다(F9 가 바로 불러와 진행이 사라졌다). 다른 창으로 가는 키만 이어 간다
+			if not (asked in ["inventory", "crafting", "journal"]):
+				return null
+	if asked == "map":
+		return null
 	if key == 0 and event is InputEventKey:
 		# 다른 곳으로 옮긴 동작의 옛 키는 아무 일도 하지 않는다
 		key = 0 if _action_of(code) != "" else code
 	elif key == 0:
 		var pad: Variant = PAD.get(code - 1000, 0)
-		key = int(State.DEFAULT_BINDINGS[pad]) if pad is String else int(pad)
+		key = _game_key(pad) if pad is String else int(pad)
 	if key == 0:
 		return null
 	out.keycode = key as Key
@@ -116,12 +140,17 @@ static func label(host: Object, action: String) -> String:
 
 ## 화면 아래 조작 안내. 걷기 키가 기본이면 "WASD"
 static func guide(host: Object) -> String:
+	var bound: Dictionary = _state(host).get("bindings", State.DEFAULT_BINDINGS)
+	if _guide_text != "" and bound == _guide_for:  # 매 프레임 불린다. 키를 바꾼 때만 다시 만든다
+		return _guide_text
+	_guide_for = bound.duplicate()
 	var walk: PackedStringArray = []
 	for action: String in ["forward", "left", "back", "right"]:
 		walk.append(label(host, action))
 	var joined: String = "".join(walk) if "".join(walk).length() == 4 else "/".join(walk)
 	var sneak: String = " · Ctrl 살금살금" if _sneak_free(host) else ""
-	return "%s 걷기 · %s 달리기%s · %s 살피기 · %s 공책 · %s 저장" % [joined, label(host, "sprint"), sneak, label(host, "inspect"), label(host, "journal"), label(host, "save")]
+	_guide_text = "%s 걷기 · %s 달리기%s · %s 살피기 · %s 지도 · %s 가방 · %s 공책 · %s 저장" % [joined, label(host, "sprint"), sneak, label(host, "inspect"), label(host, "map"), label(host, "inventory"), label(host, "journal"), label(host, "save")]
+	return _guide_text
 
 ## 가방, 만들기, 공책이 열리면 마우스를 푼다. 되돌리는 곳은 sync_mouse 하나다
 static func free_mouse(host: Object, result: Dictionary) -> Dictionary:

@@ -9,6 +9,8 @@ uniform float flap_freq = 6.0;
 uniform float flap_amp = 0.3;
 uniform vec3 tint : source_color = vec3(0.20, 0.22, 0.26);
 uniform float bird_scale = 1.0;
+uniform float white_belly = 0.0;  // 아래에서 올려다보면 날개 끝만 빼고 희다(갈매기)
+varying float under;
 uniform float near_hide = 0.0;  // 이 안(수평 m)에서는 사라진다. 머리 위의 장식 맹금이 진짜 맹금처럼 보이지 않게
 vec3 rot_y(vec3 v, float a) {
 	float c = cos(a);
@@ -35,9 +37,11 @@ void vertex() {
 		v *= smoothstep(near_hide * 0.7, near_hide, distance(CAMERA_POSITION_WORLD.xz, flock_center.xz + roff.xz));
 	}
 	VERTEX = rot_y(v, head) + (roff - off);
+	under = smoothstep(-2.0, 2.0, (MODEL_MATRIX * vec4(VERTEX, 1.0)).y - CAMERA_POSITION_WORLD.y);
 }
 void fragment() {
-	ALBEDO = tint * COLOR.rgb;
+	// 선착장 갈매기와 같은 새: 회색 윗면, 검은 날개 끝, 흰 아랫면
+	ALBEDO = tint * mix(COLOR.rgb, vec3(1.0), white_belly * under * step(0.2, COLOR.g));
 	ROUGHNESS = 0.9;
 }
 """
@@ -78,6 +82,8 @@ func build(parent: Node3D, seed_value: int) -> Dictionary:
 	parent.add_child(_root)
 	_add_flock("GullFlock_0", center_0, count_0, orbit_0, 0.0, gull_mesh, _make_material(shader, center_0, 0.12, 6.5, 0.30, Color(0.82, 0.84, 0.86), 0.28), rng, 3.0, 14.0, 32.0, 3.0)
 	_add_flock("GullFlock_1", center_1, count_1, orbit_1, 0.0, gull_mesh, _make_material(shader, center_1, -0.10, 7.0, 0.28, Color(0.82, 0.84, 0.86), 0.28), rng, 3.0, 14.0, 32.0, 3.0)
+	for flock: String in ["GullFlock_0", "GullFlock_1"]:
+		((_root.get_node(flock) as MultiMeshInstance3D).material_override as ShaderMaterial).set_shader_parameter("white_belly", 1.0)
 	_add_flock("Raptor", center_2, 1, orbit_2, rng.randf_range(0.0, TAU), raptor_mesh, _make_material(shader, center_2, 0.06, 2.8, 0.12, Color(0.22, 0.16, 0.11), 0.235), rng, 4.0, 35.0, 65.0, 5.0)
 	((_root.get_node("Raptor") as MultiMeshInstance3D).material_override as ShaderMaterial).set_shader_parameter("near_hide", 260.0)
 	set_minute(_minute)

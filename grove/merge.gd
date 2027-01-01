@@ -75,6 +75,14 @@ func flush(root: Node3D, entries: Array) -> void:
 			(gone[0] as Node).free()
 	_made[block] = made
 
+## 원래 묶음 하나의 자료가 바뀌었다. 그것을 넣은 합친 노드는 다음 flush에서 다시 짠다
+func stale(id: int) -> void:
+	for block: Vector2i in _made:
+		for made: Array in (_made[block] as Dictionary).values():
+			if (made[1] as PackedInt64Array).has(id):
+				made[1] = PackedInt64Array()
+				_dirty[block] = true
+
 func _show(node: MultiMeshInstance3D) -> void:
 	if _layers.has(node):
 		node.layers = _layers[node]

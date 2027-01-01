@@ -17,6 +17,18 @@ static func ready(main: Variant) -> bool:
 	var weather: Dictionary = main._sim.get_weather()
 	if not str(main._wade(ahead, minute, weather).get("kind", "DRY")) in ["LAKE", "RIVER"]:
 		return false
+	return _fish_near(main, at, minute, weather)
+
+## E(gather_here)가 주울 식물이 없는 자리에서 잡을 것: "fish", "net", ""
+static func catch_kind(main: Variant) -> String:
+	if main._player == null or main._sim == null or main._world == null or not main._sim.has_method("get_inventory"):
+		return ""
+	var inv: Variant = main._sim.get_inventory()
+	if inv != null and int(inv.count_item("fishing_rod")) >= 1 and main._sim.has_method("get_ecosystem") and _fish_near(main, Vector2(main._player.position.x, main._player.position.z), main._current_minute(), main._sim.get_weather()):
+		return "fish"
+	return "net" if netting(main) else ""
+
+static func _fish_near(main: Variant, at: Vector2, minute: int, weather: Dictionary) -> bool:
 	if not swimming(main, at).is_empty():
 		return true
 	var eco: Variant = main._sim.get_ecosystem()

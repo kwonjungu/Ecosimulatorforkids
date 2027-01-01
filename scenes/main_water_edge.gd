@@ -25,8 +25,15 @@ static func steer(host: Object, push: Vector2, yaw: float, here: float, ahead: f
 	var limit: float = known if known is float else 1.2
 	if player.get("swimming") == true:  # 헤엄칠 때는 비키지 않는다. 되미는 거리는 drift 가 맡는다
 		return out
-	if player.has_method("start_swim") and here >= 0.6 and ahead > limit:  # 깊은 쪽으로 곧장 미는 중. 비키지 않고 controller 가 헤엄으로 바꾼다
-		return out
+	if player.has_method("start_swim") and ahead > limit - 0.2:  # 깊은 쪽으로 곧장 미는 중. 비키지 않고 controller 가 헤엄으로 바꾼다
+		if here >= 0.6:
+			return out
+		var from: Vector3 = player.get("position")  # 마른 둔덕이 물낯에서 0.8m 안이면 거기서도 들어간다
+		var front: Vector3 = from + (player.call("compute_move_direction", push, yaw) as Vector3) * LOOK_M  # main.gd 처럼: 스틱을 덜 밀면 덜 멀리 본다
+		var there: Dictionary = host.call("_wade", Vector2(front.x, front.z), minute, weather)
+		if there.get("surface_y") is float and from.y - float(there["surface_y"]) < 0.8:
+			player.set("water_top", float(there["surface_y"]))
+			return out
 	var straight: float = room(ahead, here, limit)
 	if straight > 0.7:
 		host.set_meta("water_stuck", 0.0)
@@ -35,7 +42,7 @@ static func steer(host: Object, push: Vector2, yaw: float, here: float, ahead: f
 	for turn: float in TURNS:
 		for side: float in [turn, -turn]:
 			var move: Vector3 = player.call("compute_move_direction", push.rotated(side), yaw)
-			var at: Vector3 = player.get("position") + move.normalized() * LOOK_M
+			var at: Vector3 = player.get("position") + move * LOOK_M
 			var depth: float = float((host.call("_wade", Vector2(at.x, at.z), minute, weather) as Dictionary).get("depth", 0.0))
 			var gain: float = room(depth, here, limit) * maxf(0.35, cos(turn))
 			if gain > best + 0.05:

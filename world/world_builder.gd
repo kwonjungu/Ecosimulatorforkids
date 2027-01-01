@@ -1,5 +1,7 @@
 extends RefCounted
 const Grid := preload("res://core/grid.gd")
+const WorldShape := preload("res://world/world_shape.gd")
+const Shape2 := preload("res://world/shape2.gd")
 const Terrain := preload("res://world/terrain.gd")
 const Hydrology := preload("res://world/hydrology.gd")
 const Biomes := preload("res://world/biomes.gd")
@@ -53,8 +55,9 @@ var _relief_cache: PackedFloat32Array = _new_relief_cache()
 # 작업 스레드가 함께 쓰므로 크기를 다시 바꾸지 않고, 다른 변수에 담아 두지도 않는다(담으면 쓸 때 복사된다)
 var _vh: PackedFloat64Array = _new_height_cache()
 
-func generate_world(seed_value: int, step_m: float = 16.0) -> Dictionary:
+func generate_world(seed_value: int, step_m: float = 16.0, shape: int = 0) -> Dictionary:
 	_vh.fill(NAN)
+	var made: int = shape if shape > 0 else WorldShape.wanted
 	_seed = seed_value
 	_terrain = Terrain.new()
 	_terrain.setup(seed_value)
@@ -64,17 +67,35 @@ func generate_world(seed_value: int, step_m: float = 16.0) -> Dictionary:
 	_waterways = Hydrology.new().build_waterways(hgrid, seed_value, step_m)
 	if _waterways.is_empty():
 		return {"ok": false}
+	_waterways["ground"] = height_at  # 물 높이를 정할 때 그려지는 땅을 잰다(world/water.gd)
 	preload("res://world/stream_bed.gd").new().apply(_waterways, seed_value)
+	var old_marks: Dictionary = {}
+	if made == 2:  # 지금 섬을 끝까지 만든 값(땅 높이, 자리)을 먼저 얻는다: 물길 밖과 시작·오두막·선착장은 그대로 둔다
+		var old_ways: Dictionary = _waterways.duplicate()
+		old_marks = Landmarks.new().generate(old_ways, Biomes.new().classify(old_ways), seed_value)
+		if old_marks.is_empty():
+			return {"ok": false}
+		Shape2.apply_water(_waterways, old_ways)
 	var bio_gen: RefCounted = Biomes.new()
 	_biomes = bio_gen.classify(_waterways)
 	if _biomes.is_empty():
 		return {"ok": false}
+	if made == 2:
+		preload("res://world/woods2.gd").apply(_biomes, _waterways)
 	var lm_gen: RefCounted = Landmarks.new()
 	_landmarks = lm_gen.generate(_waterways, _biomes, seed_value)
 	if _landmarks.is_empty():
 		return {"ok": false}
+	if made == 2:
+		_landmarks["landmarks"] = old_marks["landmarks"]
+		Shape2.apply_bridges(_landmarks)
 	_vh.fill(NAN)
 	_has_world = true
+	if made == 2:
+		Shape2.finish_water(_waterways)
+	# 새 물의 모서리 표는 처음 쓸 때 만들면 게임이 1.9초 멈춘다. 땅과 물길이 다 정해진 여기(불러오는 중)에서 만든다
+	if Water.unified:
+		_waterways["water_corners"] = Water.corner_field(_waterways)
 	return {
 		"ok": true, "seed": _seed, "width": int(_waterways["size"]),
 		"biome_ids": _biomes["biome_ids"], "terrain": _terrain,
@@ -94,6 +115,8 @@ func _build_landmark_markers() -> void:
 	_clear_landmarks()
 	if Structures == null or _settlement_root == null or _landmarks.is_empty():
 		return
+	if Structures is Script:
+		Structures.use_ground(_waterways, _biomes)
 	var lm_map: Dictionary = _landmarks.get("landmarks", {})
 	for key in lm_map.keys():
 		var k_str: String = str(key)
@@ -128,6 +151,15 @@ func _build_landmark_markers() -> void:
 			node.name = "LM_" + k_str
 			_landmark_nodes.append(node)
 	var bridges: Array = _landmarks.get("bridges", [])
+	if _waterways.has("shape2"):  # 새 다리 둘: 칸이 아니라 물길 위 자리, 물길을 가로지른다
+		bridges = []
+		for i: int in Shape2.Data.BRIDGES.size():
+			var row: Array = Shape2.Data.BRIDGES[i]
+			var at := Vector2(row[0], row[1])
+			var span: Node3D = Structures.build_bridge(Vector3(at.x, maxf(1.15, height_at(at + Vector2(-row[3], row[2]) * row[4] * 0.5)), at.y), Vector2(row[2], row[3]), row[4], _settlement_root, _waterways)
+			if span != null:
+				span.name = "Bridge_%d" % i  # 옛 섬과 같은 이름: 걷기, 소리, 시험이 이 이름으로 찾는다
+				_landmark_nodes.append(span)
 	var flow_arr: PackedVector2Array = _waterways.get("flow", PackedVector2Array())
 	var gsize: int = int(_waterways.get("size", 128))
 	for i in bridges.size():
@@ -155,6 +187,11 @@ func attach(terrain_root: Node3D, water_root: Node3D, settlement_root: Node3D = 
 		Structures.set_textures(preload("res://core/game_data.gd").structure_textures())
 	_build_landmark_markers()
 	_add_worn_ground()
+	if _water_root != null and _waterways.has("shape2"):
+		var old_mesh: Node = _water_root.get_node_or_null("Water_shape2")
+		if old_mesh != null:
+			old_mesh.free()
+		Shape2.build_water(_water_root, _water_view.get_material_for_kind("RIVER"), height_at, _waterways["ocean_mask"], _waterways)
 
 func _chunk_world_origin(coord: Vector2i) -> Vector3:
 	return Vector3(-1024.0 + float(coord.x) * TerrainMesh.CHUNK_SIZE, 0.0, -1024.0 + float(coord.y) * TerrainMesh.CHUNK_SIZE)
@@ -362,7 +399,7 @@ func update_water_params(minute: int, weather: Dictionary, wind_vec: Vector2 = V
 		var sky_value: Variant = get_meta("sky_now")
 		if sky_value is Dictionary:
 			sky_blend = sky_value
-	_water_view.refresh_tide(_water_root, minute, weather, _waterways, 0.12)
+	_water_view.refresh_tide(_water_root, minute, weather, _waterways, 0.04 if Water.unified else 0.12)
 	var params: Dictionary = WaterView.compute_shader_params(minute, weather, wind_vec, planar_tex, reflection_strength, time_sec, sky_blend)
 	_water_view.apply_params(params, planar_tex)
 	var now_sec: float = time_sec if time_sec >= 0.0 else float(Time.get_ticks_msec()) / 1000.0
@@ -434,11 +471,34 @@ func biome_at(xz: Vector2) -> String:
 func water_at(xz: Vector2, minute: int, weather: Dictionary = {}) -> Dictionary:
 	if not _has_world:
 		return {"kind": "DRY", "surface_y": 0.0, "depth": 0.0, "flow": Vector2.ZERO}
-	return Water.water_at(xz, minute, weather, _waterways)
+	var fresh: Dictionary = _shape2_water(xz, minute)
+	return fresh if not fresh.is_empty() else Water.water_at(xz, minute, weather, _waterways)
+
+## 섬 모양 2의 새 강(물길을 따라 잰 수면). 다른 자리면 {}
+func _shape2_water(xz: Vector2, minute: int) -> Dictionary:
+	if not _waterways.has("shape2"):
+		return {}
+	var ground: float = height_at(xz)
+	var found: Dictionary = Shape2.water_at(xz, Water.tide_height(minute), ground)
+	if found.is_empty() and Shape2.covers(_waterways, xz):
+		return {"kind": "DRY", "surface_y": ground, "depth": 0.0, "flow": Vector2.ZERO}
+	return found
+
+## 새 물이 켜져도 칸마다의 옛 물. 뭍과 물가 식물은 이것으로 놓아 자리가 바뀌지 않는다
+func classic_water_at(xz: Vector2, minute: int, weather: Dictionary = {}) -> Dictionary:
+	if not _has_world:
+		return {"kind": "DRY", "surface_y": 0.0, "depth": 0.0, "flow": Vector2.ZERO}
+	var fresh: Dictionary = _shape2_water(xz, minute)
+	return fresh if not fresh.is_empty() else Water.water_at(xz, minute, weather, _waterways, true)
 
 ## 주인공이 밟는 물. 칸마다 한 값인 수심은 발밑과 1m 넘게 어긋나므로 습지와 바다는 보이는 땅에서 잰다.
 ## 식물 배치는 옮겨지지 않게 water_at을 그대로 쓴다
 func wade_water_at(xz: Vector2, minute: int, weather: Dictionary = {}) -> Dictionary:
+	var fresh: Dictionary = _shape2_water(xz, minute) if _has_world else {}
+	if not fresh.is_empty():
+		return fresh
+	if Water.unified:
+		return _wade_unified(xz, minute, weather)
 	var found: Dictionary = water_at(xz, minute, weather)
 	if not String(found.get("kind", "")) in ["WETLAND", "OCEAN"]:
 		return found
@@ -448,6 +508,19 @@ func wade_water_at(xz: Vector2, minute: int, weather: Dictionary = {}) -> Dictio
 		return {"kind": "DRY", "surface_y": ground, "depth": 0.0, "flow": Vector2.ZERO}
 	found["depth"] = depth
 	return found
+
+func _wade_unified(xz: Vector2, minute: int, weather: Dictionary = {}) -> Dictionary:
+	var found: Dictionary = water_at(xz, minute, weather)
+	if not _has_world:
+		return found
+	var ground: float = height_at(xz)
+	var drawn: Dictionary = Water.surface_at(xz, minute, weather, _waterways)
+	if drawn.is_empty() and maxf(absf(xz.x), absf(xz.y)) >= 1024.0:  # 섬 격자 밖 깊은 바다는 그리는 칸이 없다
+		return found
+	var depth: float = float(drawn["y"]) - ground if not drawn.is_empty() else 0.0
+	if depth <= 0.0:
+		return {"kind": "DRY", "surface_y": ground, "depth": 0.0, "flow": Vector2.ZERO}
+	return {"kind": drawn["kind"], "surface_y": float(drawn["y"]), "depth": depth, "flow": found.get("flow", Vector2.ZERO) if String(found.get("kind", "")) == String(drawn["kind"]) else Vector2.ZERO}
 
 func is_walkable(cell: Vector2i) -> bool:
 	if not _has_world:
@@ -479,6 +552,7 @@ func clear_chunks() -> void:
 
 func dispose() -> void:
 	clear_chunks()
+	_waterways.erase("ground")  # 자기 함수를 자기 사전에 넣어 두면 풀리지 않는다
 	_clear_landmarks()
 	_terrain_root = null
 	_water_root = null

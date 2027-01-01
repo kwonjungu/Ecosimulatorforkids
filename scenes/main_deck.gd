@@ -17,18 +17,19 @@ static func surface(main: Node, feet: Vector3, water: Dictionary, rise: float = 
 		var plan: Dictionary = dock.get_meta("dock_plan") as Dictionary
 		if plan.has("deck_y") and plan.has("width_m") and plan.has("length_m"):
 			judged = dock
-			if feet.y >= Structures.dock_top(dock, feet) - 0.6:
+			var under: bool = float(water.get("depth", 0.0)) > 0.0 and feet.y < float(water.get("surface_y", 0.0)) - 0.1  # 밀물에 잠긴 진입로 가장자리는 물이다
+			if feet.y >= Structures.dock_top(dock, feet) - 0.6 and not under:
 				return "plank"
 	for child: Node in places.get_children():
 		var node: Node3D = child as Node3D
 		if node == null:
 			continue
-		for body_name: String in ["SlabCollision", "DeckCollision"]:
+		for body_name: String in ["SlabCollision", "DeckCollision", "EndRamps"]:
 			if node == judged and body_name == "DeckCollision":
 				continue
 			var body: Node = node.get_node_or_null(body_name)
 			if body != null and _over(body, node.transform.affine_inverse() * feet, node.position.y, water, rise, standing):
-				return "dirt" if body_name == "SlabCollision" else "plank"
+				return "plank" if body_name == "DeckCollision" else "rock"  # 돌다리와 돌계단
 	return ""
 
 
@@ -47,19 +48,19 @@ static func _over(body: Node, at: Vector3, base_y: float, water: Dictionary, ris
 		elif shape.shape is ConvexPolygonShape3D:
 			var low := Vector3(INF, INF, INF)
 			var high := Vector3(-INF, -INF, -INF)
-			var foot_y: float = INF  # 가장 먼 끝(계단 발치)의 윗면 높이
-			var far: float = INF
+			var foot_y: float = -INF  # z 가 가장 작은 끝과 큰 끝의 윗면 높이. 어느 쪽이 발치여도 된다
+			var head_y: float = -INF
 			for point: Vector3 in (shape.shape as ConvexPolygonShape3D).points:
 				low = low.min(point)
 				high = high.max(point)
-				if point.z < far - 0.001:
-					far = point.z
-					foot_y = point.y
-				elif point.z < far + 0.001:
+			for point: Vector3 in (shape.shape as ConvexPolygonShape3D).points:
+				if point.z < low.z + 0.001:
 					foot_y = maxf(foot_y, point.y)
+				if point.z > high.z - 0.001:
+					head_y = maxf(head_y, point.y)
 			if at.x < low.x - 0.05 or at.x > high.x + 0.05 or at.z < low.z - 0.05 or at.z > high.z + 0.05:
 				continue
-			var ramp: float = lerpf(foot_y, high.y, clampf((at.z - low.z) / maxf(high.z - low.z, 0.001), 0.0, 1.0))
+			var ramp: float = lerpf(foot_y, head_y, clampf((at.z - low.z) / maxf(high.z - low.z, 0.001), 0.0, 1.0))
 			var y: float = maxf(at.y, minf(ramp, at.y + rise))  # 앞을 볼 때는 거기까지 올라가 있을 높이
 			var under: bool = float(water.get("depth", 0.0)) > 0.0 and base_y + y < float(water.get("surface_y", 0.0)) - 0.1
 			if y >= ramp - 0.35 and not under:

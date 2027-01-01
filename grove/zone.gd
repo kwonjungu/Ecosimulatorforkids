@@ -23,6 +23,7 @@ var _root: Node3D = null
 var _center: Vector2 = Vector2.ZERO
 var _has_center: bool = false
 var _lod_entries: Array = []
+const MeshSwap := preload("res://render/mesh_swap.gd")
 var _merge: RefCounted = Merge.new()
 
 
@@ -282,6 +283,9 @@ func build(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dictionary
 			buffer[b + 13] = col.g
 			buffer[b + 14] = col.b
 			buffer[b + 15] = col.a
+		var host: Node = parent.get_parent()
+		if kind in _TREE_KINDS and host != null and host.has_meta("felled_spots"):
+			buffer = preload("res://render/tree_fall.gd").mask(host, buffer, Vector3.ZERO, mm)  # 벤 나무는 다시 서지 않는다
 		mm.buffer = buffer
 		mmi.multimesh = mm
 		mm.set_meta("trace_buffer", buffer)
@@ -359,7 +363,7 @@ func update_lod(player: Vector2) -> void:
 				if tree_lod_changed:
 					var lods: Array = cd["lods"]
 					if tree_lod >= 0 and tree_lod < lods.size():
-						(mm as MultiMesh).mesh = lods[tree_lod]
+						MeshSwap.to(mm, lods[tree_lod])
 			entry["tree_lod"] = tree_lod
 			entry["tree_vis"] = tree_vis
 		var grass_lod_changed: bool = int(entry["grass_lod"]) != grass_lod
@@ -378,7 +382,7 @@ func update_lod(player: Vector2) -> void:
 				if grass_lod_changed:
 					var lods: Array = cd["lods"]
 					if grass_lod >= 0 and grass_lod < lods.size():
-						(mm as MultiMesh).mesh = lods[grass_lod]
+						MeshSwap.to(mm, lods[grass_lod])
 			entry["grass_lod"] = grass_lod
 			entry["grass_vis"] = grass_vis
 	_merge.flush(_root, _lod_entries)
@@ -598,6 +602,9 @@ func build_tick(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dicti
 			buffer[b + 13] = col.g
 			buffer[b + 14] = col.b
 			buffer[b + 15] = col.a
+		var host: Node = parent.get_parent()
+		if kind in _TREE_KINDS and host != null and host.has_meta("felled_spots"):
+			buffer = preload("res://render/tree_fall.gd").mask(host, buffer, Vector3.ZERO, mm)  # 벤 나무는 다시 서지 않는다
 		mm.buffer = buffer
 		mmi.multimesh = mm
 		mm.set_meta("trace_buffer", buffer)

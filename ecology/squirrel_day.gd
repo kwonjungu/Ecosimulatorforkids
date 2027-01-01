@@ -44,7 +44,8 @@ func _state_result(minute: int, berries: float) -> Dictionary:
 		return _result("rest", "", 0.0)
 	return _result(_state, "", 0.0)
 
-func step(minute: int, distance: float, approach: float, berries: float) -> Dictionary:
+## bush_gap: 고른 덤불 가운데까지(m). 덤불 곁(1.6m)이 아니면 먹지 않고, 시간이 차도 8분까지 더 간다
+func step(minute: int, distance: float, approach: float, berries: float, bush_gap: float = 0.0) -> Dictionary:
 	if not _is_active(minute):
 		_state = "nest"
 		_last_threat = -10000
@@ -60,6 +61,11 @@ func step(minute: int, distance: float, approach: float, berries: float) -> Dict
 		_last_threat = minute
 		_state_since = -10000
 		return _result("alert", "", 0.0)
+	# 거리를 모르는 때(이동 계산이 알아챔을 맡음)는 숨기가 먼저다. 뒤에 두면 위협 시각 때문에 바로 길을 떠난다
+	if not is_finite(distance) and (_state == "alert" or _state == "flee") and minute - _last_flee < 12:
+		_state = "rest"
+		_state_since = minute - HIDE_EARLY
+		return _result("rest", "", 0.0)
 	if minute - _last_threat < 5:
 		if distance <= 12.0:
 			_state = "alert"
@@ -77,9 +83,15 @@ func step(minute: int, distance: float, approach: float, berries: float) -> Dict
 		_state = "travel"
 		_state_since = minute
 		return _result("travel", "move", 0.0)
+	if _state == "eat" and berries <= 0.0:  # 먹던 열매가 다 없어지면 빈 가지를 붙들고 있지 않는다
+		_state = "call"
+		_state_since = minute
+		return _result("call", "", 0.0)
 	if minute - _state_since >= _dwell(_state, _state_since):
+		if _state == "travel" and bush_gap > 1.6 and minute - _state_since < _dwell(_state, _state_since) + 8:
+			return _state_result(minute, berries)
 		if _state == "travel":
-			_state = "eat" if berries > 0.0 else "rest"
+			_state = "eat" if berries > 0.0 and bush_gap <= 1.6 else "rest"
 		elif _state == "eat":
 			_state = "call"
 		elif _state == "call":

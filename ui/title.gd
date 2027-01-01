@@ -22,6 +22,7 @@ var _shade: ColorRect
 var _title: Label
 var _message: Label
 var _buttons: Dictionary = {}
+var _auto_slot: String = ""  # quick 보다 새 자동 저장이 있을 때만
 
 
 func _ensure_nodes() -> void:
@@ -79,11 +80,20 @@ func _available(id: String) -> bool:
 			return _can_continue
 		"settings":
 			return _can_settings
+		"auto":
+			return not _auto_slot.is_empty()
 	return false
 
 
+func _order() -> Array[String]:
+	var order: Array[String] = ITEMS.duplicate()
+	if _buttons.has("auto"):
+		order.push_front("auto")
+	return order
+
+
 func _refresh() -> void:
-	for id: String in ITEMS:
+	for id: String in _order():
 		var button: Button = _buttons[id] as Button
 		if button == null:
 			continue
@@ -96,6 +106,7 @@ func setup(can_continue: bool, can_settings: bool = false) -> void:
 	_can_settings = can_settings
 	_ensure_nodes()
 	_selected = "continue" if can_continue else "new"
+	_offer_auto()
 	_refresh()
 
 
@@ -114,6 +125,11 @@ func apply_layout(screen: Vector2) -> void:
 		button.add_theme_font_size_override("font_size", int(screen.y * 0.038))
 		button.position = Vector2(screen.x * 0.08, screen.y * (0.42 + 0.095 * float(index)))
 		button.size = Vector2(screen.x * 0.24, screen.y * 0.075)
+	if _buttons.has("auto"):
+		var auto: Button = _buttons["auto"] as Button
+		auto.add_theme_font_size_override("font_size", int(screen.y * 0.038))
+		auto.position = Vector2(screen.x * 0.08, screen.y * 0.325)
+		auto.size = Vector2(screen.x * 0.24, screen.y * 0.075)
 	_message.add_theme_font_size_override("font_size", int(screen.y * 0.026))
 	_message.position = Vector2(screen.x * 0.08, screen.y * 0.84)
 	_message.size = Vector2(screen.x * 0.84, screen.y * 0.06)
@@ -125,23 +141,53 @@ func get_selected() -> String:
 
 func move(step: int) -> void:
 	_ensure_nodes()
-	var index: int = ITEMS.find(_selected)
-	for attempt: int in range(ITEMS.size()):
-		index = posmod(index + step, ITEMS.size())
-		if _available(ITEMS[index]):
-			_selected = ITEMS[index]
+	var order: Array[String] = _order()
+	var index: int = order.find(_selected)
+	for attempt: int in range(order.size()):
+		index = posmod(index + step, order.size())
+		if _available(order[index]):
+			_selected = order[index]
 			_refresh()
 			return
 
 
 func activate(id: String) -> bool:
 	_ensure_nodes()
-	if not ITEMS.has(id) or not _available(id):
+	if not _order().has(id) or not _available(id):
 		return false
 	_selected = id
 	_refresh()
+	if id == "auto":
+		_on_auto()
+		return true
 	chosen.emit(id)
 	return true
+
+
+# 자동 저장이 F5 저장보다 새것이면 한 줄로 묻고 버튼을 하나 더 둔다. 저절로 불러오지 않는다
+func _offer_auto() -> void:
+	_auto_slot = preload("res://scenes/main_autosave.gd").newer_slot()
+	if _auto_slot.is_empty() or _buttons.has("auto"):
+		return
+	var button: Button = (_buttons["continue"] as Button).duplicate(0) as Button
+	button.name = "Auto"
+	button.text = "자동 저장 이어하기"
+	button.pressed.connect(activate.bind("auto"))
+	add_child(button)
+	_buttons["auto"] = button
+	_message.text = "더 새 자동 저장이 있어요. 이어 할까요?"
+	_selected = "auto"
+	if is_inside_tree():
+		apply_layout(get_viewport().get_visible_rect().size)
+
+
+func _on_auto() -> void:
+	var main: Node = get_parent().get_parent()
+	var result: Dictionary = main.call("load_game", _auto_slot)
+	if bool(result.get("ok", false)):
+		main.call("_close_title")
+	else:
+		show_error(String(result.get("code", "")))
 
 
 func show_error(code: String) -> void:

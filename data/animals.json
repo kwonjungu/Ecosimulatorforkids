@@ -78,7 +78,7 @@
     "daily_birth_rate": 0.06,
     "daily_mortality": 0.015,
     "food_per_day": 2.0,
-    "speed_mps": 1.6,
+    "speed_mps": 1.4,
     "visual_key": "leaf_hopper"
   },
   {
@@ -95,7 +95,7 @@
     "daily_mortality": 0.0025,
     "food_per_day": 4.0,
     "cache_days": 7,
-    "speed_mps": 4.5,
+    "speed_mps": 2.5,
     "visual_key": "night_tail",
     "disperses": ["P02", "P03"]
   },
@@ -144,7 +144,7 @@
     "daily_birth_rate": 0.04,
     "daily_mortality": 0.011,
     "food_per_day": 0.02,
-    "speed_mps": 6.0,
+    "speed_mps": 1.1,
     "visual_key": "shadow_paw"
   },
   {

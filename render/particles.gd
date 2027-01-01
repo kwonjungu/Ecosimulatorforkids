@@ -20,6 +20,9 @@ var _shared_material: StandardMaterial3D = null
 var _surface_centers: Dictionary = {}
 var _surface_points: Dictionary = {}
 var _kind_base: Dictionary = {}
+var _light_by_kind: Dictionary = {}
+var _lean_on: bool = false  # 놀이(main_air)만 켠다
+var _lean := Vector2.ZERO  # 빗줄기를 눕히는 바람(m/s)
 ## 발걸음용: 먼지와 물 튐 노드를 늘 보이게 두고 뿜기만 켜고 끈다. 껐다 켜며 다시 시작하면 그리기 스레드를 기다리고 미리 계산이 몰린다
 var keep_visible: bool = false
 const KEPT_KINDS := ["footstep", "splash"]
@@ -87,6 +90,34 @@ func _ensure_resources() -> void:
 	_shared_material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	_shared_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
+## 땅에 튄 빗방울: 밑동의 얇은 테와 바깥으로 솟는 짧은 물 줄기 일곱 가닥, 끝에 작은 방울
+var _crown: ImageTexture = null
+
+func _crown_texture() -> ImageTexture:
+	if _crown != null:
+		return _crown
+	var img: Image = Image.create(64, 32, false, Image.FORMAT_RGBA8)
+	img.fill(Color(1.0, 1.0, 1.0, 0.0))
+	var put := func(x: float, y: float, a: float) -> void:
+		var px: int = int(x)
+		var py: int = int(y)
+		if px >= 0 and px < 64 and py >= 0 and py < 32 and a > img.get_pixel(px, py).a:
+			img.set_pixel(px, py, Color(1.0, 1.0, 1.0, a))
+	for i in 96:  # 밑동 테
+		var t: float = TAU * float(i) / 96.0
+		put.call(32.0 + cos(t) * 17.0, 27.0 + sin(t) * 3.5, 0.45)
+	for k: Array in [[-1.25, 22.0], [-0.85, 17.0], [-0.42, 21.0], [0.05, 14.0], [0.5, 20.0], [0.9, 16.0], [1.3, 23.0]]:  # [세로에서 벌어진 각, 길이]
+		var dir := Vector2(sin(k[0]), -cos(k[0]))
+		var from := Vector2(32.0 + sin(k[0]) * 9.0, 27.0)
+		for i in int(k[1]):
+			var at: Vector2 = from + dir * float(i)
+			put.call(at.x, at.y, 0.9 - 0.5 * float(i) / float(k[1]))
+		var tip: Vector2 = from + dir * (float(k[1]) + 2.0)
+		for o: Vector2 in [Vector2.ZERO, Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:
+			put.call(tip.x + o.x, tip.y + o.y, 0.85)
+	_crown = ImageTexture.create_from_image(img)
+	return _crown
+
 func _is_valid_vec3(v: Vector3) -> bool:
 	return is_finite(v.x) and is_finite(v.y) and is_finite(v.z)
 
@@ -98,19 +129,22 @@ func _make_process_material(kind: String) -> ParticleProcessMaterial:
 	match kind:
 		"rain":
 			pm.direction = Vector3(0.0, -1.0, 0.0)
+			pm.spread = 1.5  # 기본 45도면 줄기가 사방으로 엇갈려 장막의 기울기를 안 따른다
 			pm.initial_velocity_min = 8.0
 			pm.initial_velocity_max = 12.0
-			pm.scale_min = 0.05
-			pm.scale_max = 0.08
-			pm.color = Color(0.7, 0.85, 1.0, 0.6)
+			# 크기는 판(2cm x 62cm)에 곱한다. 1 언저리여야 빗줄기가 보인다
+			pm.scale_min = 0.8
+			pm.scale_max = 1.15
+			pm.color = Color(0.84, 0.88, 0.94, 0.7)
 			pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 			pm.emission_box_extents = Vector3(18.0, 0.5, 18.0)
 		"splash":
 			pm.direction = Vector3(0.0, 1.0, 0.0)
 			pm.initial_velocity_min = 1.0
 			pm.initial_velocity_max = 3.0
-			pm.scale_min = 0.02
-			pm.scale_max = 0.045
+			pm.scale_min = 0.03
+			pm.scale_max = 0.07
+			pm.color = Color(0.9, 0.94, 0.98, 0.6)
 		"spray":  # 파도가 부서질 때 솟았다 떨어지는 잔 물방울
 			pm.direction = Vector3(0.25, 1.0, 0.0)
 			pm.spread = 35.0
@@ -238,7 +272,14 @@ func _make_node(kind: String) -> GPUParticles3D:
 		mat.billboard_keep_scale = true
 		mat.vertex_color_use_as_albedo = true
 		if kind == "rain":
-			mesh.size = Vector2(0.15, 5.0)
+			mesh.size = Vector2(0.0215, 0.68)
+			# 코앞의 물방울은 흰 막대로 보인다. 눈앞 3m 안에서는 옅어진다
+			mat.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+			mat.distance_fade_min_distance = 0.8
+			mat.distance_fade_max_distance = 3.5
+			# 둥근 점 무늬의 가운데 띠만 늘인다. 통째로 늘이면 가운데 점만 남는다
+			mat.uv1_scale = Vector3(0.6, 0.6, 1.0)
+			mat.uv1_offset = Vector3(0.2, 0.2, 0.0)
 			mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		if kind == "firefly":
@@ -254,6 +295,19 @@ func _make_node(kind: String) -> GPUParticles3D:
 			node.lifetime = 2.6
 			node.explosiveness = 0.85  # 부서지는 때에 몰려 솟고 다음 파도까지 비어 있다
 			node.add_child(_make_mist())
+		if kind == "rain":
+			node.lifetime = 1.1  # 8m 위에서 땅까지. 더 길면 대부분이 땅속에서 헛돈다
+	if kind == "splash" and not keep_visible:  # 빗방울이 튀는 높이는 한 뼘. 발걸음 물 튐은 그대로
+		node.lifetime = 0.22
+		var pm := node.process_material as ParticleProcessMaterial
+		pm.gravity = Vector3(0.0, -14.0, 0.0)
+		pm.damping_min = 70.0  # 왕관은 날아오르지 않는다: 솟는 속도를 몇 cm 안에 죽인다
+		pm.damping_max = 70.0
+		var crown := node.draw_pass_1 as QuadMesh
+		crown.size = Vector2(3.6, 1.8)  # 입자 크기 0.03~0.07 을 곱해 폭 11~25 cm, 높이 5~13 cm
+		crown.center_offset = Vector3(0.0, 0.76, 0.0)  # 밑동이 땅에 닿는다
+		(crown.material as StandardMaterial3D).albedo_texture = _crown_texture()
+		(crown.material as StandardMaterial3D).billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y  # 내려다보면 납작하게 눌려 보인다
 	if keep_visible and kind in KEPT_KINDS:
 		node.preprocess = 0.0
 		node.local_coords = true  # 구름이 지금처럼 발을 따라간다
@@ -261,6 +315,13 @@ func _make_node(kind: String) -> GPUParticles3D:
 	if kind != "rain" and _ready:
 		_update_motion_visibility(node)
 	return node
+
+## 보슬비는 짧고 가늘고 옅게, 큰비는 길고 진하게
+func _rain_weight(pm: ParticleProcessMaterial, intensity: float) -> void:
+	var k: float = clampf(intensity, 0.0, 1.0)
+	pm.scale_min = 0.8 * lerpf(0.55, 1.1, k)
+	pm.scale_max = 1.15 * lerpf(0.55, 1.1, k)
+	pm.color.a = lerpf(0.45, 0.75, k)
 
 ## 종류마다 재질을 처음 만들 때 셰이더를 짓느라 9~135ms 멈춘다. 불러오는 동안 미리 만든다.
 ## 같은 모양의 재질이 하나라도 살아 있으면 다시 짓지 않으므로, 부른 쪽이 돌려받은 것을 쥐고 있어야 한다
@@ -277,6 +338,11 @@ func warm() -> Array:
 		node.process_material = spots
 		kept.append(spots)
 		node.free()
+	var others: Array = [preload("res://scenes/motion_frog.gd").drop_parts()]  # 개구리가 물에 뛰어들 때
+	for kind: String in ["bush", ""]:
+		others.append(preload("res://render/touch_react.gd").leaf_parts(kind))
+	for parts: Array in others:
+		kept.append_array(parts)
 	return kept
 
 ## 앞 3분의 1에서만 보이고 사라진다
@@ -288,16 +354,41 @@ func _burst_ramp() -> GradientTexture1D:
 	ramp.gradient = grad
 	return ramp
 
-## 빛을 받지 않는 물방울이 어두울 때 혼자 하얗게 뜨지 않게 밝기를 맞춘다
+## 빗줄기를 비 장막(rain_curtain)과 같은 기울기로 눕힌다. 판의 세로가 떨어지는 쪽을 따른다
+func set_rain_lean(wind_ms: Vector2) -> void:
+	_lean_on = true
+	_lean = wind_ms.limit_length(4.0)
+	for info: Dictionary in _active.values():
+		var node: GPUParticles3D = info.get("node", null)
+		if info.get("kind", "") == "rain" and node != null and is_instance_valid(node):
+			_lean_node(node)
+
+func _lean_node(node: GPUParticles3D) -> void:
+	node.transform_align = GPUParticles3D.TRANSFORM_ALIGN_Z_BILLBOARD_Y_TO_VELOCITY
+	var mat := (node.draw_pass_1 as QuadMesh).material as StandardMaterial3D
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var pm := node.process_material as ParticleProcessMaterial
+	var base: ParticleProcessMaterial = _kind_base["rain"]
+	var wind := Vector3(_lean.x, 0.0, _lean.y)
+	pm.direction = (Vector3.DOWN * (base.initial_velocity_min + base.initial_velocity_max) * 0.5 + wind).normalized()
+	pm.initial_velocity_min = (Vector3.DOWN * base.initial_velocity_min + wind).length()
+	pm.initial_velocity_max = (Vector3.DOWN * base.initial_velocity_max + wind).length()
+
+## 빛을 받지 않는 물방울이 어두울 때 혼자 하얗게 뜨지 않게 밝기를 맞춘다. 종류마다 마지막 밝기를 기억해 새로 뿜을 때도 물려준다
 func set_light(kind: String, amount: float) -> void:
 	var k: float = clampf(amount, 0.0, 1.0)
+	_light_by_kind[kind] = k
 	for info: Dictionary in _active.values():
 		var node: GPUParticles3D = info.get("node", null)
 		if info.get("kind", "") != kind or node == null or not is_instance_valid(node):
 			continue
-		for part: Variant in [node, node.get_node_or_null("Mist")]:
-			if part != null:
-				((part as GPUParticles3D).draw_pass_1 as QuadMesh).material.albedo_color = Color(k, k, k, 1.0)
+		_tint(node, k)
+
+func _tint(node: GPUParticles3D, k: float) -> void:
+	for part: Variant in [node, node.get_node_or_null("Mist")]:
+		if part != null:
+			((part as GPUParticles3D).draw_pass_1 as QuadMesh).material.albedo_color = Color(k, k, k, 1.0)
 
 ## 물방울과 함께 옅게 번지는 물안개
 func _make_mist() -> GPUParticles3D:
@@ -396,6 +487,11 @@ func _apply_surface_to_node(node: GPUParticles3D, kind: String) -> void:
 	node.visibility_aabb = AABB(low, high - low)
 	node.position = avg
 
+## 다른 자리를 불러온 뒤 옛 자리의 표면 점으로 뿌리지 않는다
+func clear_surface() -> void:
+	_surface_centers.clear()
+	_surface_points.clear()
+
 func spawn(kind: String, pos: Vector3, intensity: float = 1.0, wind_dir: Vector2 = Vector2.RIGHT, wind_strength: float = 0.0) -> int:
 	if not is_instance_valid(_parent):
 		_active.clear()
@@ -429,8 +525,14 @@ func spawn(kind: String, pos: Vector3, intensity: float = 1.0, wind_dir: Vector2
 	node.emitting = true
 	node.visible = true
 	node.remove_meta("stopping")
+	if _light_by_kind.has(kind):
+		_tint(node, _light_by_kind[kind])
 	if node.process_material is ParticleProcessMaterial:
 		_apply_kind_motion(node.process_material, kind, wind_dir, wind_strength)
+		if kind == "rain":
+			_rain_weight(node.process_material, eff_int)
+			if _lean_on:
+				_lean_node(node)
 	node.position = pos
 	var has_surface_points: bool = false
 	if _surface_points.has(kind):
@@ -514,6 +616,10 @@ func move(handle: int, pos: Vector3, intensity: float, wind_dir: Vector2 = Vecto
 		var pm: ParticleProcessMaterial = node.process_material
 		var was: float = pm.initial_velocity_max
 		_apply_kind_motion(pm, kind, wind_dir, wind_strength, false)
+		if kind == "rain":
+			_rain_weight(pm, info["intensity"])
+			if _lean_on:
+				_lean_node(node)
 		if attached and pm.initial_velocity_max != was:  # 날아가는 거리만큼 보이는 상자도 늘리고 줄인다
 			node.visibility_aabb = node.visibility_aabb.grow((pm.initial_velocity_max - was) * node.lifetime)
 		elif not attached:

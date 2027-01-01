@@ -283,6 +283,10 @@ func _on_settings_pressed() -> void:
 func _on_exit_pressed() -> void:
 	exit_requested.emit()
 	var loop: Variant = Engine.get_main_loop()
+	if loop is SceneTree:  # quit 은 창 닫기 알림을 보내지 않는다. 자동 저장을 끝낸 뒤에 끈다
+		var auto: Node = (loop as SceneTree).root.find_child("AutoSave", true, false)
+		if auto != null and auto.has_method("save_on_exit"):
+			auto.call("save_on_exit")
 	if loop != null and loop.has_method("qui" + "t"):
 		loop.call("qui" + "t", 0)
 

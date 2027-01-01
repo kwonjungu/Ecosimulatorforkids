@@ -2,6 +2,16 @@
 extends RefCounted
 
 
+## 불러온 뒤: 앞 자리의 동물 위치를 잊는다. 남겨 두면 자리 차이를 뛴 것으로 보고 헛 흙먼지를 낸다
+func reset(host: Variant) -> void:
+	for entry: Variant in host.get_meta("motion_dust_active", []):
+		if entry is Dictionary and is_instance_valid(entry.get("node")):
+			entry["node"].free()
+	for key: String in ["motion_dust_active", "motion_dust_prev", "motion_dust_next", "motion_dust_clock"]:
+		if host.has_meta(key):
+			host.remove_meta(key)
+
+
 func tick(host: Variant, delta: float) -> Dictionary:
 	if host == null or not (host is Node3D) or not is_instance_valid(host):
 		return {"ok": false}

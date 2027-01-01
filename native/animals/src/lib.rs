@@ -43,6 +43,11 @@ keys!(
     mind_y = "mind_y",
     want = "want",
     wary = "wary",
+    back = "back",
+    dash = "dash",
+    bound = "bound",
+    nose = "nose",
+    danger = "danger",
     shy = "shy",
     agent_id = "agent_id",
     agents = "agents",
@@ -54,6 +59,7 @@ keys!(
     cell_size = "cell_size",
     coast_mask = "coast_mask",
     cover = "cover",
+    hide = "hide",
     wet = "wet",
     decision = "decision",
     day = "day",
@@ -93,6 +99,8 @@ keys!(
     retry_left = "retry_left",
     river_mask = "river_mask",
     river_surface = "river_surface",
+    water_corners = "water_corners",
+    water_floor = "water_floor",
     run = "run",
     scheduled = "scheduled",
     shore = "shore",
@@ -202,6 +210,14 @@ struct Profile {
     wary: bool,
     shy: Option<[f64; 3]>,
     cover: bool,
+    /// 덤불 뒤에 숨는 종(토끼): 얼어붙고, 알아채면 물을 피하고, 훅에 -1-aid 를 넘긴다
+    hide: bool,
+    /// 아래 넷은 0 이면 옛 동작 그대로
+    back: f64,
+    dash: f64,
+    bound: f64,
+    nose: f64,
+    danger: f64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -372,6 +388,12 @@ impl Rt {
         put!(food_skip, food_skip);
         put!(scheduled, scheduled);
         put!(phased, phased);
+        // wander.gd 의 _set_hop: 뜀 시계가 알아챔보다 늦게 생기면 알아챔 열쇠를 뒤로 보낸다
+        if self.hop_clock.is_some() && !d.contains_key(&k.hop_clock) && d.contains_key(&k.alert) {
+            for key in [&k.alert, &k.mind_x, &k.mind_y, &k.mind_age, &k.flee_left, &k.detour, &k.block_time] {
+                d.remove(key);
+            }
+        }
         put!(hop_clock, hop_clock);
         if let Some(m) = &self.mind {
             m.export(&mut d, k);
@@ -422,6 +444,8 @@ struct Ways {
     cell_size: Option<f64>,
     heights: PackedFloat32Array,
     masks: Option<WayMasks>,
+    corners: Option<PackedFloat32Array>,
+    floor: Option<PackedFloat64Array>,
 }
 
 struct WayMasks {
@@ -461,6 +485,8 @@ impl Ways {
             cell_size: d.get(&k.cell_size).and_then(|v| num(&v)),
             heights: floats(&k.heights).unwrap_or_default(),
             masks,
+            corners: floats(&k.water_corners),
+            floor: d.get(&k.water_floor).and_then(|v| v.try_to::<PackedFloat64Array>().ok()),
         }
     }
 
@@ -469,6 +495,8 @@ impl Ways {
             size: self.size,
             cell_size: self.cell_size,
             heights: Some(self.heights.as_slice()),
+            corners: self.corners.as_ref().map(|a| a.as_slice()),
+            floor: self.floor.as_ref().map(|a| a.as_slice()),
             masks: self.masks.as_ref().map(|m| Masks {
                 ocean: m.ocean.as_slice(),
                 coast: m.coast.as_slice(),
@@ -646,6 +674,12 @@ impl BionAnimals {
                         .unwrap_or_default(),
                     shore: p.contains_key(&k.shore),
                     cover: p.contains_key(&k.cover),
+                    hide: p.contains_key(&k.hide),
+                    back: dfloat(&p, &k.back, 0.0),
+                    dash: dfloat(&p, &k.dash, 0.0),
+                    bound: dfloat(&p, &k.bound, 0.0),
+                    nose: dfloat(&p, &k.nose, 0.0),
+                    danger: dfloat(&p, &k.danger, 0.0),
                     wary: p.contains_key(&k.wary),
                     shy: p.get(&k.shy).and_then(|v| array(&v)).and_then(|a| Some([num(&a.get(0)?)?, num(&a.get(1)?)?, num(&a.get(2)?)?])),
                     hop: p.get(&k.hop_s).and_then(|v| num(&v)).map(|h| (h, dfloat(&p, &k.sit_s, 0.0))),
@@ -924,6 +958,8 @@ impl BionAnimals {
 
         let mut runtime = std::mem::take(&mut self.runtime);
         let mut cache = std::mem::take(&mut self.cache);
+        // 이번 걸음 앞에서 쉬고 있던 포식자
+        let dozing: HashSet<i64> = preds.iter().map(|p| p.1).filter(|id| runtime.at.get(id).and_then(|&i| runtime.rows.get(i)).and_then(|r| r.1.decision.as_ref()).is_some_and(|d| !d.dict.is_empty() && d.act == Act::Rest)).collect();
         let mut result = Vec::with_capacity(movers.len());
         let mut rng: Option<Gd<RandomNumberGenerator>> = None;
         let mut threats: Vec<(V2, i64)> = Vec::new();
@@ -973,6 +1009,8 @@ impl BionAnimals {
                 }
             }
             let p = sp.and_then(|i| self.profiles.get(i)).unwrap_or(&unknown);
+            // 놀란 토끼는 뭍 동물처럼 물을 피한다
+            let loco = if p.hide && rt.mind.as_ref().is_some_and(|m| m.alert >= 0.25) { Loco::Land } else { loco };
             let mut wander = rt.wander_target.as_ref().and_then(vec2).unwrap_or(pos);
             if wet_at.is_some_and(|wet| wander.dist(wet) > 30.0) {
                 wander = home;
@@ -1039,7 +1077,17 @@ impl BionAnimals {
                 threats.clear();
                 if let Some(mine) = sp.and_then(|i| self.profiles.get(i)) {
                     for &(at, id, hunter) in &preds {
-                        if pos.dist(at) > PREDATOR_THREAT_RANGE_M || id == aid {
+                        let danger = self.profiles.get(hunter).map_or(0.0, |h| h.danger);
+                        let range = if danger > 0.0 {
+                            if dozing.contains(&id) {
+                                danger * 0.35
+                            } else {
+                                danger
+                            }
+                        } else {
+                            PREDATOR_THREAT_RANGE_M
+                        };
+                        if pos.dist(at) > range || id == aid {
                             continue;
                         }
                         if self.profiles.get(hunter).is_some_and(|h| h.prey.contains(&mine.id.to_variant())) {
@@ -1100,15 +1148,19 @@ impl BionAnimals {
             let mut mode: Option<mind::Mode> = None;
             if let Some(sense) = input.sense.as_ref().filter(|s| p.wary && (p.shy.is_none() || rt.mind.is_some() || pos.dist(s.at) <= 40.0)) {
                 let m = rt.mind.get_or_insert_with(|| mind::Mind::new(pos));
-                mode = Some(m.notice(&mut ground, pos, dt_cap, sense, p.shy));
+                mode = Some(m.notice(&mut ground, pos, dt_cap, sense, p.shy, p.nose));
             }
             let mut accel = 4.0;
             let mut covered: Option<Vector3> = None;
-            if mode == Some(mind::Mode::Flee) && p.cover {
-                if let (Some(hook), Some(m)) = (flee_hook.as_ref(), rt.mind.as_ref()) {
-                    let from = m.at();
-                    let got = hook.call(&[aid.to_variant(), gv(pos).to_variant(), gv(from).to_variant(), gv(home).to_variant(), dt_cap.to_variant()]);
-                    covered = got.try_to::<Vector3>().ok();
+            // 토끼(hide)는 달아나지 않을 때도 묻는다: 배율 0 은 숨은 채, 음수는 상관없음
+            let fleeing = mode == Some(mind::Mode::Flee);
+            if (fleeing && p.cover) || (p.hide && mode.is_some()) {
+                if let (Some(hook), Some(m), Some(sense)) = (flee_hook.as_ref(), rt.mind.as_ref(), input.sense.as_ref()) {
+                    let from = if p.hide { sense.at } else { m.at() };
+                    let key = if p.hide { -1 - aid } else { aid };
+                    let calm = p.hide && !fleeing;
+                    let got = hook.call(&[key.to_variant(), gv(pos).to_variant(), gv(from).to_variant(), gv(home).to_variant(), (if calm { -dt_cap } else { dt_cap }).to_variant()]);
+                    covered = got.try_to::<Vector3>().ok().filter(|c| c.z >= 0.0);
                     if covered.is_some_and(|c| c.z <= 0.0) {
                         mode = Some(mind::Mode::Look); // 멈춰서 돌아본다
                     }
@@ -1132,8 +1184,23 @@ impl BionAnimals {
                     }
                     desired *= f64::from(c.z);
                 }
-                accel = 30.0;
-            } else if mode == Some(mind::Mode::Look) || (mode.is_some() && idle && !(act == Act::Graze && pos.dist(target) > 12.0)) {
+                accel = if p.dash > 0.0 { p.dash } else { 30.0 };
+            } else if p.back > 0.0 && !(p.hide && covered.is_some()) && mode == Some(mind::Mode::Look) && input.sense.as_ref().zip(rt.mind.as_ref()).is_some_and(|(s, m)| m.backs(pos, s, p.back)) {
+                mode = Some(mind::Mode::Back);
+                act = Act::Wander;
+                action = self.a.wander.clone();
+                if let Some(m) = rt.mind.as_ref() {
+                    target = m.escape(&mut ground, pos, rt.heading.unwrap_or(0.0), loco);
+                }
+                desired = (maxf(0.0, p.walk) * 2.0).min(maxf(p.run * 0.6, p.walk));
+                accel = 8.0;
+            } else if p.back > 0.0 && mode == Some(mind::Mode::Ear) && input.sense.as_ref().is_some_and(|s| pos.dist(s.at) >= mind::room(p.shy)) {
+                // 먹던 것을 멈추고 고개를 든다
+                act = Act::Rest;
+                action = self.a.name(Act::Rest).clone();
+                desired = 0.0;
+                accel = 8.0;
+            } else if mode == Some(mind::Mode::Look) || (idle &&!(act == Act::Graze && pos.dist(target) > 12.0)) {
                 act = Act::Rest;
                 action = self.a.name(Act::Rest).clone();
                 desired = 0.0;
@@ -1141,6 +1208,48 @@ impl BionAnimals {
             } else if let Some(by) = input.sense.as_ref().map(|s| s.at).filter(|&by| mode.is_some() && pos.dist(by) < mind::room(p.shy)) {
                 // 가만히 선 사람은 돌아서 간다
                 target = mind::Mind::around(&mut ground, pos, by, rt.heading.unwrap_or(0.0), loco);
+            }
+            // 밤송꼬리: 고른 덤불 곁으로 걸어가 서서 덤불을 본다(알아채고 돌아보거나 달아날 때는 빼고)
+            let mut face_to: Option<V2> = None;
+            if !(matches!(mode, Some(mind::Mode::Flee) | Some(mind::Mode::Look) | Some(mind::Mode::Back)) || (p.back > 0.0 && mode == Some(mind::Mode::Ear))) {
+                let spot = |name: &str| src.get(name).and_then(|v| vec2(&v));
+                if let (Some(stand), Some(at)) = (spot("bush_stand"), spot("bush_at")) {
+                    let left = pos.dist(stand);
+                    if left <= 0.3 {
+                        act = Act::Rest;
+                        action = self.a.name(Act::Rest).clone();
+                        desired = 0.0;
+                        accel = 40.0;
+                        face_to = Some(at);
+                    } else {
+                        target = stand;
+                        if act != Act::Graze {
+                            act = Act::Wander;
+                            action = self.a.wander.clone();
+                        }
+                        desired = maxf(0.0, p.walk);
+                        if left < 3.0 {
+                            desired = minf(desired, 0.4 + left);
+                            accel = 20.0;
+                        }
+                    }
+                }
+            }
+            // 뒤를 보고 있으면 몸부터 돌린다(사람 쪽으로 몇 걸음 가지 않게)
+            let turning = p.back > 0.0 && matches!(mode, Some(mind::Mode::Flee) | Some(mind::Mode::Back)) && target != pos;
+            if turning && wrapf(target.sub(pos).angle() - rt.heading.unwrap_or(0.0), -PI, PI).abs() > 1.6 {
+                desired *= 0.25;
+            }
+            // 밤송꼬리는 미끄러지듯 가지 않는다: 두세 번 뛰고 멈춰 고개를 든 뒤 다시 간다
+            let mut paused = false;
+            if p.bound > 0.0 && !matches!(mode, Some(mind::Mode::Flee) | Some(mind::Mode::Look) | Some(mind::Mode::Back)) && act != Act::Rest && desired >= p.walk {
+                let clock = rt.hop_clock.unwrap_or(aid.rem_euclid(11) as f64 * 0.31) + dt_cap;
+                rt.hop_clock = Some(clock);
+                let beat = (clock / 1.4).floor() as i64;
+                paused = fposmod(clock, 1.4) >= 0.85 - 0.1 * (aid * 3 + beat * 7).rem_euclid(3) as f64;
+                desired = if paused { 0.0 } else { p.bound };
+                accel = 40.0;
+                sitting = sitting || paused;
             }
             let speed = rt.speed.unwrap_or(0.0);
             let mut cur_speed = speed + clampf(desired - speed, -accel * dt_cap, accel * dt_cap);
@@ -1150,10 +1259,16 @@ impl BionAnimals {
             if mode == Some(mind::Mode::Flee) {
                 turn_rate = 10.0;
             }
-            if let Some(watch) = rt.mind.as_ref().filter(|_| mode == Some(mind::Mode::Look)).map(|m| m.at()) {
+            if mode == Some(mind::Mode::Back) {
+                turn_rate = 6.0;
+            }
+            if let Some(watch) = rt.mind.as_ref().filter(|_| mode == Some(mind::Mode::Look) && !p.hide).map(|m| m.at()) {
                 if watch != pos {
                     heading += clampf(wrapf(watch.sub(pos).angle() - heading, -PI, PI), -6.0 * dt_cap, 6.0 * dt_cap);
                 }
+            }
+            if let Some(at) = face_to.filter(|&at| at != pos) {
+                heading += clampf(wrapf(at.sub(pos).angle() - heading, -PI, PI), -6.0 * dt_cap, 6.0 * dt_cap);
             }
             if target != pos && act != Act::Rest {
                 let delta = wrapf(target.sub(pos).angle() - heading, -PI, PI);
@@ -1176,6 +1291,14 @@ impl BionAnimals {
                     rt.heading = Some(heading);
                 }
                 new_pos = pos.add(out_dir.mul(cur_speed * dt_cap));
+            } else if already && loco == Loco::Water && ground.feet.is_some() {
+                cur_speed = maxf(cur_speed, maxf(0.0, p.swim) * 0.5);
+                rt.speed = Some(cur_speed);
+                new_pos = ground.deeper(pos, cur_speed * dt_cap);
+                if new_pos != pos {
+                    heading = new_pos.sub(pos).angle();
+                    rt.heading = Some(heading);
+                }
             } else if already {
                 new_pos = if loco == Loco::Land { ground.escape_land(pos, cur_speed * dt_cap) } else { ground.escape_open(pos, loco, cur_speed * dt_cap) };
             } else {
@@ -1227,9 +1350,17 @@ impl BionAnimals {
             }
             let mut y = ground.snap_y(new_pos, p.flight_y, loco);
             if loco == Loco::Land {
-                let (surface, depth) = ground.sample(new_pos);
-                if f64::from(depth) > 0.2 {
-                    y = f64::from(surface) - 0.02;
+                // 보이는 땅을 알면 그 자리의 실제 수심으로 본다. 칸 수심으로는 마른 둔덕이 칸 수면 아래로 덮여 1.58m 파묻혔다
+                if ground.feet.is_some() {
+                    let depth = ground.true_depth(new_pos);
+                    if depth > 0.2 {
+                        y = ground.water.level(new_pos, ground.minute, ground.rain) - 0.02;
+                    }
+                } else {
+                    let (surface, depth) = ground.sample(new_pos);
+                    if f64::from(depth) > 0.2 {
+                        y = f64::from(surface) - 0.02;
+                    }
                 }
             }
             let mut out = if reuse { src } else { src.duplicate_shallow() };
@@ -1250,7 +1381,8 @@ impl BionAnimals {
             }
             if let Some(mode) = mode {
                 out.set(&k.alert, &rt.mind.as_ref().map_or(0.0, |m| m.alert).to_variant());
-                out.set(&k.mind, &GString::from(mode.name()).to_variant());
+                let name = if paused && mode == mind::Mode::Calm { "ear" } else { mode.name() }; // 멈춘 동안 고개를 든다
+                out.set(&k.mind, &GString::from(name).to_variant());
             }
             let resting = act == Act::Rest && cur_speed <= 0.01;
             result.push(Done { out, id: aid, pos: new_pos, hunger: if ate { adv_hunger } else { src_hunger }, resting });
@@ -1542,6 +1674,14 @@ impl BionAnimals {
                     .map_or_else(GString::new, |day| text(&day.get("_state")));
                 idle = ["eat", "rest", "call"].iter().any(|&w| want == w);
                 agent.set(&self.k.want, &want.to_variant());
+            }
+            // 덤불 자리는 GDScript(ecology/squirrel_bush.gd)가 골라 store["bush"] 에 둔다
+            if squirrel {
+                let bush = ddict(&store, &text_key("bush")).and_then(|b| ddict(&b, &key));
+                if let Some((stand, at)) = bush.and_then(|b| Some((b.get("stand")?, b.get("at")?))) {
+                    agent.set("bush_stand", &stand);
+                    agent.set("bush_at", &at);
+                }
             }
             if squirrel {
                 before_by_id.set(&key, &agent.to_variant());

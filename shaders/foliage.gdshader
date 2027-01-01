@@ -27,10 +27,10 @@ void vertex() {
 		VERTEX *= 1.0 + far_widen * smoothstep(8.0, 40.0, v_dist);
 		vec3 w = wind_offset(origin, VERTEX.y, COLOR.r, COLOR.g, COLOR.b + v_inst.r, TIME);
 		float s2 = dot(MODEL_MATRIX[0].xyz, MODEL_MATRIX[0].xyz);
-		if (tread_on > 0.5 && v_dist < 26.0) {
+		if (tread_on > 0.5 && v_dist < 37.0) {
 			vec2 at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
-			vec3 mark = textureLod(tread_tex, at / 48.0, 0.0).rgb;
-			v_press = mark.r * (1.0 - smoothstep(18.0, 23.0, distance(at, cam.xz)));
+			vec3 mark = textureLod(tread_tex, at / 72.0, 0.0).rgb;
+			v_press = mark.r * (1.0 - smoothstep(27.0, 34.0, distance(at, cam.xz)));
 			w = w * (1.0 - v_press) + vec3(mark.g - 0.5, 0.0, mark.b - 0.5) * 1.1 * v_press * max(VERTEX.y, 0.0) * sqrt(s2);
 			VERTEX.y *= 1.0 - 0.86 * v_press;
 		}

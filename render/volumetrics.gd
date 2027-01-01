@@ -194,6 +194,8 @@ func remove_zone(zone_id: String) -> bool:
 	return true
 
 func clear_all() -> void:
+	_surface_centers.clear()
+	_surface_points.clear()
 	for zone_id in _zones.keys():
 		remove_zone(String(zone_id))
 

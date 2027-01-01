@@ -180,6 +180,10 @@ pub struct Water<'a> {
     pub heights: Option<&'a [f32]>,
     /// water_at_cell 이 요구하는 열쇠가 다 있을 때만
     pub masks: Option<Masks<'a>>,
+    /// 새 물(Water.unified): 칸마다 모서리 넷의 (고인 높이, 땅이 막는 높이, 땅, 표지). world/water.gd corner_field 와 같다
+    pub corners: Option<&'a [f32]>,
+    /// 새 물: 칸 가운데의 보이는 땅 높이(wander.gd cell_floors). 없으면 heights
+    pub floor: Option<&'a [f64]>,
 }
 
 #[derive(Clone, Copy)]
@@ -190,6 +194,7 @@ pub struct Sample {
 }
 
 pub const WET_M: f64 = 0.1;
+pub const FISH_M: f64 = 0.12;
 const NO_WATER: f64 = -1_000_000_000.0;
 
 const NOTHING: Sample = Sample { kind: Kind::Dry, surface: 0.0, depth: 0.0 };
@@ -199,6 +204,42 @@ fn flag(a: &[u8], i: usize) -> bool {
 }
 
 impl Water<'_> {
+    /// 칸 안 (fx, fz) 자리의 그려지는 물낯. 물 몸이 없으면 NO_WATER (Water.surface_at 과 같은 두 삼각형)
+    fn drawn(&self, corners: &[f32], id: usize, fx: f64, fz: f64, minute: i64, rain: f64) -> f64 {
+        let Some(c) = corners.get(id * 16..id * 16 + 16) else {
+            return NO_WATER;
+        };
+        if c[3] == 0.0 {
+            return NO_WATER;
+        }
+        let rain = if rain.is_finite() { maxf(0.0, rain) } else { 0.0 };
+        let (tide, wet) = (tide_height(minute), 0.25 + clampf(rain * 0.015, 0.0, 0.35));
+        let level = |i: usize| {
+            let p = &c[i * 4..i * 4 + 4];
+            let flags = p[3] as i64;
+            let mut y = f64::from(p[0]);
+            if flags & 1 != 0 {
+                y = maxf(y, tide);
+            }
+            if flags & 2 != 0 {
+                y = maxf(y, wet);
+            }
+            if y > f64::from(p[1]) {
+                f64::from(p[1])
+            } else {
+                y
+            }
+        };
+        let (a, far) = (level(0), level(2));
+        if fx >= fz {
+            let b = level(1);
+            a + (b - a) * fx + (far - b) * fz
+        } else {
+            let d = level(3);
+            a + (far - d) * fx + (d - a) * fz
+        }
+    }
+
     pub fn at_cell(&self, cell_id: i64, minute: i64, rain: f64) -> Sample {
         let (Some(n), Some(heights), Some(m)) = (self.size, self.heights, self.masks) else {
             return NOTHING;
@@ -219,6 +260,20 @@ impl Water<'_> {
         }
         let dry = Sample { kind: Kind::Dry, surface: h, depth: 0.0 };
         let wet = |kind: Kind, surface: f64| Sample { kind, surface, depth: surface - h };
+        if let Some(corners) = self.corners {
+            let y = self.drawn(corners, id, 0.5, 0.5, minute, rain);
+            let h = self.floor.and_then(|f| f.get(id).copied()).unwrap_or(h);
+            let kind = if flag(m.lake, id) {
+                Kind::Lake
+            } else if flag(m.river, id) {
+                Kind::River
+            } else if flag(m.wetland, id) {
+                Kind::Wetland
+            } else {
+                Kind::Ocean
+            };
+            return if y > h { Sample { kind, surface: y, depth: y - h } } else { Sample { kind: Kind::Dry, surface: h, depth: 0.0 } };
+        }
         if flag(m.ocean, id) {
             return if tide > h { wet(Kind::Ocean, tide) } else { dry };
         }
@@ -258,6 +313,11 @@ impl Water<'_> {
             return NO_WATER;
         };
         let id = (gy * n + gx) as usize;
+        if let Some(corners) = self.corners {
+            let fx = (f64::from(pos.x) + half) / cs - gx as f64;
+            let fz = (f64::from(pos.y) + half) / cs - gy as f64;
+            return self.drawn(corners, id, fx, fz, minute, rain);
+        }
         if flag(m.ocean, id) {
             return tide;
         }
@@ -494,6 +554,7 @@ impl Ground<'_> {
     pub fn forbidden(&mut self, pos: V2, loco: Loco) -> bool {
         match loco {
             Loco::Air => false,
+            Loco::Water if self.feet.is_some() => self.true_depth(pos) <= FISH_M,
             Loco::Water => self.depth(pos) <= 0.15,
             _ => {
                 if self.slope(pos) > MAX_CLIFF_SLOPE {
@@ -512,7 +573,23 @@ impl Ground<'_> {
         let (sx, sd) = self.sample(pos);
         let (sy, depth) = (f64::from(sx), f64::from(sd));
         match loco {
-            Loco::Air => maxf(gy, sy) + flight_y,
+            // 뭍 동물은 그려지는 땅(4m 삼각형)에 선다
+            Loco::Land if self.feet.is_some() => self.feet.map_or(gy, |f| self.visible(f, pos)),
+            Loco::Air if depth > 0.0 => maxf(gy, sy) + flight_y,
+            Loco::Air => gy + flight_y,
+            Loco::Water if self.feet.is_some() => {
+                let level = self.water.level(pos, self.minute, self.rain);
+                let bed = self.feet.map_or(gy, |f| self.visible(f, pos));
+                if level <= NO_WATER {
+                    bed
+                } else if level - bed <= FISH_M {
+                    minf(level - 0.02, bed)
+                } else if level - 0.05 >= bed + 0.08 {
+                    bed + 0.08
+                } else {
+                    level - 0.02
+                }
+            }
             Loco::Water => {
                 if depth <= 0.15 {
                     gy
@@ -566,6 +643,26 @@ impl Ground<'_> {
             return pos;
         }
         pos.add(best_dir.mul(distance))
+    }
+
+    /// wander.gd 의 _deeper
+    pub fn deeper(&self, pos: V2, distance: f64) -> V2 {
+        for radius in [4.0, 8.0, 16.0, 24.0, 32.0, 48.0, 64.0] {
+            let mut best = V2::ZERO;
+            let mut deepest = FISH_M;
+            for i in 0..16 {
+                let dir = V2::from_angle(f64::from(i) * std::f64::consts::TAU / 16.0);
+                let depth = self.true_depth(pos.add(dir.mul(radius)));
+                if depth > deepest {
+                    deepest = depth;
+                    best = dir;
+                }
+            }
+            if best != V2::ZERO {
+                return pos.add(best.mul(distance));
+            }
+        }
+        pos
     }
 
     pub fn escape_open(&mut self, pos: V2, loco: Loco, distance: f64) -> V2 {
@@ -721,7 +818,7 @@ mod tests {
         let wetland = [0u8, 1, 0, 0];
         let surf = [0.5f32; 4];
         let masks = Masks { ocean: &ocean, coast: &none, lake: &lake, river: &none, wetland: &wetland, river_surface: &surf, flow_len: 4, intertidal: None };
-        let w = Water { size: Some(n), cell_size: Some(16.0), heights: Some(&heights), masks: Some(masks) };
+        let w = Water { size: Some(n), cell_size: Some(16.0), heights: Some(&heights), masks: Some(masks), corners: None, floor: None };
         let lake_cell = w.at_cell(0, 0, 0.0);
         assert_eq!(lake_cell.kind, Kind::Lake);
         assert_eq!(lake_cell.depth, 1.5);
@@ -741,7 +838,7 @@ mod tests {
         let none = [0u8; 16];
         let surf = [1.0f32; 16];
         let masks = Masks { ocean: &none, coast: &none, lake: &lake, river: &none, wetland: &none, river_surface: &surf, flow_len: 16, intertidal: None };
-        let w = Water { size: Some(n), cell_size: Some(16.0), heights: Some(&heights), masks: Some(masks) };
+        let w = Water { size: Some(n), cell_size: Some(16.0), heights: Some(&heights), masks: Some(masks), corners: None, floor: None };
         let mut s = Shore::default();
         s.build(&w, &heights, n, 16.0, 32.0);
         let (land, wet) = s.near(V2 { x: 30.0, y: 30.0 }, n, 16.0, 32.0).expect("물가");

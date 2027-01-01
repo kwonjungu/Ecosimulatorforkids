@@ -89,8 +89,15 @@ func _play(host: Object, delta: float) -> Dictionary:
 
 func _undo(skeleton: Skeleton3D) -> void:
 	for bone: int in _set:
-		if bone < skeleton.get_bone_count() and skeleton.get_bone_pose(bone).is_equal_approx(_set[bone][0]):
-			skeleton.set_bone_pose(bone, _set[bone][1])
+		if bone >= skeleton.get_bone_count():
+			continue
+		# 동작은 회전만 다시 쓰기도 한다. 통째로 견주면 내가 옮긴 위치가 남아 쌓이므로 따로 되돌린다
+		var mine: Transform3D = _set[bone][0]
+		var before: Transform3D = _set[bone][1]
+		if skeleton.get_bone_pose_position(bone).is_equal_approx(mine.origin):
+			skeleton.set_bone_pose_position(bone, before.origin)
+		if skeleton.get_bone_pose_rotation(bone).is_equal_approx(mine.basis.get_rotation_quaternion()):
+			skeleton.set_bone_pose_rotation(bone, before.basis.get_rotation_quaternion())
 	_set.clear()
 
 

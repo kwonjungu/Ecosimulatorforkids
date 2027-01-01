@@ -98,6 +98,8 @@ func describe(picked: Dictionary, events: Array) -> String:
 			continue
 		if picked.has("cell") and e.has("cell") and int(e.get("cell", 0)) != int(picked.get("cell", 0)):
 			continue
+		if picked.get("position") is Vector3 and e.get("position") is Vector3 and (e["position"] as Vector3).distance_squared_to(picked["position"]) > 0.0025:
+			continue  # 꺾어 달아난 짐승은 같은 분에 여러 줄을 남긴다
 		var d: Variant = e.get("direction", Vector2.ZERO)
 		if d is Vector2:
 			direction = d

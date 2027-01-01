@@ -4,6 +4,9 @@ extends RefCounted
 const Grid := preload("res://core/grid.gd")
 const GRID_SIZE := 128
 const CELL_COUNT := 16384
+const CLOSER_M := 6.0  # 칸 가운데(덤불에서 16m)에서 집 쪽 덤불로 다가선 거리. 16m 밖의 밤송꼬리는 화면에서 몇 화소뿐이다
+
+static var prefer := -1  # 섬 모양 2: 지금 섬의 시작 덤불 칸(core/simulation.gd new_game 이 정한다). 1에서는 -1
 
 static func pick(passable: PackedByteArray, plants: Dictionary, homes: PackedInt32Array) -> Dictionary:
 	if passable.size() != CELL_COUNT:
@@ -23,7 +26,7 @@ static func pick(passable: PackedByteArray, plants: Dictionary, homes: PackedInt
 	var best_home_id := 0
 	var best_position := Vector2.ZERO
 
-	for home_id in homes:
+	for home_id in (PackedInt32Array([prefer]) if prefer >= 0 and homes.has(prefer) else homes):
 		if home_id < 0 or home_id >= CELL_COUNT:
 			continue
 		if passable[home_id] == 0:
@@ -62,6 +65,9 @@ static func pick(passable: PackedByteArray, plants: Dictionary, homes: PackedInt
 			best_count = rich_neighbor_count
 			best_home_id = home_id
 			best_position = Grid.cell_center(arrival_cell)
+			var toward: Vector2i = arrival_cell - (arrival_cell - home_cell).sign()
+			if p03[Grid.cell_id(toward)] > 0.0:
+				best_position += best_position.direction_to(Grid.cell_center(toward)) * CLOSER_M
 
 	if not best_found:
 		return {"ok": false}

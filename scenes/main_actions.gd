@@ -95,6 +95,7 @@ func begin(host: Variant, kind: String, target: Vector3, payload: Dictionary = {
 	if not bool(result_dict.get("ok", false)):
 		return {"ok": false}
 	stop_approach(h)  # 자국으로 가던 길에 다른 동작을 하면 그 동작이 먼저다
+	h.remove_meta("inspect_next")  # 이어 살피려고 잡아 둔 F 도 버린다
 	h.set_meta("action_view", {"active": true, "kind": kind, "phase": 0.0, "contact": false, "target": target, "payload": payload.duplicate(true), "cancelled": false})
 	if h.has_meta("sound"):
 		var sound_v: Variant = h.get_meta("sound")
@@ -154,7 +155,8 @@ func _trail_mark(h: Object) -> Variant:
 		return mark
 	if mark is Vector3:
 		var to: Vector3 = (mark as Vector3) - (player as Node3D).position
-		if Vector2(to.x, to.z).length() > 0.5 and absf(Vector2(to.x, to.z).angle_to(Vector2(facing.x, facing.z))) < float(kill["angle"]):
+		var flat := Vector2(to.x, to.z)  # 발밑 0.5m 안은 kill_sites.pick 처럼 정면으로 친다
+		if (absf(flat.angle_to(Vector2(facing.x, facing.z))) if flat.length() > 0.5 else 0.0) < float(kill["angle"]):
 			return mark
 	h.set_meta("kill_aim", kill)
 	return kill["position"]
@@ -177,18 +179,35 @@ func _case_mark(h: Object) -> Variant:
 		var any: Dictionary = trail.pick(rows, rows.map(func(e: Dictionary) -> String: return str(e.get("actor", ""))), (player as Node3D).position, player.compute_move_direction(Vector2.DOWN, yaw)) if not rows.is_empty() else {}
 		found = {"events": rows, "pick": any}
 	var got: Dictionary = found.get("pick", {})
-	if not got.is_empty():
-		h.set_meta("sign_found", got)
-	if got.get("position") is Vector3:
-		return got["position"]
 	if got.is_empty():
 		return null
-	for e: Dictionary in found["events"]:  # 고른 결과에는 자리가 없다. 같은 자국의 사건에서 읽는다
-		if str(e.get("actor", "")) == str(got.get("actor", "")) and int(e.get("minute", -1)) == int(got.get("minute", -2)) and int(e.get("cell", -1)) == int(got.get("cell", -2)) and str(e.get("kind", "")) == str(got.get("kind", "")):
-			return e.get("position")
-	return null
+	if not (got.get("position") is Vector3):
+		got = _placed(h, got, found["events"], trail)
+	h.set_meta("sign_found", got)
+	return got.get("position")
+
+## 고른 결과에는 자리가 없다. 같은 분, 같은 칸의 여러 줄 가운데 고르기가 정말 고른 줄(눈앞에서 가장 가까운 것)의 자리를 붙인다
+static func _placed(h: Object, got: Dictionary, events: Array, trail: RefCounted) -> Dictionary:
+	var out: Dictionary = got.duplicate()
+	var player: Object = h.get("_player")
+	var yaw: float = float(h.get("_drive_yaw")) if bool(h.get("_drive_active")) else float(h.get("_yaw"))
+	var facing: Vector3 = player.compute_move_direction(Vector2.DOWN, yaw)
+	var origin: Vector3 = (player as Node3D).position
+	var best: float = INF
+	for e: Dictionary in events:
+		if not (e.get("position") is Vector3) or not same_sign(e, got):
+			continue
+		var away: float = (e["position"] as Vector3).distance_to(origin)
+		if away < best and not (trail.pick([e], [str(e.get("actor", ""))], origin, facing) as Dictionary).is_empty():
+			best = away
+			out["position"] = e["position"]
+	return out
 
 ## 처음 고른 것의 지금 자리. 사라졌거나 2.5m 밖이면 null
+## 같은 분, 칸, 종의 자국이 둘일 때 고른 그 자리의 것
+func _same_spot(a: Dictionary, b: Dictionary) -> bool:
+	return not (a.get("position") is Vector3 and b.get("position") is Vector3) or (a["position"] as Vector3).distance_squared_to(b["position"]) <= 0.0025
+
 func _still_there(h: Object, pick: Dictionary) -> Variant:
 	var sim: Variant = h.get("_sim")
 	var player: Variant = h.get("_player")
@@ -199,7 +218,7 @@ func _still_there(h: Object, pick: Dictionary) -> Variant:
 	if pick.has("kill"):
 		var id: String = Kills.key(pick["kill"])
 		for e: Dictionary in Kills.rows(sim):
-			if Kills.key(e) == id:
+			if Kills.key(e) == id and _same_spot(e, pick["kill"]):
 				row = e
 	else:
 		for e: Dictionary in sim.get_trace_log().events():
@@ -209,7 +228,11 @@ func _still_there(h: Object, pick: Dictionary) -> Variant:
 		return null
 	var at: Vector3 = row["position"]
 	var from: Vector3 = (player as Node3D).position
-	return at if Vector2(at.x - from.x, at.z - from.z).length() <= Kills.MAX_DIST else null
+	if pick.has("kill") and absf(at.y - from.y) > 1.5:  # play/kill_sites.gd pick 과 같은 높이 차
+		return null
+	# 자국은 play/trail.gd pick 처럼 3D 거리, 잡은 자리는 kill_sites.gd 처럼 수평 거리와 높이 차
+	var far: float = Vector2(at.x - from.x, at.z - from.z).length() if pick.has("kill") else at.distance_to(from)
+	return at if far <= Kills.MAX_DIST else null
 
 static func same_sign(e: Dictionary, sign: Dictionary) -> bool:
 	# 꺾어 달아난 짐승은 같은 분, 같은 칸에 여러 줄을 남긴다. 둘 다 자리를 알면 자리로 가른다
@@ -225,7 +248,7 @@ static func aimed(host: Variant, events: Array, picked: Variant) -> Dictionary:
 	var from: Vector3 = host._player.position
 	for e: Dictionary in events:
 		var at: Vector3 = e.get("position", Vector3.INF)
-		if same_sign(e, sign) and Vector2(at.x - from.x, at.z - from.z).length() <= preload("res://play/kill_sites.gd").MAX_DIST:
+		if same_sign(e, sign) and at.distance_to(from) <= preload("res://play/trail.gd").MAX_DIST:
 			return sign
 	return {}
 
@@ -245,13 +268,20 @@ func _approach(h: Object, delta: float) -> void:
 	var plan: Dictionary = h.get_meta("approach")
 	var player: Node3D = h.get("_player") as Node3D
 	var target: Vector3 = plan["target"]
+	if player.get("swimming") == true:  # 헤엄이 시작되면 그만둔다. 안내는 begin 이 낸다
+		stop_approach(h)
+		begin(h, "inspect", target)
+		return
 	var pressed: bool = h.has_method("_p") and [KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_LEFT, KEY_DOWN, KEY_RIGHT].any(func(key: int) -> bool: return bool(h.call("_p", key)))
 	pressed = pressed or (h.has_method("get_settings") and preload("res://scenes/main_keys.gd").stick(h) != Vector2.ZERO)  # 왼쪽 막대
 	plan["left"] = float(plan["left"]) - delta
 	var to := Vector2(target.x - player.global_position.x, target.z - player.global_position.z)
-	if pressed or float(plan["left"]) <= 0.0 or to.length() <= REACH_NEAR:
+	# 걷다가 F 를 누르면 키가 아직 눌려 있다. play/player_action.gd 처럼 0.15초 넘게 누르고 있어야 그만둔다
+	plan["hold"] = float(plan.get("hold", 0.0)) + delta if pressed else 0.0
+	var leaving: bool = float(plan["hold"]) > 0.15
+	if leaving or float(plan["left"]) <= 0.0 or to.length() <= REACH_NEAR:
 		stop_approach(h)
-		if not pressed and to.length() <= 2.5:  # 막혀 다 못 가도 살필 수 있는 거리(2.5m)면 그 자리에서
+		if not leaving and to.length() <= 2.5:  # 막혀 다 못 가도 살필 수 있는 거리(2.5m)면 그 자리에서
 			var payload: Dictionary = (plan["payload"] as Dictionary).duplicate(true)
 			payload["arrived"] = true
 			begin(h, "inspect", target, payload)
@@ -268,7 +298,7 @@ func update(host: Variant, delta: float) -> Dictionary:
 	if host is Object and is_instance_valid(host) and (host as Object).has_meta("approach"):
 		if not preload("res://scenes/main_panels.gd").window_open(host):  # 창을 보는 동안은 남은 시간과 계획을 그대로
 			_approach(host, delta)
-		return _idle_view()
+		return _started_view(host)  # 다가가 살피기를 시작한 프레임에 되살린 주행 방향으로 더 걷지 않는다
 	if not (host is Object):
 		return _idle_view()
 	if not is_instance_valid(host):
@@ -292,7 +322,7 @@ func update(host: Variant, delta: float) -> Dictionary:
 	var window_open_now: bool = paused
 	if paused and previous is Dictionary and String(previous.get("kind", "")) == "craft":
 		paused = false
-		if bool(h.get_meta("settings_open", false)):
+		if bool(h.get_meta("settings_open", false)) or bool(h.get_meta("map_open", false)):
 			paused = true
 		for panel_key: String in ["notebook_panel", "settings_panel", "pause_menu", "game_pause_menu"]:
 			var panel_value: Variant = h.get_meta(panel_key) if h.has_meta(panel_key) else null
@@ -322,6 +352,7 @@ func update(host: Variant, delta: float) -> Dictionary:
 	if bool(view.get("contact", false)):
 		var kind_str: String = str(view.get("kind", ""))
 		var result: Variant = null
+		var missed: bool = false  # 베거나 심으려던 것이 손이 닿기 전에 없어졌다
 		if (kind_str == "pick_low" or kind_str == "pick_high") and h.has_method("gather_here"):
 			var picked_v: Variant = view.get("payload", {})
 			if picked_v is Dictionary and int((picked_v as Dictionary).get("cell_id", -1)) >= 0:
@@ -335,6 +366,8 @@ func update(host: Variant, delta: float) -> Dictionary:
 				h.set_meta("tool_aim", Vector2((aim as Vector3).x, (aim as Vector3).z))
 			if String(tool_here(h).get("kind", "")) == kind_str:
 				result = perform(h)
+			else:
+				missed = true
 			h.remove_meta("tool_aim")
 		elif kind_str == "inspect" and _picked(view).has("kill"):
 			var Kills := preload("res://play/kill_sites.gd")
@@ -342,17 +375,25 @@ func update(host: Variant, delta: float) -> Dictionary:
 			result = {"ok": false, "code": "살피려던 자국이 사라졌다", "amount": 0}
 			if _still_there(h, _picked(view)) is Vector3:
 				for row: Dictionary in Kills.rows(h.get("_sim")):
-					if Kills.key(row) == id:
+					if Kills.key(row) == id and _same_spot(row, _picked(view)["kill"]):
 						result = Kills.read(h, row)
+						break  # 같은 열쇠의 줄이 둘이어도 F 한 번에 한 단계
 				h.set_meta("player_inspect", true)
 			var hud: Variant = h.get("_hud")
 			if hud != null:
 				hud.show_action_result(result)
 		elif kind_str == "inspect" and h.has_method("inspect_trail"):
-			if _picked(view).has("sign"):
-				h.set_meta("sign_aim", _picked(view)["sign"])
-			result = h.call("inspect_trail")
-			h.remove_meta("sign_aim")
+			if _picked(view).has("sign") and not (_still_there(h, _picked(view)) is Vector3):
+				# 꿇어앉는 사이에 고른 자국이 없어졌다. 다른 자국의 안내를 내지 않는다
+				result = {"ok": false, "code": "살피려던 자국이 사라졌다", "amount": 0}
+				var gone_hud: Variant = h.get("_hud")
+				if gone_hud != null:
+					gone_hud.show_action_result(result)
+			else:
+				if _picked(view).has("sign"):
+					h.set_meta("sign_aim", _picked(view)["sign"])
+				result = h.call("inspect_trail")
+				h.remove_meta("sign_aim")
 		elif kind_str == "craft" and h.has_method("craft_here"):
 			var recipe_id: String = ""
 			var payload_v: Variant = view.get("payload", {})
@@ -363,7 +404,9 @@ func update(host: Variant, delta: float) -> Dictionary:
 			var result_dict: Dictionary = result
 			h.set_meta("action_result", result_dict)
 			_touch_react(h, view, result_dict)
-		if kind_str != "" and h.has_meta("sound"):
+		# 줍기·베기·심기·만들기가 실패하면 소리를 내지 않는다. 마시기는 그대로
+		var failed: bool = missed or (kind_str != "drink" and result is Dictionary and (result as Dictionary).get("ok") == false)
+		if kind_str != "" and not failed and h.has_meta("sound"):
 			var sound_v: Variant = h.get_meta("sound")
 			if sound_v is Object and is_instance_valid(sound_v) and (sound_v as Object).has_method("play_action"):
 				var target_v: Variant = view.get("target", Vector3.ZERO)
@@ -380,6 +423,7 @@ func update(host: Variant, delta: float) -> Dictionary:
 		elif not bool(aobj.call("busy")):
 			h.remove_meta("inspect_next")
 			begin(h, "inspect", (walker as Node3D).position)
+			view = _started_view(h) if bool(aobj.call("busy")) else view
 	return view
 
 ## 누를 때 고른 것
@@ -387,6 +431,13 @@ func _picked(view: Dictionary) -> Dictionary:
 	var payload: Variant = view.get("payload", {})
 	var pick: Variant = (payload as Dictionary).get("pick", {}) if payload is Dictionary else {}
 	return pick if pick is Dictionary else {}
+
+## 방금 동작이 시작됐으면 그 모습, 아니면 쉬는 모습
+func _started_view(host: Variant) -> Dictionary:
+	var action: Variant = host.get_meta("player_action") if host.has_meta("player_action") else null
+	if action is Object and (action as Object).call("busy") and host.has_meta("action_view"):
+		return host.get_meta("action_view")
+	return _idle_view()
 
 func _idle_view() -> Dictionary:
 	return {"active": false, "kind": "", "phase": 0.0, "contact": false, "target": Vector3.ZERO, "payload": {}, "cancelled": false}
@@ -468,11 +519,10 @@ func doing(host: Variant) -> Dictionary:
 	if inv != null and inv.has_method("count_item"):
 		axe_count = int(inv.count_item("axe"))
 		seed_count = int(inv.count_item("wheat_seed"))
-	if _amount(biomass, "P01", target_id) >= 3.0 and axe_count >= 1:
-		var target_y: float = p.y
-		if host._world != null and host._world.has_method("height_at"):
-			target_y = float(host._world.height_at(target_xz))
-		return {"ok": true, "kind": "chop", "name": "베기", "count": 3, "target": Vector3(target_xz.x, target_y, target_xz.y), "payload": {"cell_id": target_id, "species_id": "P01", "item_id": "log", "amount": 1, "distance": 1.5}}
+	if axe_count >= 1:
+		var chop: Dictionary = _chop_here(host, biomass, pxz, target_xz, f, p.y)
+		if not chop.is_empty():
+			return chop
 	var empty_soil: bool = _dry(host._world, sim, target_xz)
 	if empty_soil:
 		for species: String in ["P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08"]:
@@ -494,6 +544,28 @@ func doing(host: Variant) -> Dictionary:
 			best_species = String(pair[0])
 			best_item = String(pair[1])
 	return {"ok": true, "kind": "gather", "name": "줍기", "count": 1, "target": p, "payload": {"cell_id": stand_id, "species_id": best_species, "item_id": best_item, "amount": 1, "distance": 0.0}}
+
+## 벨 수 있으면 베기 결정, 아니면 {}. 그려진 나무가 손 닿는 곳에 있어야 하고 그 나무가 선 칸의 P01에서 뺀다
+func _chop_here(host: Variant, biomass: Dictionary, pxz: Vector2, aim: Vector2, front: Vector2, stand_y: float) -> Dictionary:
+	var Fall := preload("res://render/tree_fall.gd")
+	var tree: Dictionary = {}
+	var at: Vector2 = aim
+	var need: int = 3
+	if Fall.drawn(host):
+		tree = Fall.find(host, pxz, aim, front, host.has_meta("tool_aim"))
+		if tree.is_empty():
+			return {}
+		at = Vector2(tree["pos"].x, tree["pos"].z)
+		need = 3 - Fall.taken(host, at)
+	var cell_id: int = Grid.cell_id(Grid.world_to_cell(at))
+	if need < 1 or _amount(biomass, "P01", cell_id) < float(need):
+		return {}
+	var y: float = stand_y
+	if not tree.is_empty():
+		y = tree["pos"].y
+	elif host._world != null and host._world.has_method("height_at"):
+		y = float(host._world.height_at(at))
+	return {"ok": true, "kind": "chop", "name": "베기", "count": need, "tree": tree, "target": Vector3(at.x, y, at.y), "payload": {"cell_id": cell_id, "species_id": "P01", "item_id": "log", "amount": 1, "distance": 1.5}}
 
 func perform(host: Variant) -> Dictionary:
 	var decision: Dictionary = doing(host)
@@ -584,7 +656,11 @@ func perform(host: Variant) -> Dictionary:
 			var hud_code: String = "OK" if kind == "chop" and ok else code
 			hud.show_action_result({"ok": ok, "code": hud_code, "item_id": String(payload.get("item_id", "")), "amount": amount})
 	if kind == "chop" and ok and host is Node3D:
-		preload("res://render/stumps.gd").add(host as Node3D, decision.get("target", Vector3.ZERO), int(payload.get("cell_id", 0)))
+		var tree: Dictionary = decision.get("tree", {})
+		if not tree.is_empty():
+			preload("res://render/tree_fall.gd").record(host as Node3D, tree, done)  # 다 벤 때에만 쓰러지고 밑동이 남는다
+		elif done == count:
+			preload("res://render/stumps.gd").add(host as Node3D, decision.get("target", Vector3.ZERO), int(payload.get("cell_id", 0)))
 	return {"ok": ok, "kind": kind, "name": name, "count": count, "done": done, "code": code, "amount": amount, "results": results}
 
 func _touch_react(host: Object, view: Dictionary, result: Dictionary) -> void:
@@ -603,10 +679,10 @@ func _touch_react(host: Object, view: Dictionary, result: Dictionary) -> void:
 	var type_value: Variant = first.get("type", "")
 	if not (type_value is String) or (type_value as String) != "gather":
 		return
-	if not host.has_meta("view_stage"):
-		return
-	var stage_value: Variant = host.get_meta("view_stage")
-	if not (stage_value is Node3D) or not is_instance_valid(stage_value as Node3D):
+	var stage_value: Variant = host.get_meta("view_stage") if host.has_meta("view_stage") else null
+	if not is_instance_valid(stage_value) and host is Node:
+		stage_value = (host as Node).get_node_or_null("BushRoot")  # 숲 무대가 없는 먼 들판
+	if not is_instance_valid(stage_value) or not (stage_value is Node3D):
 		return
 	var stage: Node3D = stage_value as Node3D
 	if not stage.is_inside_tree():
@@ -626,4 +702,7 @@ func _touch_react(host: Object, view: Dictionary, result: Dictionary) -> void:
 	if first.has("item_id"):
 		var item_value: Variant = first.get("item_id", "")
 		info["item_id"] = String(item_value) if item_value is String else ""
+	var cell_id: Variant = first.get("cell_id", -1)
+	if cell_id is int and int(cell_id) >= 0:  # 실제로 딴 칸의 덤불과 풀
+		info["spot"] = Grid.cell_center(Grid.id_to_cell(int(cell_id)))
 	preload("res://render/touch_react.gd").new().react(stage, target, hand, info)

@@ -6,12 +6,42 @@ const Rules := preload("res://world/scatter_rules.gd")
 const GameData := preload("res://core/game_data.gd")
 
 const Patches := preload("res://world/scatter_patches.gd")
+const Story := preload("res://world/scatter_story.gd")
+const Woods := preload("res://world/woods2.gd")
+const Water := preload("res://world/water.gd")
+
+## 새 물이 켜진 판에서 뭍과 물가 식물이 묻는 창: 물만 옛 물이고 땅은 그대로다
+class OldWater extends RefCounted:
+	var w: RefCounted
+	func _init(world: RefCounted) -> void:
+		w = world
+	func water_at(xz: Vector2, minute: int, weather: Dictionary = {}) -> Dictionary:
+		return w.classic_water_at(xz, minute, weather)
+	func height_at(xz: Vector2) -> float:
+		return w.height_at(xz)
+
+static func old_water(world: RefCounted) -> RefCounted:
+	return OldWater.new(world) if Water.unified and world.has_method("classic_water_at") else world
 
 ## 바닷물이 드나드는 자리에 있어도 되는 것. 나머지 뭍 식물은 만조선 위에만 난다
 const SHORE: PackedStringArray = ["clump", "lichen_rock", "standing_stone", "shells", "wrack_line", "driftwood_log", "driftwood_small", "log", "reed", "reed_bed", "marsh_plant"]
+const Ground := preload("res://render/terrain_mesh.gd")
+const Footing := preload("res://render/step_ground.gd")
 const REEDS: PackedStringArray = ["reed", "reed_bed", "cattail"]
 const HIGH_TIDE_MIN := 180
 const FRESH_M: Array[float] = [15.0, 35.0, 60.0]
+
+## 갈대밭은 한 덩어리 벽이 아니다: 11 m 잡음의 낮은 곳은 빈틈, 34 m 마다 굽은 짐승길(폭 3 m).
+## 돌려주는 값은 키 배율. 0 이면 나지 않고, 틈 가장자리는 낮다
+static func reed_stand(pos: Vector2) -> float:
+	var along: float = pos.x * 0.8 + pos.y * 0.6
+	var across: float = pos.y * 0.8 - pos.x * 0.6 + 5.0 * sin(along / 13.0) + 2.0 * sin(along / 5.0)
+	if absf(fposmod(across, 34.0) - 17.0) < 1.5:
+		return 0.0
+	var n: float = Ground._value_noise(pos.x, pos.y, 11.0, 61.7)
+	if n < 0.36:
+		return 0.0
+	return lerpf(0.6, 1.0, smoothstep(0.36, 0.64, n))
 
 ## 갈대는 민물이 가까운 하구까지, 부들은 소금물이 닿지 않는 곳에만 난다
 static func _reed_fits(world: RefCounted, kind: String, pos: Vector2, biome: String, dirs: Array[Vector2]) -> bool:
@@ -83,6 +113,9 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 	dirs.append(Vector2(-1.0, -1.0).normalized())
 	dirs.append(Vector2(0.0, -1.0))
 	dirs.append(Vector2(1.0, -1.0).normalized())
+	var ways: Variant = world.get("_waterways")  # 섬 모양 2의 숲 가장자리 띠. 1에는 없다
+	var edge: PackedByteArray = (ways as Dictionary).get("woods_edge", PackedByteArray()) if ways is Dictionary else PackedByteArray()
+	var thickets: bool = false
 	var biome_counts: Dictionary = {}
 	for gy in range(8):
 		for gx in range(8):
@@ -90,6 +123,7 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 			var sample_biome: String = world.biome_at(sample_pos)
 			var prev_count: int = int(biome_counts.get(sample_biome, 0))
 			biome_counts[sample_biome] = prev_count + 1
+			thickets = thickets or Woods.edge_at(edge, sample_pos) == Woods.SHRUB
 	var result: Dictionary = {}
 	var placed_by_kind: Dictionary = {}
 	var seeds_by_kind: Dictionary = {}
@@ -100,7 +134,7 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 		var ratio: float = float(int(biome_counts.get(biome_name, 0))) / 64.0
 		if ratio <= 0.0:
 			continue
-		var rows: Array = Rules.rules(biome_name)
+		var rows: Array = Rules.rules(biome_name) + bank_rows(biome_name)
 		for row_v in rows:
 			if not (row_v is Dictionary):
 				continue
@@ -119,6 +153,11 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 			var is_adult: bool = kind == "tree_conifer" or kind == "tree_broad" or kind == "wind_pine"
 			var per: float = float(row.get("per_100m2", 0.0))
 			var mult: float = 1.6 if is_adult else 3.0
+			var thicket: bool = thickets and kind == "shrub" and biome_name == "MEADOW"
+			if thicket:
+				mult *= 3.0  # 덤불 띠에서는 숲만큼 빽빽하고, 띠 밖은 아래에서 솎아 지금과 같다
+			if edge.size() > 0 and kind.begins_with("flower") and origin.distance_to(Vector2(-62.0, -536.0)) < 100.0:
+				mult *= 1.4  # 새 섬의 시작 꽃밭: 화면에서 지금보다 옅어 보였다
 			var expected: float = per * 40.96 * ratio * mult
 			var attempts: int = int(round(expected))
 			if expected > 0.0 and expected < 1.0:
@@ -188,19 +227,24 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 							break
 				if blocked:
 					continue
+				var shake: Vector2 = Woods.warp(edge, pos)  # 땅색(render/terrain_mesh.gd)과 같은 흔들림: 16 m 계단 경계를 섞는다
+				if thicket and Woods.edge_at(edge, pos) != Woods.SHRUB and rng.randf() * 3.0 >= 1.0:
+					continue
+				if kind == "tree_conifer" and Woods.edge_at(edge, pos + shake) >= Woods.RIPARIAN and assets.has("tree_broad"):
+					continue  # 강가 숲은 넓은잎(버들·오리나무 자리)
 				if not seeds_by_kind.has(kind):
 					seeds_by_kind[kind] = []
 				(seeds_by_kind[kind] as Array).append(pos)
 				if not is_adult and rng.randf() * 3.0 >= Patches.weight(kind, pos, seed_value):
 					continue
-				var cand_biome: String = world.biome_at(pos)
+				var cand_biome: String = world.biome_at(pos + shake)
 				if cand_biome != biome_name:
 					if is_adult and cand_biome != "LOWLAND_FOREST" and cand_biome != "MEADOW":
 						continue
 					var boundary_found: bool = false
 					for bd in bound_dists:
 						for dir_v in dirs:
-							if world.biome_at(pos + dir_v * bd) == biome_name:
+							if world.biome_at(pos + shake + dir_v * bd) == biome_name:
 								boundary_found = true
 								break
 						if boundary_found:
@@ -212,39 +256,40 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 					# 흰 모래에 고사리, 이끼, 그루터기가 번져 떠 보였다. 풀 무더기는 그대로 번진다
 					if cand_biome == "BEACH" and kind in ["forest_patch", "fern", "moss", "moss_cushion", "mushrooms", "mossy_stump", "bracket_log"]:
 						continue
-				var w: Dictionary = world.water_at(pos, 720, {})
+				var ask: RefCounted = world if place_kind == "float" else old_water(world)
+				var w: Dictionary = ask.water_at(pos, 720, {})
 				var depth: float = float(w.get("depth", 0.0))
 				if place_kind == "ground":
 					if depth > 0.05:
 						continue
 				elif place_kind == "float":
-					if depth <= 0.05 or not _fresh_pool(world, pos, w):
+					if depth <= 0.05 or not _fresh_pool(ask, pos, w):
 						continue
 				elif place_kind == "bed":  # 칸마다 한 값인 수심 대신 보이는 바닥과 썰물(540분)의 물낯으로 잰다. 마른 모래에 다시마가 서 있었다
-					var ebb: Dictionary = world.water_at(pos, 540, {})
+					var ebb: Dictionary = ask.water_at(pos, 540, {})
 					depth = minf(depth, minf(float(w.get("surface_y", 0.0)), float(ebb.get("surface_y", 0.0))) - float(world.height_at(pos))) if float(ebb.get("depth", 0.0)) > 0.0 else 0.0
-					if depth < 0.3 or depth > 4.0 or (kind == "pond_weed" and not _fresh_pool(world, pos, w)) or (kind == "kelp" and String(w.get("kind", "")) in ["RIVER", "LAKE", "WETLAND"]):
+					if depth < 0.3 or depth > 4.0 or (kind == "pond_weed" and not _fresh_pool(ask, pos, w)) or (kind == "kelp" and String(w.get("kind", "")) in ["RIVER", "LAKE", "WETLAND"]):
 						continue
-				if place_kind == "ground" and not SHORE.has(kind) and not Patches.STONE.has(kind) and float((world.water_at(pos, HIGH_TIDE_MIN, {}) as Dictionary).get("depth", 0.0)) > 0.0:
+				if place_kind == "ground" and not SHORE.has(kind) and not Patches.STONE.has(kind) and float((ask.water_at(pos, HIGH_TIDE_MIN, {}) as Dictionary).get("depth", 0.0)) > 0.0:
 					continue
-				if (kind == "dune_grass" or kind == "driftwood_root") and [0, 360, 540].any(func(tm: int) -> bool: return float((world.water_at(pos, tm, {}) as Dictionary).get("depth", 0.0)) > 0.05):
+				if (kind == "dune_grass" or kind == "driftwood_root") and [0, 360, 540].any(func(tm: int) -> bool: return float((ask.water_at(pos, tm, {}) as Dictionary).get("depth", 0.0)) > 0.05):
 					continue
 				var near_top: float = -INF  # 가까운 물의 수면. 물칸 옆의 마른 칸도 땅이 이보다 낮으면 물에 잠겨 보인다
 				if has_near:
 					var near_found: bool = false
 					for dir_v2 in dirs:
 						var nw_pos: Vector2 = pos + dir_v2 * near_max
-						var w2: Dictionary = world.water_at(nw_pos, 720, {})
+						var w2: Dictionary = ask.water_at(nw_pos, 720, {})
 						if float(w2.get("depth", 0.0)) > 0.05:
 							near_found = true
 							near_top = float(w2.get("surface_y", -INF))
 							break
 					if not near_found:
 						continue
-				if REEDS.has(kind) and not _reed_fits(world, kind, pos, cand_biome, dirs):
+				if REEDS.has(kind) and (reed_stand(pos) <= 0.0 or not _reed_fits(ask, kind, pos, cand_biome, dirs)):
 					continue
 				var h: float = world.height_at(pos)
-				if kind == "marsh_plant" and near_top - h > 0.15:
+				if kind == "marsh_plant" and (near_top - h > 0.15 or Footing.at(world, pos) in ["mud", "sand"]):  # 펄과 모래에는 안 난다
 					continue
 				var hx: float = world.height_at(pos + Vector2(1.0, 0.0))
 				var hz: float = world.height_at(pos + Vector2(0.0, 1.0))
@@ -268,7 +313,7 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 						for ed in edge_dists:
 							var non_forest: bool = false
 							for dir_v3 in dirs:
-								if world.biome_at(pos + dir_v3 * ed) != "LOWLAND_FOREST":
+								if world.biome_at(pos + shake + dir_v3 * ed) != "LOWLAND_FOREST":
 									non_forest = true
 									break
 							if non_forest:
@@ -284,6 +329,10 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 					var variant_entry: Dictionary = variant_entry_v
 					asset_height = float(variant_entry.get("height", 0.0))
 				var s: float = rng.randf_range(scale_min, scale_max) * edge_factor
+				if REEDS.has(kind):
+					s *= reed_stand(pos)
+				if is_adult and Woods.edge_at(edge, pos) == Woods.YOUNG:
+					s *= 0.55  # 어린 나무 띠
 				if place_kind == "bed" and asset_height > 0.0:
 					s = minf(s, depth / asset_height)
 				var yaw: float = 0.0
@@ -316,17 +365,38 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 						if gap > asset_height * s * 0.6 + 0.03:  # 벼랑에는 묻어도 뜬다. 놓지 않는다
 							continue
 						y -= gap
+				var out_kind: String = kind
+				# 6_t25 물가로 떠밀려 온 나무는 껍질이 벗겨져 바랬다: 펄과 모래의 이끼 통나무는 떠밀린 나무로 바꿔 3분의 1 묻는다
+				if kind == "log" and (cand_biome == "ESTUARY" or cand_biome == "FRESHWATER") and assets.has("driftwood_log") and Footing.at(world, pos) in ["mud", "sand"]:
+					var drift: Array = assets["driftwood_log"]
+					var piece: Dictionary = drift[variant % drift.size()]
+					out_kind = "driftwood_log"
+					variant = variant % drift.size()
+					y = h - float(piece.get("height", 0.0)) * s / 3.0
 				var xform: Transform3D = Transform3D(basis, Vector3(pos.x, y, pos.y))
 				var custom: Color = Color(rng.randf(), rng.randf(), rng.randf(), range_m_v / 100.0)
-				if not result.has(kind):
-					result[kind] = []
+				if not result.has(out_kind):
+					result[out_kind] = []
+				if not placed_by_kind.has(kind):
 					placed_by_kind[kind] = []
-				var out_list: Array = result[kind]
+				var out_list: Array = result[out_kind]
 				out_list.append({"variant": variant, "xform": xform, "custom": custom})
-				result[kind] = out_list
+				result[out_kind] = out_list
 				var pos_list: Array = placed_by_kind[kind]
 				pos_list.append(pos)
 				placed_by_kind[kind] = pos_list
 				if is_adult:
 					adult_positions.append(pos)
+	Story.new().add(world, chunk, result, assets, seed_value, near_keep)
 	return result
+
+## 6_t25 물가 선을 따라 1.5 m 안의 띠: 떠내려온 가지와 뿌리, 자갈, 조개껍데기. 규칙 파일을 바꿔 끼우는 시험이 있어 여기에 둔다
+static func bank_rows(biome: String) -> Array:
+	if biome != "ESTUARY" and biome != "FRESHWATER":
+		return []
+	var out: Array = []
+	for r: Array in [["driftwood_small", 4.00, 0.75, 0.55, 1.10, 25.0, 0.25, 0.85, 140.0], ["driftwood_root", 0.25, 0.60, 0.50, 0.90, 25.0, 0.25, 0.70, 140.0],
+			["beach_stones", 6.00, 0.80, 0.55, 1.00, 45.0, 0.30, 0.50, 140.0], ["shells", 5.00, 0.75, 0.70, 1.20, 15.0, 0.20, 0.80, 50.0]]:
+		out.append({"kind": r[0], "per_100m2": r[1], "clump": r[2], "scale": [r[3], r[4]], "slope_max": r[5], "near_water_m": [0.0, 1.5],
+				"sink": r[6], "tilt": r[7], "range_m": r[8], "place": "ground"})
+	return out

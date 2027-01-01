@@ -3,6 +3,7 @@ extends RefCounted
 
 const PlanarReflection := preload("res://render/planar_reflection.gd")
 const Water := preload("res://world/water.gd")
+const WaterView := preload("res://render/water_view.gd")
 
 func update(host: Variant) -> Dictionary:
 	if host == null or not (host is Node):
@@ -37,6 +38,8 @@ func update(host: Variant) -> Dictionary:
 				var tier: Variant = state.get("graphics_tier", "HIGH")
 				if tier == "LOW" or tier == "MEDIUM" or tier == "HIGH":
 					quality = str(tier)
+
+	WaterView.ssr_steps = WaterView.ssr_steps_low if quality == "LOW" else (14 if quality == "MEDIUM" else 20)
 
 	var minute: int = 0
 	var minute_found: bool = false
@@ -83,7 +86,8 @@ func update(host: Variant) -> Dictionary:
 
 	var upd: Dictionary = {}
 	# 한 번도 안 그렸으면 시야와 상관없이 그린다(물 재질에 그림이 있어야 한다)
-	if pr.is_active() and not PlanarReflection.water_in_view(world, camera, float(win_size.x) / float(win_size.y)):
+	# 그릴 조건(화질, 거리, 물 밖)이 깨졌으면 쉬게 두지 않고 update 로 보내 끈다
+	if pr.is_active() and PlanarReflection.should_update(cam_pos, water_y, quality) and not PlanarReflection.water_in_view(world, camera, float(win_size.x) / float(win_size.y)):
 		pr.rest()
 	else:
 		upd = pr.update(camera, water_y, win_size, quality)

@@ -44,6 +44,10 @@ uniform sampler2D ground_gravel_hra : hint_default_white, repeat_enable, filter_
 uniform sampler2D rock_cliff_albedo : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D rock_cliff_normal : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D rock_cliff_hra : hint_default_white, repeat_enable, filter_linear_mipmap_anisotropic;
+// 완만한 바위 바닥(위에서 입히는 것)은 결 없는 화강암. rock_cliff 는 가로 지층이라 위에서 입히면 비탈 전체가 빗질한 듯 보인다
+uniform sampler2D rock_flat_albedo : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D rock_flat_normal : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D rock_flat_hra : hint_default_white, repeat_enable, filter_linear_mipmap_anisotropic;
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
 varying vec3 v_extra_w;
@@ -90,14 +94,19 @@ vec3 sample_layer(sampler2D alb_t, sampler2D nrm_t, sampler2D hra_t, vec2 uv1, v
 vec3 sample_rock_triplanar(vec3 p, vec3 n, vec3 n_abs, float scale, vec3 px, vec3 py, out vec3 out_n, out vec3 out_hra) {
 	vec3 w = pow(n_abs, vec3(triplanar_sharpness));
 	w /= max(dot(w, vec3(1.0)), 0.0001);
-	vec3 alb = textureGrad(rock_cliff_albedo, p.zy * scale, px.zy * scale, py.zy * scale).rgb * w.x + textureGrad(rock_cliff_albedo, p.xz * scale, px.xz * scale, py.xz * scale).rgb * w.y + textureGrad(rock_cliff_albedo, p.xy * scale, px.xy * scale, py.xy * scale).rgb * w.z;
+	vec3 alb = textureGrad(rock_cliff_albedo, p.zy * scale, px.zy * scale, py.zy * scale).rgb * w.x + textureGrad(rock_flat_albedo, p.xz * scale, px.xz * scale, py.xz * scale).rgb * w.y + textureGrad(rock_cliff_albedo, p.xy * scale, px.xy * scale, py.xy * scale).rgb * w.z;
 	bool side_x = n_abs.x >= n_abs.y && n_abs.x >= n_abs.z;
 	bool side_y = !side_x && n_abs.y >= n_abs.z;
 	vec2 uv_n = side_x ? p.zy : (side_y ? p.xz : p.xy);
 	vec4 dn = side_x ? vec4(px.zy, py.zy) : (side_y ? vec4(px.xz, py.xz) : vec4(px.xy, py.xy));
 	dn *= scale;
-	out_n = textureGrad(rock_cliff_normal, uv_n * scale, dn.xy, dn.zw).rgb;
-	out_hra = textureGrad(rock_cliff_hra, uv_n * scale, dn.xy, dn.zw).rgb;
+	if (side_y) {
+		out_n = textureGrad(rock_flat_normal, uv_n * scale, dn.xy, dn.zw).rgb;
+		out_hra = textureGrad(rock_flat_hra, uv_n * scale, dn.xy, dn.zw).rgb;
+	} else {
+		out_n = textureGrad(rock_cliff_normal, uv_n * scale, dn.xy, dn.zw).rgb;
+		out_hra = textureGrad(rock_cliff_hra, uv_n * scale, dn.xy, dn.zw).rgb;
+	}
 	if (!side_y) {
 		// 옆면은 그림을 zy나 xy로 입힌다. 요철을 땅과 같은 접선 축으로 옮겨야 빛 방향이 맞는다
 		vec2 bump = out_n.xy * 2.0 - 1.0;
@@ -119,22 +128,63 @@ void fragment() {
 	vec3 n_abs = abs(n);
 	float slope = 1.0 - abs(n.y);
 	float moisture = clamp(UV2.x, 0.0, 1.0);
+	// 섬 모양 2: UV2.y = -1 - 안쪽 몫(world/woods2.gd). 물때가 안 닿는 낮은 땅은 펄로 칠하지 않는다. 섬 1에서는 셋 다 지금 값
+	float inland = clamp(-UV2.y - 1.0, 0.0, 1.0);
+	float forest_v = v_extra_w.x;
+	if (UV2.y < -0.75) {
+		// 먼 조각은 꼭짓점이 8~16 m 라 숲 바닥과 펄의 경계가 계단이 된다. 섞이는 띠에서만 6~20 m 얼룩으로 흔든다
+		float blot = vnoise(v_world_pos.xz * 0.055 + 41.0) * 0.65 + vnoise(v_world_pos.xz * 0.17 + 7.0) * 0.35 - 0.5;
+		forest_v = smoothstep(0.30, 0.70, forest_v + blot * 2.2 * min(min(forest_v, 1.0 - forest_v) * 5.0, 1.0));
+		inland = smoothstep(0.30, 0.70, inland + blot * 2.2 * min(min(inland, 1.0 - inland) * 5.0, 1.0));
+	}
 	vec4 bw = COLOR;
 	if (use_photo) {
 		float wetness = clamp(moisture * 0.7 + macro_s.a * 0.3, 0.0, 1.0);
-		float forest = clamp(v_extra_w.x, 0.0, 1.0);
+		// 섬 1에서는 inland 가 0. 아래 식들은 셈 시험이 그대로 읽으므로 inland 몫은 따로 곱한다
+		wetness *= 1.0 - 0.8 * inland;
+		float forest = clamp(forest_v, 0.0, 1.0);
 		float w[7];
 		w[0] = bw.r * (1.0 - 0.75 * forest);
 		w[1] = bw.g + 0.30 * forest * bw.r + wetness * 0.2;
 		w[2] = 0.45 * forest * bw.r;
 		w[3] = bw.b;
 		w[4] = v_extra_w.y + wetness * 0.6 * (1.0 - 0.8 * forest);
+		w[4] *= 1.0 - inland;
 		w[5] = v_extra_w.z + slope * 0.5;
 		w[6] = bw.a + smoothstep(cliff_slope_start, cliff_slope_end, slope) + smoothstep(ridge_rock_height * 0.7, ridge_rock_height, v_world_pos.y) * 0.5;
 		// 바위 말고는 그림을 위에서 내리찍어 입히므로 벼랑에서는 세로로 늘어난 줄이 된다. 벼랑에는 바위만 남긴다
 		float cliff = smoothstep(0.30, 0.52, slope);
 		for (int i = 0; i < 6; i++) w[i] *= 1.0 - 0.94 * cliff;
+		// 꼭짓점이 4m 간격이라 모래·펄과 풀밭의 경계가 곧은 선과 뾰족한 모서리가 된다. 경계에서만 몫을 1~3m 얼룩으로 흔든다
 		float wsum = max(w[0] + w[1] + w[2] + w[3] + w[4] + w[5] + w[6], 0.0001);
+		// 눈에 보이는 선은 모래 몫 0.7 안팎(그 아래는 펄색이 덮는다)이라 0.2~0.9 사이를 흔든다. 모래만 있는 곳은 그대로다
+		// 미분은 분기 밖에서 한 번 구한다(분기 안에서 구하면 정해지지 않은 동작이다)
+		vec3 pos_dx = dFdx(v_world_pos);
+		vec3 pos_dy = dFdy(v_world_pos);
+		float share_sand = w[3] / wsum;
+		float share_mud = w[4] / wsum;
+		float edge_sand = smoothstep(0.08, 0.30, share_sand) * (1.0 - smoothstep(0.86, 0.97, share_sand));
+		float edge_mud = smoothstep(0.08, 0.30, share_mud) * (1.0 - smoothstep(0.80, 0.95, share_mud));
+		// 낙엽 흙의 가장자리: 4m 꼭짓점 사이를 그대로 두면 곧은 변이 선다. 섞이는 띠에서만 아래 잔 얼룩(fine)으로 2~4m 흩는다
+		float edge_leaf = min(min(forest, 1.0 - forest) * 5.0, 1.0) * smoothstep(0.0, 0.05, bw.r);
+		if (max(edge_sand, edge_mud) > 0.01 || edge_leaf > 0.01) {
+			vec2 ep = v_world_pos.xz;
+			// 값 잡음을 셈하면 낮 프레임이 13fps 깎였다. 큰 얼룩은 이미 읽은 macro_s, 잔 얼룩은 잡음 그림을 한 번 더 읽는다
+			vec2 eq = mat2(vec2(0.80, 0.60), vec2(-0.60, 0.80)) * ep * 0.23;
+			vec3 fine = textureGrad(noise_tex, eq, mat2(vec2(0.80, 0.60), vec2(-0.60, 0.80)) * pos_dx.xz * 0.23, mat2(vec2(0.80, 0.60), vec2(-0.60, 0.80)) * pos_dy.xz * 0.23).rgb;
+			float fine_j = fine.g;
+			float jitter = macro_s.r * 0.35 + fine.g * 0.35 + fine.b * 0.30 - 0.5;
+			w[3] = max(w[3] + jitter * 0.85 * edge_sand * wsum, 0.0);
+			w[4] = max(w[4] + (0.5 - fine_j) * 0.45 * edge_mud * wsum, 0.0);
+			float leaf_blot = fine.r * 0.6 + macro_s.b * 0.4 - 0.5;
+			float spread = smoothstep(0.20, 0.80, forest + leaf_blot * 1.8 * edge_leaf);
+			float moved = (spread - forest) * edge_leaf * (1.0 - 0.94 * cliff);
+			w[0] = max(w[0] - 0.75 * moved * bw.r, 0.0);
+			w[1] = max(w[1] + 0.30 * moved * bw.r, 0.0);
+			w[2] = max(w[2] + 0.45 * moved * bw.r, 0.0);
+			w[4] = max(w[4] - 0.48 * moved * wetness * (1.0 - inland), 0.0);
+			wsum = max(w[0] + w[1] + w[2] + w[3] + w[4] + w[5] + w[6], 0.0001);
+		}
 		for (int i = 0; i < 7; i++) w[i] /= wsum;
 		int top_idx[3] = int[3](-1, -1, -1);
 		float top_w[3] = float[3](0.0, 0.0, 0.0);
@@ -161,8 +211,6 @@ void fragment() {
 		vec2 uv1 = v_world_pos.xz * rate_a;
 		vec2 uv2 = mat2(vec2(0.7986, 0.6018), vec2(-0.6018, 0.7986)) * v_world_pos.xz * rate_b;
 		// 층마다 다른 분기 안에서 읽으므로 미분은 여기서 한 번 구해 넘긴다
-		vec3 pos_dx = dFdx(v_world_pos);
-		vec3 pos_dy = dFdy(v_world_pos);
 		vec4 d1 = vec4(dFdx(uv1), dFdy(uv1));
 		vec4 d2 = vec4(dFdx(uv2), dFdy(uv2));
 		float mix_f = 0.12 + 0.38 * macro_s.g;
@@ -176,14 +224,26 @@ void fragment() {
 			vec3 fa = vec3(0.0);
 			vec3 fn = vec3(0.5, 0.5, 1.0);
 			vec3 fhra = vec3(0.0);
-			if (li == 6 && slope > cliff_slope_start) {
+			// 바위 그림을 입히는 법(위에서, 세 방향)은 비탈 띠에서 섞는다. 띠 안에서만 두 번 읽는다
+			float rock_side = smoothstep(cliff_slope_start - 0.06, cliff_slope_start + 0.06, slope);
+			if (li == 6 && rock_side > 0.0) {
 				fa = sample_rock_triplanar(v_world_pos, n, n_abs, triplanar_scale * 2.0, pos_dx, pos_dy, fn, fhra);
+				if (rock_side < 1.0) {
+					vec3 top_n = vec3(0.5, 0.5, 1.0);
+					vec3 top_hra = vec3(0.0);
+					vec3 top_a = sample_layer(rock_flat_albedo, rock_flat_normal, rock_flat_hra, uv1, uv2, d1, d2, mix_f, top_n, top_hra);
+					fa = mix(top_a, fa, rock_side);
+					fn = mix(top_n, fn, rock_side);
+					fhra = mix(top_hra, fhra, rock_side);
+				}
 			} else if (li == 0) {
 				fa = sample_layer(ground_grass_albedo, ground_grass_normal, ground_grass_hra, uv1, uv2, d1, d2, mix_f, fn, fhra);
 			} else if (li == 1) {
 				fa = sample_layer(ground_soil_albedo, ground_soil_normal, ground_soil_hra, uv1, uv2, d1, d2, mix_f, fn, fhra);
 			} else if (li == 2) {
-				fa = sample_layer(ground_leaflitter_albedo, ground_leaflitter_normal, ground_leaflitter_hra, uv1, uv2, d1, d2, mix_f, fn, fhra);
+				// 낙엽 그림이 2m마다 똑같이 되풀이되어 자갈처럼 보인다. 읽는 자리를 조금 구부린다
+				vec2 bend = macro_s.gb - 0.5;
+				fa = sample_layer(ground_leaflitter_albedo, ground_leaflitter_normal, ground_leaflitter_hra, uv1 + bend * 0.10, uv2 + bend * 0.03, d1, d2, mix_f, fn, fhra);
 			} else if (li == 3) {
 				fa = sample_layer(ground_sand_albedo, ground_sand_normal, ground_sand_hra, uv1, uv2, d1, d2, mix_f, fn, fhra);
 			} else if (li == 4) {
@@ -191,11 +251,11 @@ void fragment() {
 			} else if (li == 5) {
 				fa = sample_layer(ground_gravel_albedo, ground_gravel_normal, ground_gravel_hra, uv1, uv2, d1, d2, mix_f, fn, fhra);
 			} else {
-				fa = sample_layer(rock_cliff_albedo, rock_cliff_normal, rock_cliff_hra, uv1, uv2, d1, d2, mix_f, fn, fhra);
+				fa = sample_layer(rock_flat_albedo, rock_flat_normal, rock_flat_hra, uv1, uv2, d1, d2, mix_f, fn, fhra);
 			}
 			// 높이가 높은 층이 이기게: 경계가 흐린 섞임이 아니라 덩어리진다
 			float tw = exp2(height_mix_k * log2(wv + fhra.r)) * wv * (smoothstep(0.0, 0.10, wv - w4th) + 0.001);
-			float bf = tw / max(acc_w + tw, 0.000001);
+			float bf = tw / max(acc_w + tw, 1.0e-30);
 			acc = mix(acc, fa, bf);
 			acc_n = mix(acc_n, fn, bf);
 			acc_w += tw;
@@ -214,8 +274,11 @@ void fragment() {
 			// 멀리서는 풀, 덤불, 자갈이 그려지지 않는다. 그 자리를 무더기만 한 얼룩과 그늘로 대신한다
 			vec2 fp = v_world_pos.xz;
 			float px = max(length(pos_dx.xz), length(pos_dy.xz));
-			float tuft = mix(0.5, vnoise(fp * 0.85), 1.0 - smoothstep(0.4, 1.2, px));
-			float bush = mix(0.5, vnoise(fp * 0.27 + 11.0), 1.0 - smoothstep(1.5, 4.0, px));
+			// 화면에서 사라진 무늬는 셈하지 않는다
+			float tuft = 0.5;
+			if (px < 1.2) tuft = mix(0.5, vnoise(fp * 0.85), 1.0 - smoothstep(0.4, 1.2, px));
+			float bush = 0.5;
+			if (px < 4.0) bush = mix(0.5, vnoise(fp * 0.27 + 11.0), 1.0 - smoothstep(1.5, 4.0, px));
 			float wide = vnoise(fp * 0.045 + 5.0);
 			float tone = tuft * 0.5 + bush * 0.5;
 			// 푸른 풀밭 사이에 마른 풀 자리가 있다
@@ -228,23 +291,34 @@ void fragment() {
 			float cover = bush * 0.45 + wide * 0.30 + tuft * 0.25 - 0.10 * smoothstep(40.0, 90.0, v_world_pos.y);
 			acc = mix(acc, low_plants * (0.55 + 0.90 * tuft), far_f * heath * smoothstep(0.30, 0.47, cover) * 0.92);
 		}
-		float wet = clamp(moisture * 0.6 + (slope < cliff_slope_start ? step(0.7, macro_s.a) * 0.4 : 0.0), 0.0, 1.0);
+		float wet = clamp(moisture * 0.6 + (slope < cliff_slope_start ? smoothstep(0.55, 0.67, macro_s.a) * 0.4 * min(wetness_darken * 3.0, 1.0) : 0.0), 0.0, 1.0) * (1.0 - 0.7 * inland);
 		ALBEDO = acc * (0.85 + 0.3 * macro_s.g) * (1.0 - wet * 0.35) * (1.0 - wetness_darken * (0.25 + 0.20 * (1.0 - slope))) * 0.80;
-		NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), acc_n, normal_strength);
+		NORMAL_MAP = acc_n;
 		NORMAL_MAP_DEPTH = normal_strength;
+		wet = clamp(moisture * 0.6, 0.0, 1.0) * (1.0 - 0.7 * inland);  // 얼룩은 광을 내지 않는다(둥근 매끈 반점이 된다)
 		ROUGHNESS = roughness_base + (roughness_wet - roughness_base) * (wet * 0.7 + wetness_darken * slope * macro_s.b * 0.375);
 		AO = 1.0 - 0.15 * wet;
 		// 마른 땅이 하늘을 거울처럼 되비추면 어스름의 분홍 하늘과 푸른 둘레 빛이 겹쳐 보라색 판이 된다
 		SPECULAR = 0.25;
 		// 갯벌: 물 높이 가까운 평평한 땅에 물결 자국, 고인 물, 게 구멍을 군데군데 둔다
 		vec2 wp = v_world_pos.xz;
-		// 그림 읽기 수를 늘리지 않으려고 무늬는 계산한 값 잡음으로 만든다
-		vec3 n_patch = vec3(vnoise(wp * 0.11), vnoise(wp * 0.19 + 7.3), vnoise(wp * 0.13 + 19.1));
-		vec2 n_pool = vec2(vnoise(wp * 0.38 + 31.7), vnoise(wp * 1.3 + 3.9));
 		float flat_low = (1.0 - smoothstep(0.7, 1.5, v_world_pos.y)) * smoothstep(-0.5, -0.1, v_world_pos.y) * (1.0 - smoothstep(0.05, 0.16, slope)) * (1.0 - smoothstep(0.08, 0.40, forest)) * (1.0 - smoothstep(0.25, 0.60, w[0] + w[2]));  // 숲 바닥과 풀밭에는 펄 물결을 깔지 않는다
+		flat_low *= 1.0 - inland;
 		// 낮고 평평한 맨흙(풀, 낙엽, 모래가 아닌 곳)은 젖은 회갈색 펄: 붉은 기를 빼고 조금 어둡게, 하늘빛이 살짝 비치게
 		float high_bank = (1.0 - smoothstep(4.0, 6.0, v_world_pos.y)) * (1.0 - smoothstep(0.05, 0.40, forest)) * smoothstep(0.02, 0.15, v_extra_w.y);
-		float muddy = max(1.0 - smoothstep(1.3, 2.8, v_world_pos.y), high_bank) * (1.0 - smoothstep(0.30, 0.55, slope)) * (1.0 - smoothstep(0.55, 0.85, w[0] + w[2] + w[3]));
+		float muddy = max(1.0 - smoothstep(1.3, 2.8, v_world_pos.y), high_bank) * (1.0 - smoothstep(0.30, 0.55, slope)) * (1.0 - smoothstep(0.55, 0.85, w[0] + w[2] + w[3])) * (1.0 - inland);
+		// 그림 읽기 수를 늘리지 않으려고 무늬는 계산한 값 잡음으로 만든다. 젖은 땅에서만 쓰므로 거기서만 셈한다
+		// (muddy 와 flat_low 가 없는 곳에서는 아래 셈에 이 값이 남지 않아 0 이어도 그림이 같다)
+		vec3 n_patch = vec3(0.0);
+		vec2 n_pool = vec2(0.0);
+		if (muddy > 0.0 || flat_low > 0.01) {
+			n_patch = vec3(0.0, vnoise(wp * 0.19 + 7.3), vnoise(wp * 0.13 + 19.1));
+			n_pool.y = vnoise(wp * 1.3 + 3.9);
+			if (flat_low > 0.01) {
+				n_patch.r = vnoise(wp * 0.11);
+				n_pool.x = vnoise(wp * 0.38 + 31.7);
+			}
+		}
 		vec3 mud_grey = vec3(dot(ALBEDO, vec3(0.3, 0.59, 0.11))) * vec3(1.52, 1.44, 1.26);  // 앞의 어둡게 하기가 겹쳐 검은 판이 되지 않게
 		// 물이끼가 낀 자리와 마른 자리가 섞여 펄이 한 가지 색이 아니다
 		float algae = smoothstep(0.50, 0.70, n_patch.b * 0.65 + n_pool.y * 0.35);
@@ -252,6 +326,17 @@ void fragment() {
 		ALBEDO += (mud_grey - ALBEDO) * 0.72 * muddy;
 		// 숲 바닥 흙과 낙엽의 붉은 기를 조금 낮춘다
 		ALBEDO.r -= max(ALBEDO.r - ALBEDO.g, 0.0) * 0.32;
+		// 숲 바닥: 검은 부엽토, 마른 낙엽 더미, 이끼가 몇 m씩 섞인다
+		float litter = max(clamp(w[2] * 5.0, 0.0, 1.0), smoothstep(0.10, 0.50, forest));
+		litter *= 1.0 - smoothstep(28.0, 42.0, distance(CAMERA_POSITION_WORLD.xz, v_world_pos.xz));
+		if (litter > 0.02) {
+			vec2 lq = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80)) * v_world_pos.xz * 0.19;
+			vec2 near_t = textureGrad(noise_tex, lq, pos_dx.xz * 0.19, pos_dy.xz * 0.19).rg;
+			vec3 tone = mix(vec3(1.0), vec3(0.58, 0.50, 0.42), smoothstep(0.52, 0.74, macro_s.r * 0.7 + near_t.r * 0.3));
+			tone = mix(tone, vec3(1.38, 1.12, 0.78), smoothstep(0.60, 0.80, near_t.g * 0.6 + near_t.r * 0.4));
+			tone = mix(tone, vec3(0.70, 1.08, 0.52), smoothstep(0.60, 0.80, macro_s.a * 1.03 + near_t.r * 0.3));
+			ALBEDO *= mix(vec3(1.0), tone, litter);
+		}
 		ROUGHNESS *= 1.0 - 0.25 * muddy;
 		SPECULAR = mix(SPECULAR, 0.36, muddy);
 		if (flat_low > 0.01) {
@@ -297,10 +382,11 @@ void fragment() {
 			rock_tri = triplanar_sample(v_world_pos, n_abs, triplanar_scale);
 			acc = mix(acc, color_rock * (0.7 + 0.6 * rock_tri), clamp(rock_override + bw.a * 0.5, 0.0, 1.0));
 		}
-		float wet = clamp(moisture * 0.6 + (slope < cliff_slope_start ? step(0.75, macro_s.a) * 0.4 : 0.0), 0.0, 1.0);
+		float wet = clamp(moisture * 0.6 + (slope < cliff_slope_start ? smoothstep(0.55, 0.67, macro_s.a) * 0.4 * min(wetness_darken * 3.0, 1.0) : 0.0), 0.0, 1.0);
 		ALBEDO = acc * (1.0 - wet * 0.35) * (1.0 - wetness_darken * (0.25 + 0.20 * (1.0 - slope))) * 0.80;
 		NORMAL_MAP = texture(normal_tex, v_world_pos.xz * noise_scale_detail).rgb;
 		NORMAL_MAP_DEPTH = normal_strength;
+		wet = clamp(moisture * 0.6, 0.0, 1.0);  // 얼룩은 광을 내지 않는다(둥근 매끈 반점이 된다)
 		ROUGHNESS = roughness_base + (roughness_wet - roughness_base) * (wet * 0.7 + wetness_darken * slope * detail_s.b * 0.375);
 		AO = 1.0 - 0.2 * detail_s.b * wet;
 	}

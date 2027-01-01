@@ -5,6 +5,8 @@ extends RefCounted
 const CELL: float = 16.0
 const RANGE_M: float = 30.0
 const BIG: Array[String] = ["log", "mossy_stump"]
+const FAR: Array[String] = ["sapling_conifer", "sapling_broad", "shrub"]  # 눈높이에서 보이는 것은 더 멀리까지
+const FLARE_TRUNK: float = 0.25  # root_flare 모델이 맞춰진 줄기 반지름(m)
 
 ## 나무 한 그루 밑동 둘레. xz는 섬 좌표, trunk는 밑동 반지름(m)
 static func around_tree(xz: Vector2, trunk: float, conifer: bool, rng: RandomNumberGenerator) -> Array:
@@ -21,6 +23,17 @@ static func around_tree(xz: Vector2, trunk: float, conifer: bool, rng: RandomNum
 		var turn: float = rng.randf() * TAU
 		for i: int in rng.randi_range(2, 4):
 			out.append(_near("mushrooms", xz, turn + rng.randf_range(-0.35, 0.35), trunk + rng.randf_range(0.1, 0.4), rng))
+	# 밑동의 뿌리 벌어짐: 줄기 굵기에 맞춘다
+	var flare: Dictionary = _near("root_flare", xz, 0.0, 0.0, rng)
+	flare["scale"] = trunk / FLARE_TRUNK
+	out.append(flare)
+	# 어린나무와 떨기 층
+	if rng.randf() < 0.45:
+		var young: Dictionary = _near("sapling_conifer" if conifer else "sapling_broad", xz, rng.randf() * TAU, rng.randf_range(1.3, 1.95), rng)
+		young["scale"] = rng.randf_range(0.7, 1.9)
+		out.append(young)
+	if rng.randf() < 0.40:
+		out.append(_near("shrub", xz, rng.randf() * TAU, rng.randf_range(1.2, 1.95), rng))
 	return out
 
 ## 햇빛 드는 틈의 무리 하나: 풀 뭉치 1~2, 고사리 2~4, 둘레의 낙엽과 솔방울
@@ -88,7 +101,7 @@ static func build(root: Node3D, world: RefCounted, rows: Array, assets: Dictiona
 			var basis := Basis(Quaternion(Vector3.UP, up)) * Basis(Vector3.UP, float(row["yaw"])) * Basis.from_scale(Vector3.ONE * float(row["scale"]))
 			placed.append(Transform3D(basis, Vector3(xz.x, h - 0.01, xz.y)))
 			mm.set_instance_transform(i, Transform3D(basis, placed[i].origin - origin))
-			mm.set_instance_custom_data(i, Color(row["r"], row["g"], 0.0, (RANGE_M + 8.0) / 100.0))
+			mm.set_instance_custom_data(i, Color(row["r"], row["g"], 0.0, ((RANGE_M * 2.0 if key[1] in FAR else RANGE_M) + 8.0) / 100.0))
 		var node := MultiMeshInstance3D.new()
 		node.name = "Floor_%s_%d_%d" % [key[1], key[0].x, key[0].y]
 		node.multimesh = mm
@@ -96,7 +109,7 @@ static func build(root: Node3D, world: RefCounted, rows: Array, assets: Dictiona
 			node.set_meta("solid_kind", key[1])
 			node.set_meta("solid_xforms", placed)
 		node.position = origin
-		node.visibility_range_end = RANGE_M
+		node.visibility_range_end = RANGE_M * 2.0 if key[1] in FAR else RANGE_M
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if key[1] in BIG else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(node)
 		total += list.size()

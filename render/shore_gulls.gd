@@ -1,6 +1,10 @@
 # file: render/shore_gulls.gd
 extends RefCounted
 
+const GullMesh := preload("res://render/shore_gull_mesh.gd")
+const HEAD_AT := Vector3(0.15, 0.27, 0.0)
+const BEAK_FROM_HEAD := Vector3(0.08, -0.005, 0.0)
+
 static func build(dock: Node3D) -> Dictionary:
 	if dock == null or not dock.has_meta("length_m") or not dock.has_meta("deck_y"):
 		return {"ok": false}
@@ -31,40 +35,33 @@ static func _paint(color: Color) -> StandardMaterial3D:
 	mat.roughness = 0.9
 	return mat
 
-static func _part(gull: Node3D, label: String, mesh: Mesh, at: Vector3, size: Vector3, mat: Material) -> MeshInstance3D:
+static func _part(under: Node3D, label: String, mesh: Mesh, at: Vector3, mat: Material) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.name = label
 	mi.mesh = mesh
 	mi.position = at
-	mi.scale = size
 	mi.material_override = mat
-	gull.add_child(mi)
+	under.add_child(mi)
 	return mi
 
+# white head and belly, grey folded wings with black tips, yellow bill, pink webbed feet (shapes from Blender)
 static func _gull() -> Node3D:
 	var gull := Node3D.new()
-	var ball := SphereMesh.new()
-	ball.radius = 0.5
-	ball.height = 1.0
-	var white := _paint(Color(0.93, 0.93, 0.91))
-	var grey := _paint(Color(0.52, 0.55, 0.60))
-	var orange := _paint(Color(0.92, 0.66, 0.16))
-	_part(gull, "Body", ball, Vector3(0.0, 0.16, 0.0), Vector3(0.34, 0.17, 0.15), white)
-	_part(gull, "Head", ball, Vector3(0.15, 0.27, 0.0), Vector3(0.11, 0.10, 0.09), white)
-	_part(gull, "WingL", ball, Vector3(-0.05, 0.18, -0.065), Vector3(0.34, 0.10, 0.04), grey)
-	_part(gull, "WingR", ball, Vector3(-0.05, 0.18, 0.065), Vector3(0.34, 0.10, 0.04), grey)
-	var cone := CylinderMesh.new()
-	cone.top_radius = 0.0
-	cone.bottom_radius = 0.018
-	cone.height = 0.08
-	var beak := _part(gull, "Beak", cone, Vector3(0.23, 0.265, 0.0), Vector3.ONE, orange)
-	beak.rotation.z = -PI * 0.5
-	var leg := CylinderMesh.new()
-	leg.top_radius = 0.01
-	leg.bottom_radius = 0.01
-	leg.height = 0.1
-	_part(gull, "LegL", leg, Vector3(0.0, 0.05, -0.03), Vector3.ONE, orange)
-	_part(gull, "LegR", leg, Vector3(0.0, 0.05, 0.03), Vector3.ONE, orange)
+	var white := _paint(Color(0.92, 0.92, 0.90))
+	var grey := _paint(Color(0.50, 0.53, 0.58))
+	var black := _paint(Color(0.07, 0.07, 0.08))
+	var yellow := _paint(Color(0.93, 0.70, 0.13))
+	var pink := _paint(Color(0.84, 0.56, 0.52))
+	var body := _part(gull, "Body", GullMesh.mesh("body"), Vector3.ZERO, white)
+	_part(body, "Back", GullMesh.mesh("back"), Vector3.ZERO, grey)
+	var head := _part(gull, "Head", GullMesh.mesh("head"), HEAD_AT, white)
+	_part(head, "Eyes", GullMesh.mesh("eyes"), Vector3.ZERO, black)
+	_part(gull, "Beak", GullMesh.mesh("beak"), HEAD_AT + BEAK_FROM_HEAD, yellow).rotation.z = -PI * 0.5
+	for side: float in [-1.0, 1.0]:
+		var letter: String = "L" if side < 0.0 else "R"
+		var wing := _part(gull, "Wing" + letter, GullMesh.mesh("fold", side), Vector3(0.04, 0.19, 0.058 * side), grey)
+		_part(wing, "Tip", GullMesh.mesh("fold_tip", side), Vector3.ZERO, black)
+		_part(gull, "Leg" + letter, GullMesh.mesh("leg"), Vector3(0.0, 0.05, 0.03 * side), pink)
 	return gull
 
 
@@ -214,9 +211,14 @@ static func _step_gull(gull: Node3D, state: Dictionary, holder_xf: Transform3D, 
 			_turn_toward_player(gull, head, local_player, home_yaw, dt, true)
 			return
 		_turn_toward_player(gull, head, local_player, home_yaw, dt, dist_sq <= alert * alert)
+		if dist_sq > alert * alert:
+			_idle(gull, state, head, dt)
+		else:
+			_head_home(gull, head)
 		return
 	if mode == MODE_WAIT:
 		_turn_toward_player(gull, head, local_player, home_yaw, dt, true)
+		_head_home(gull, head)
 		var remaining: float = float(state.get("wait", 0.0)) - dt
 		if remaining > 0.0:
 			state["wait"] = remaining
@@ -226,6 +228,7 @@ static func _step_gull(gull: Node3D, state: Dictionary, holder_xf: Transform3D, 
 		if away.length_squared() < 0.000001:
 			away = Vector3(cos(home_yaw), 0.0, -sin(home_yaw))
 		away = away.normalized()
+		_head_home(gull, head)
 		state["target"] = home_pos + away * SOAR_AWAY_M + Vector3.UP * SOAR_UP_M
 		state["fly_yaw"] = atan2(-away.z, away.x)
 		state["mode"] = MODE_FLY
@@ -269,11 +272,8 @@ static func _step_gull(gull: Node3D, state: Dictionary, holder_xf: Transform3D, 
 		gull.position = home_pos
 		gull.rotation.y = home_yaw
 		if head != null and is_instance_valid(head):
-			head.rotation.y = 0.0
-			var beak := gull.get_node_or_null("Beak") as Node3D
-			if beak != null:
-				beak.position = head.position + Vector3(0.08, -0.005, 0.0)
-				beak.rotation.y = 0.0
+			head.rotation = Vector3.ZERO
+			_place_beak(gull, head)
 		_flap(state, 0.0)
 		state["mode"] = MODE_SIT
 		state["wait"] = 0.0
@@ -308,16 +308,62 @@ static func _turn_toward_yaw(gull: Node3D, head: Node3D, target_yaw: float, dt: 
 		var remain: float = angle_difference(next_yaw, target_yaw)
 		var head_target: float = clampf(remain * 0.7, -HEAD_TURN_LIMIT, HEAD_TURN_LIMIT)
 		head.rotation.y = lerp_angle(head.rotation.y, head_target, factor)
-		var beak := gull.get_node_or_null("Beak") as Node3D
-		if beak != null:
-			beak.position = head.position + Vector3(0.08, -0.005, 0.0).rotated(Vector3.UP, head.rotation.y)
-			beak.rotation.y = head.rotation.y
+		_place_beak(gull, head)
+
+
+static func _place_beak(gull: Node3D, head: Node3D) -> void:
+	var beak := gull.get_node_or_null("Beak") as Node3D
+	if beak != null:
+		beak.position = head.position + head.basis * BEAK_FROM_HEAD
+		beak.basis = head.basis * Basis(Vector3.BACK, -PI * 0.5)
+
+
+static func _head_home(gull: Node3D, head: Node3D) -> void:
+	if head == null or (head.position.is_equal_approx(HEAD_AT) and head.rotation.z == 0.0):
+		return
+	head.position = HEAD_AT
+	head.rotation.z = 0.0
+	_place_beak(gull, head)
+
+
+## 말뚝에 앉아 쉴 때: 가끔 둘레를 보고, 가끔 고개를 뒤로 돌려 어깨 깃을 부리로 고른다
+static func _idle(gull: Node3D, state: Dictionary, head: Node3D, dt: float) -> void:
+	if head == null:
+		return
+	var left: float = float(state.get("idle_left", 1.0 + 2.3 * float(gull.get_index()))) - dt
+	var act: String = state.get("idle_act", "look")
+	var turn: float = float(state.get("idle_turn", 0.0))
+	if left <= 0.0:
+		var count: int = int(state.get("idle_count", gull.get_index())) + 1
+		state["idle_count"] = count
+		act = "preen" if count % 3 == 0 else "look"
+		var side: float = -1.0 if count % 2 == 0 else 1.0
+		turn = 2.4 * side if act == "preen" else side * (0.3 + 0.25 * float(count % 4))
+		left = 3.2 if act == "preen" else 2.5 + float(count % 5)
+	state["idle_left"] = left
+	state["idle_act"] = act
+	state["idle_turn"] = turn
+	var deep: float = move_toward(float(state.get("idle_deep", 0.0)), 1.0 if act == "preen" and left > 0.5 else 0.0, 2.2 * dt)
+	state["idle_deep"] = deep
+	var yaw: float = move_toward(float(state.get("idle_yaw", 0.0)), turn, 3.5 * dt)
+	state["idle_yaw"] = yaw
+	var nibble: float = sin(left * 17.0) * 0.16 * deep
+	head.rotation = Vector3(0.0, yaw, -0.75 * deep + nibble)
+	# the head comes down and back over the shoulder while the bill works through the feathers
+	head.position = HEAD_AT.lerp(Vector3(0.085, 0.245, signf(turn) * -0.045), deep)
+	_place_beak(gull, head)
+
 
 static func _flap(state: Dictionary, phase: float) -> void:
-	var wing_l: Node3D = state.get("wing_l", null) as Node3D
-	var wing_r: Node3D = state.get("wing_r", null) as Node3D
 	var angle: float = sin(phase * FLAP_RATE) * FLAP_ANGLE if phase != 0.0 else 0.0
-	if wing_l != null and is_instance_valid(wing_l):
-		wing_l.rotation.x = angle
-	if wing_r != null and is_instance_valid(wing_r):
-		wing_r.rotation.x = -angle
+	for row: Array in [["wing_l", -1.0], ["wing_r", 1.0]]:
+		var wing: MeshInstance3D = state.get(row[0], null) as MeshInstance3D
+		if wing == null or not is_instance_valid(wing):
+			continue
+		var side: float = row[1]
+		wing.rotation.x = -angle * side
+		var kind: String = "open" if phase != 0.0 else "fold"
+		wing.mesh = GullMesh.mesh(kind, side)
+		var tip := wing.get_node_or_null("Tip") as MeshInstance3D
+		if tip != null:
+			tip.mesh = GullMesh.mesh(kind + "_tip", side)

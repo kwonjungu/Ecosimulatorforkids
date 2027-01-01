@@ -52,10 +52,17 @@ static func tick(store: Dictionary, before: Dictionary, after: Dictionary, dt: f
 	var trace_start: Vector2 = start_pos
 	var approach: float = 0.0
 	var day_obj: RefCounted = null
+	var had_s: float = dt  # 이번 게임 분에 실제로 움직인 시간(초). 게임에서는 1.5초쯤
 	if agents_state.has(agent_id) and agents_state[agent_id] is Dictionary and (agents_state[agent_id] as Dictionary).has("minute"):
 		var state: Dictionary = agents_state[agent_id]
 		var stored_minute: int = int(state.get("minute", minute))
 		if minute == stored_minute:
+			# 같은 분 안에 알아채도 먹던 상태로 남지 않는다
+			var mode: String = str(after.get("mind", ""))
+			var current: Variant = state.get("day", null)
+			if current is RefCounted and (mode == "flee" or mode == "look"):
+				current.set("_state", "flee" if mode == "flee" else "alert")
+				current.set("_last_threat", minute)
 			state["elapsed"] = float(state.get("elapsed", 0.0)) + dt
 			_bend(store, state, after, end_3d, cell_id, minute, agent_id)
 			return {"ok": false}
@@ -67,7 +74,8 @@ static func tick(store: Dictionary, before: Dictionary, after: Dictionary, dt: f
 		trace_start = stored_pos if stored_pos is Vector2 else start_pos
 		state["leg"] = end_3d
 		state.erase("leg_dir")
-		approach = (float(state.get("distance", start_distance)) - current_distance) / (float(state.get("elapsed", 0.0)) + dt)
+		had_s = float(state.get("elapsed", 0.0)) + dt
+		approach = (float(state.get("distance", start_distance)) - current_distance) / had_s
 		var stored_day: Variant = state.get("day", null)
 		day_obj = stored_day if stored_day is RefCounted else SquirrelDay.new()
 		state["minute"] = minute
@@ -87,6 +95,16 @@ static func tick(store: Dictionary, before: Dictionary, after: Dictionary, dt: f
 		berries = float(biomass[cell_id]) if cell_id >= 0 and cell_id < biomass.size() else 0.0
 	# 이동 계산이 알아챔을 맡으면(mind) 일과표는 거리로 따로 판단하지 않는다
 	var mind: String = str(after.get("mind", ""))
+	var gap: float = 0.0  # 덤불을 고르는 쪽이 없으면(이동 없이 일과만 도는 곳) 예전대로
+	if store.has("bush"):
+		var bush: Dictionary = (store["bush"] as Dictionary).get(agent_id, {})
+		if bush.has("since"):  # 먹이 목록이 아직 없으면 고를 수 없다: 예전대로
+			gap = end_pos.distance_to(bush["at"]) if bush.has("at") else INF
+			# 고른 덤불이 아니어도 지금 선 칸의 덤불 곁이면 거기서 먹는다
+			if gap > 1.6 and (store.get("bush_dry", {}) as Dictionary).get(cell_id, false):
+				gap = end_pos.distance_to(Grid.cell_center(Grid.id_to_cell(cell_id)))
+	if had_s < 0.75:  # 시계만 뛰어 걸어갈 시간이 없었다(건너뛴 시간): 선 자리에서 먹는 예전대로
+		gap = 0.0
 	var result: Dictionary
 	if mind == "flee" or mind == "look":
 		var seen: String = "flee" if mind == "flee" else "alert"
@@ -95,9 +113,13 @@ static func tick(store: Dictionary, before: Dictionary, after: Dictionary, dt: f
 			day_obj.set("_last_flee", minute)
 		result = {"state": seen, "kind": "move" if mind == "flee" else "", "species_id": "A06", "plant_id": "P03", "loss": 0.0}
 	elif after.has("mind"):
-		result = day_obj.step(minute, INF, 0.0, berries)
+		result = day_obj.step(minute, INF, 0.0, berries, gap)
 	else:
-		result = day_obj.step(minute, current_distance, approach, berries)
+		result = day_obj.step(minute, current_distance, approach, berries, gap)
+	if bool(after.get("wet", false)) and result["state"] == "eat":  # 물속에서는 따지도, 이어 먹지도 않는다
+		day_obj.set("_state", "travel")
+		day_obj.set("_state_since", minute)
+		result = day_obj._result("travel", "move", 0.0)
 	var kind: String = str(result.get("kind", ""))
 	var walked: bool = end_pos.distance_to(trace_start) > 0.5 if after.has("mind") else kind == "move" and end_pos != trace_start
 	if walked and not bool(after.get("wet", false)):  # 물속 발자국은 남기지 않는다

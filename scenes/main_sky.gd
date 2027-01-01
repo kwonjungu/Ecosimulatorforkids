@@ -76,6 +76,11 @@ func _update_sky(host: Variant) -> void:
 		minute_fraction = float(host._sim.get_minute_fraction())
 		minute += minute_fraction
 	var weather: Dictionary = host._sim.get_weather()
+	# 설정 창을 연 동안에도 게임 날씨는 흐른다. 보이는 하늘·안개·색감은 연 때의 날씨로 둔다
+	if bool(host.get_meta("settings_open", false)) and host.has_meta("sky_weather"):
+		weather = host.get_meta("sky_weather")
+	else:
+		host.set_meta("sky_weather", weather.duplicate())
 	var total: int = int(host._sim.get_total_minutes())
 	var blend: Dictionary = SkyLib.compute_blend(float(total) + minute_fraction, weather)
 	var moon_blend_dir: Vector3 = blend.get("moon_direction", Vector3.ZERO) as Vector3
@@ -85,13 +90,25 @@ func _update_sky(host: Variant) -> void:
 		var prev_total: int = int(host.get_meta("sky_overcast_total"))
 		var prev_shown: float = float(host.get_meta("sky_overcast"))
 		var prev_time: float = float(host.get_meta("sky_overcast_time"))
-		if absi(total - prev_total) <= 2 and host._time_sec > prev_time:
+		# 설정 창을 열면 흐른 시간이 멈춘다. 그때는 보이던 값을 그대로 둔다
+		var paused: bool = host.has_meta("sky_overcast_goal") and float(host.get_meta("sky_overcast_goal")) == goal
+		if absi(total - prev_total) <= 2 and (host._time_sec > prev_time or (host._time_sec == prev_time and paused)):
 			var step_s: float = host._time_sec - prev_time
 			shown = lerpf(prev_shown, goal, 1.0 - exp(-step_s / 20.0))
 	host.set_meta("sky_overcast", shown)
 	host.set_meta("sky_overcast_total", total)
 	host.set_meta("sky_overcast_time", host._time_sec)
+	host.set_meta("sky_overcast_goal", goal)
 	blend["overcast_blend"] = shown
+	# 수면 색은 weights를 읽는다. 새 날씨 몫 그대로면 물만 첫 프레임에 뚝 바뀌므로 보이는 흐림으로 다시 나눈다
+	var weights: Dictionary = {"DAWN": 0.0, "DAY": 0.0, "DUSK": 0.0, "NIGHT": 0.0, "OVERCAST": shown}
+	var day_part: float = clampf(float(blend.get("blend", 0.0)), 0.0, 1.0)
+	weights[str(blend.get("preset_a", "DAY"))] += (1.0 - day_part) * (1.0 - shown)
+	weights[str(blend.get("preset_b", "DAY"))] += day_part * (1.0 - shown)
+	blend["weights"] = weights
+	# 해 둘레 빛도 보이는 흐림을 따른다. compute_blend의 값은 새 날씨의 것이라 그대로 두면 뚝 바뀐다
+	var sun_up: float = maxf(0.0, float(blend.get("sun_elevation", 0.0)))
+	blend["sun_intensity"] = (pow(sun_up, 1.2) * 3.0 + sun_up * 0.4) * (1.0 - 0.9 * shown)
 	# 달 방향은 compute_blend가 이미 하루 각도까지 셈했다. 밝기만 화면에 보이는(보간된) 흐림으로 다시 잰다
 	var moon_fraction_now: float = clampf(float(blend.get("moon_fraction", 0.0)), 0.0, 1.0)
 	var moon_strength: float = maxf(0.0, moon_blend_dir.y) * moon_fraction_now * (1.0 - 0.9 * shown)
@@ -104,6 +121,7 @@ func _update_sky(host: Variant) -> void:
 	SkyLib.apply_to_material(host._sky_mat, blend, host._textures, host._time_sec, Vector2(1.0, 0.25), wind_strength)
 	var dir: Vector3 = blend.get("sun_direction", Vector3.UP)
 	var elevation: float = clampf(float(blend.get("sun_elevation", 0.0)), -1.0, 1.0)
+	dim_leaves(host, elevation)
 	var up: Vector3 = Vector3.FORWARD if absf(dir.y) > 0.95 else Vector3.UP
 	var overcast: float = clampf(float(blend.get("overcast_blend", 0.0)), 0.0, 1.0)
 	var sun_factor: float = smoothstep(0.0, 0.35, elevation)
@@ -127,8 +145,14 @@ func _update_sky(host: Variant) -> void:
 		host._env.ambient_light_color = night_color.lerp(day_color, day_blend)
 		# 해가 지평선에 걸린 어스름은 하늘빛이 아직 밝다. 해가 꺼지는 때에 땅이 한밤보다 어두워지지 않게 둘레 빛을 얹는다
 		var twilight: float = 1.0 - smoothstep(0.0, 0.30, absf(elevation))
-		TerrainMesh.set_dusk(twilight)
-		host._env.ambient_light_energy = (lerpf(1.80, 0.90, day_blend) + 0.60 * twilight) * lerpf(1.0, 0.85, overcast)
+		TerrainMesh.set_dusk(twilight * (1.0 - overcast))
+		# 구름에 가린 만큼 둘레빛도 줄인다. 해가 진 밤에는 더 많이 줄인다(걸을 만큼은 남긴다). 해가 떠 있으면 예전 값이다
+		var night: float = 1.0 - smoothstep(-0.20, 0.0, elevation)
+		host._env.ambient_light_energy = (lerpf(1.80, 0.90, day_blend) + 0.60 * twilight) * lerpf(1.0, lerpf(0.85, 0.30, night), overcast) + 1.0 * twilight * overcast  # 흐린 어스름에 준 노을빛은 땅만이 아니라 둘레빛으로 채운다
+		var eye: Camera3D = host.get_viewport().get_camera_3d() if host.is_inside_tree() else null
+		var sun_at: Vector3 = blend.get("sun_direction", Vector3.UP)
+		var ahead := Vector2.ZERO if eye == null else Vector2(-eye.global_transform.basis.z.x, -eye.global_transform.basis.z.z).normalized()
+		HorizonView.fog_toward = 1.0 if ahead == Vector2.ZERO else smoothstep(-0.2, 0.8, ahead.dot(Vector2(sun_at.x, sun_at.z).normalized()))
 		var fog: Dictionary = HorizonView.compute_horizon_fog(minute, weather, blend)
 		host._env.fog_enabled = true
 		host._env.fog_mode = Environment.FOG_MODE_DEPTH
@@ -141,8 +165,7 @@ func _update_sky(host: Variant) -> void:
 		var horizon_b: Color = SkyLib.horizon_color(str(blend.get("preset_b", "DAY")))
 		var sky_horizon: Color = horizon_a.lerp(horizon_b, clampf(float(blend.get("blend", 0.0)), 0.0, 1.0))
 		# 흐림 회색도 해가 지면 어두워진다. 하늘 셰이더의 night_dim과 같은 때에 바뀌고, 해가 떠 있으면 예전 색 그대로다
-		var fog_gray: Color = Color(0.10, 0.13, 0.20).lerp(Color(0.55, 0.57, 0.61), smoothstep(-0.30, 0.0, elevation))
-		host._env.fog_light_color = sky_horizon.lerp(fog_gray, overcast * 0.85)
+		host._env.fog_light_color = HorizonView.dusk_fog(sky_horizon, elevation, 0.0).lerp(HorizonView.overcast_gray(elevation), HorizonView.overcast_weight(overcast, elevation))
 		host._env.fog_light_energy = 1.0
 		host._env.fog_aerial_perspective = float(fog.get("aerial_perspective", 0.65))
 		host._env.fog_sky_affect = float(fog.get("sky_affect", 0.14))
@@ -163,11 +186,11 @@ func _update_sky(host: Variant) -> void:
 			horizon_v = horizon_new
 			host.set_meta("horizon_view", horizon_new)
 	var cam_pos: Vector3 = Vector3(0.0, 2.0, 0.0)
-	var cam: Camera3D = host.get_viewport().get_camera_3d()
+	var cam: Camera3D = host.get_viewport().get_camera_3d() if host.is_inside_tree() else null
 	if cam != null and cam.is_inside_tree():
 		cam_pos = cam.global_position
 	elif host._player != null:
-		cam_pos = host._player.global_position + Vector3(0.0, 1.5, 0.0)
+		cam_pos = (host._player.global_position if host._player.is_inside_tree() else host._player.position) + Vector3(0.0, 1.5, 0.0)
 	if horizon_v != null:
 		(horizon_v as RefCounted).call("update", cam_pos, minute, weather, blend, host._time_sec)
 
@@ -183,3 +206,44 @@ func _update_shade_exposure(host: Variant, delta: float) -> float:
 	var base_exp: float = float(host.get_meta("base_exposure", 1.075))
 	host._env.tonemap_exposure = base_exp + next_boost
 	return next_boost
+
+## 잎은 둘레빛만으로 땅보다 훨씬 밝은 초록으로 떠 보였다. 해가 진 뒤에만 잎 재질의 밝기(gain)를 줄인다. 낮은 그대로다
+static func leaf_light(elevation: float) -> float:
+	return lerpf(0.45, 1.0, smoothstep(-0.14, 0.03, elevation))
+
+static func dim_leaves(host: Variant, elevation: float) -> void:
+	if not (host is Object) or not (host as Object).has_meta("view_assets"):
+		return
+	var assets: Variant = (host as Object).get_meta("view_assets")
+	if not assets is Dictionary:
+		return
+	var light: float = leaf_light(elevation)
+	# 잎 재질 목록은 놀이(host)에 둔다. static 에 두면 지난 놀이의 자원이 남는다
+	var kept: Array = (host as Object).get_meta("leaf_cache", [])
+	if kept.is_empty() or not is_same(kept[0], assets):
+		var seen := {}
+		_find_leaves(assets, seen)
+		kept = [assets, seen.keys().map(func(mat: ShaderMaterial) -> Array:
+			if not mat.has_meta("day_gain"):  # get_meta 의 기본값이 null 이면 오류가 찍힌다
+				var gain: Variant = mat.get_shader_parameter("gain")
+				mat.set_meta("day_gain", 1.0 if gain == null else gain)
+			return [weakref(mat), float(mat.get_meta("day_gain"))])]
+		(host as Object).set_meta("leaf_cache", kept)
+	for row: Array in kept[1]:
+		var mat := (row[0] as WeakRef).get_ref() as ShaderMaterial
+		if mat != null:
+			mat.set_shader_parameter("gain", float(row[1]) * light)
+
+static func _find_leaves(value: Variant, seen: Dictionary) -> void:
+	if value is Mesh:
+		for i: int in (value as Mesh).get_surface_count():
+			var mat := (value as Mesh).surface_get_material(i) as ShaderMaterial
+			if mat != null and mat.shader != null and (mat.shader.resource_path.ends_with("foliage.gdshader") or mat.shader.resource_path.ends_with("solid.gdshader")):
+				seen[mat] = true
+	elif value is Dictionary:
+		for v: Variant in (value as Dictionary).values():
+			_find_leaves(v, seen)
+	elif value is Array:
+		for v: Variant in value:
+			_find_leaves(v, seen)
+

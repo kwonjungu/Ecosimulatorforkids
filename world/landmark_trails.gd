@@ -56,6 +56,9 @@ func _valid_variants(assets: Dictionary, kind: String) -> Array:
 			out.append(i)
 	return out
 
+func _meander(world: RefCounted, pts: PackedVector2Array, cabin_rect: Rect2, pin: Vector2 = Vector2.INF) -> PackedVector2Array:
+	return preload("res://world/trail_bend.gd").meander(world, pts, cabin_rect, pin)
+
 func build(parent: Node3D, world: RefCounted, assets: Dictionary = {}, textures: Dictionary = {}, ribbon: RefCounted = null, seed_value: int = 7) -> Dictionary:
 	if parent == null or not is_instance_valid(parent):
 		return {"ok": false}
@@ -110,7 +113,7 @@ func build(parent: Node3D, world: RefCounted, assets: Dictionary = {}, textures:
 	for key in TRAIL_KEYS:
 		if valid_keys.has(key):
 			var path_v: Variant = hm.call("_make_path", world, settlement, marks[key], safe, n, cabin_xz, cabin_rect, bfs)
-			paths[key] = (path_v as PackedVector2Array) if path_v is PackedVector2Array else PackedVector2Array()
+			paths[key] = _meander(world, path_v as PackedVector2Array, cabin_rect, cabin_xz + Vector2(8.0, -7.5)) if path_v is PackedVector2Array else PackedVector2Array()
 		else:
 			paths[key] = PackedVector2Array()
 	var variants: Array = _valid_variants(assets, "clover_patch")
@@ -123,7 +126,7 @@ func build(parent: Node3D, world: RefCounted, assets: Dictionary = {}, textures:
 			var pts: PackedVector2Array = paths[key] as PackedVector2Array
 			for i in range(pts.size()):
 				var yaw: float = (pts[i + 1] - pts[i]).angle() if i + 1 < pts.size() else 0.0
-				var lateral: Vector2 = Vector2(-sin(yaw), cos(yaw)) * rng.randf_range(-0.35, 0.35)
+				var lateral: Vector2 = Vector2(-sin(yaw), cos(yaw)) * (rng.randf_range(0.4, 0.75) * (1.0 if rng.randf() < 0.5 else -1.0))  # 풀은 가운데가 아니라 가장자리에
 				var xz: Vector2 = pts[i] + lateral
 				if cabin_rect.has_point(xz) or preload("res://world/footprints.gd").inside(rooms, xz, 0.3) or not _ground_ok(world, xz):
 					continue

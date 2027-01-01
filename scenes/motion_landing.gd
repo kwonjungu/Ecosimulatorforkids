@@ -70,7 +70,16 @@ func tick(host: Variant, delta: float) -> Dictionary:
 	var depth_out: float = 0.0
 	var landed: bool = false
 
-	if elapsed >= 0.0:
+	if p.get("swimming") == true:  # 헤엄 높이는 player_rig 것. 남은 눌림과 먼지를 버리고 덮지 않는다
+		if elapsed >= 0.0:
+			var dust: int = _meta_int(h, "landing_dust_handle", -1)
+			if dust >= 1 and particles != null and (particles as Object).has_method("release"):
+				(particles as Object).call("release", dust)
+			h.set_meta("landing_dust_handle", -1)
+			h.set_meta("landing_elapsed", -1.0)
+			h.set_meta("landing_depth", 0.0)
+		cur_vy = 0.0
+	elif elapsed >= 0.0:
 		elapsed += delta
 		if elapsed >= 0.3:
 			rig3.position.y = baseline

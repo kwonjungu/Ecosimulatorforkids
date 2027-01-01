@@ -12,6 +12,8 @@ const ChimneySmoke := preload("res://render/chimney_smoke.gd")
 const ShoreGulls := preload("res://render/shore_gulls.gd")
 
 static func update(host: Node3D, player_pos: Vector3, delta: float) -> void:
+	preload("res://scenes/main_map.gd").update(host, player_pos)
+	preload("res://scenes/main_autosave.gd").update(host, delta)
 	var player_speed: float = 0.0
 	var player_value: Variant = host.get("_player")
 	if player_value is Object:
@@ -36,10 +38,13 @@ static func update(host: Node3D, player_pos: Vector3, delta: float) -> void:
 	# 바닷가가 아니면 게 자리를 매 프레임 40번 찾게 되므로, 게가 없을 때는 30프레임에 한 번만 본다
 	var crabs: Node = host.get_node_or_null("ShoreCrabs")
 	if crabs == null or crabs.get_child_count() > 0 or Engine.get_process_frames() % 30 == 0:
-		ShoreCrabs.update(host, world, Vector2(player_pos.x, player_pos.z), delta)
+		var sim: Variant = host.get("_sim")
+		var minute: int = 720 if sim == null else int(sim.get_total_minutes())
+		var weather: Dictionary = {} if sim == null else sim.get_weather()
+		ShoreCrabs.update(host, world, Vector2(player_pos.x, player_pos.z), delta, minute, weather)
 	if not host.has_meta("island_silhouette"):
 		var made: RefCounted = Silhouette.new()
-		host.set_meta("island_silhouette", made if bool(made.build(host, world).get("ok", false)) else null)
+		host.set_meta("island_silhouette", made if bool(made.build(host, world).get("ok", false)) else false)  # null 은 메타를 지워 매 프레임 다시 짓는다
 	var far: Variant = host.get_meta("island_silhouette") if host.has_meta("island_silhouette") else null
 	if far is RefCounted:
 		var camera: Camera3D = host.get_viewport().get_camera_3d() if host.is_inside_tree() else null

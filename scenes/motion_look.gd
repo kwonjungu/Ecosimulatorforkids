@@ -4,6 +4,9 @@ extends RefCounted
 const IDLE_MAX_SPEED: float = 0.05
 const LOOK_THRESHOLD_SEC: float = 10.0
 const LOOK_FALLBACK_LENGTH: float = 2.0
+const VARIANTS: Array[String] = ["look", "look_listen", "look_far"]
+const AGAIN_SEC: float = 45.0  # 같은 몸짓은 이 안에 다시 하지 않는다
+const WONDER_SEC: float = 1.2  # 갸웃할 때는 look_far 의 앞부분만
 
 
 func tick(host: Variant, delta: float) -> Dictionary:
@@ -19,6 +22,9 @@ func tick(host: Variant, delta: float) -> Dictionary:
 	var rig_obj: Object = _find_visible_rig(body)
 	if rig_obj == null:
 		return {"ok": false}
+	var clock: float = _read_nonneg_float_meta(host_obj, "motion_look_clock") + delta
+	host_obj.set_meta("motion_look_clock", clock)
+	var clip_name: String = str(rig_obj.get_meta("look_clip", "look")) if rig_obj.has_method("get_meta") else "look"
 	var player: AnimationPlayer = _player_of(rig_obj)
 	if player == null or not player.has_animation("look"):
 		return {"ok": false}
@@ -36,7 +42,8 @@ func tick(host: Variant, delta: float) -> Dictionary:
 			target = target_value as Object
 	var velocity: Vector3 = body.velocity
 	var speed: float = Vector2(velocity.x, velocity.z).length()
-	var acting: bool = false
+	var visual: Node = body.get_node_or_null("PlayerVisual")
+	var acting: bool = body.get("swimming") == true or (visual != null and visual.has_meta("sit"))  # 앉음과 헤엄도 동작 중이다
 	if host_obj.has_meta("action_view"):
 		var action_value: Variant = host_obj.get_meta("action_view")
 		if action_value is Dictionary and bool((action_value as Dictionary).get("active", false)):
@@ -55,10 +62,12 @@ func tick(host: Variant, delta: float) -> Dictionary:
 		play_sec += delta
 		_save_state(host_obj, idle_sec, true, play_sec, target)
 		var length: float = LOOK_FALLBACK_LENGTH
-		var look_animation: Animation = player.get_animation("look")
+		var look_animation: Animation = player.get_animation(clip_name) if player.has_animation(clip_name) else null
 		if look_animation != null and is_finite(look_animation.length) and look_animation.length > 0.0:
 			length = look_animation.length
-		var finished: bool = play_sec >= length or (play_sec > 3.0 * delta and (str(player.current_animation) != "look" or not player.is_playing()))
+		if bool(host_obj.get_meta("motion_wondering", false)):
+			length = minf(length, WONDER_SEC)
+		var finished: bool = play_sec >= length or (play_sec > 3.0 * delta and (str(player.current_animation) != clip_name or not player.is_playing()))
 		if finished:
 			rig_obj.set("_current_clip", "")
 			_save_state(host_obj, 0.0, false, 0.0, null)
@@ -68,17 +77,37 @@ func tick(host: Variant, delta: float) -> Dictionary:
 		_save_state(host_obj, 0.0, false, 0.0, null)
 		return {"ok": true, "playing": false, "idle_sec": 0.0}
 	idle_sec += delta
-	if idle_sec < LOOK_THRESHOLD_SEC:
+	var wonder: bool = bool(host_obj.get_meta("motion_wonder", false)) and player.has_animation("look_far")
+	if idle_sec < LOOK_THRESHOLD_SEC and not wonder:
 		_save_state(host_obj, idle_sec, false, play_sec, target)
 		return {"ok": true, "playing": false, "idle_sec": idle_sec}
+	var pick: String = _pick(host_obj, player, clock) if not wonder else "look_far"
+	host_obj.set_meta("motion_wondering", wonder)
+	host_obj.remove_meta("motion_wonder")
+	if pick == "":
+		_save_state(host_obj, 0.0, false, 0.0, null)
+		return {"ok": true, "playing": false, "idle_sec": 0.0}
 	_prepare_look(rig_obj, player)
+	rig_obj.set_meta("look_clip", pick)
 	rig_obj.set_meta("look_wanted", true)  # 리그의 동작 보기에 부탁하고, 뒤로는 player_rig가 이어 튼다
 	if rig_obj.has_method("tick"):
-		rig_obj.call("tick", "look", 0.0, 0.0, 0.0, 0.0)
+		rig_obj.call("tick", pick, 0.0, 0.0, 0.0, 0.0)
 	else:
-		player.play("look", 0.3)  # 동작 보기가 없는 리그(tick 없음)만
+		player.play(pick, 0.3)  # 동작 보기가 없는 리그(tick 없음)만
 	_save_state(host_obj, 0.0, true, 0.0, rig_obj)
 	return {"ok": true, "playing": true, "idle_sec": 0.0}
+
+
+## 45초 안에 하지 않은 몸짓을 차례로
+func _pick(host_obj: Object, player: AnimationPlayer, clock: float) -> String:
+	var used: Dictionary = host_obj.get_meta("motion_look_used", {})
+	var have: Array = VARIANTS.filter(func(name: String) -> bool: return player.has_animation(name))
+	for name: String in have:
+		if have.size() == 1 or clock - float(used.get(name, -AGAIN_SEC)) >= AGAIN_SEC:  # 하나뿐이면 예전처럼
+			used[name] = clock
+			host_obj.set_meta("motion_look_used", used)
+			return name
+	return ""
 
 
 func _find_visible_rig(body: CharacterBody3D) -> Object:

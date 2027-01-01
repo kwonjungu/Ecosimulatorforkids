@@ -6,7 +6,7 @@ const BITS_PER_SAMPLE := 16
 const MAX_AMPLITUDE := 0.9
 const MAX_DC := 0.01
 const NOISE_SIZE := 8192
-const FOOTSTEP_SURFACES: Array[String] = ["grass", "sand", "dirt", "plank", "water"]
+const FOOTSTEP_SURFACES: Array[String] = ["grass", "sand", "dirt", "plank", "water", "mud", "rock", "gravel", "floor"]
 const CALL_SPECIES: Array[String] = ["A02", "A05", "A06", "A07", "A08", "A09", "A10"]
 
 static var _SIN: PackedFloat32Array = PackedFloat32Array()
@@ -157,6 +157,40 @@ static func make_rain(seed_value: int = 0, intensity: float = 0.4, duration_sec:
 		samples[i] = ((1.0 - bright) * lp + bright * white) * amp
 	return _loop_wav(samples)
 
+## 모닥불: 낮은 숨소리 위에 드문드문 터지는 타닥
+static func make_fire(seed_value: int = 0, duration_sec: float = 4.0) -> AudioStreamWAV:
+	var n: int = int(round(_clamp_f(duration_sec, 1.0, 8.0) * float(SAMPLE_RATE)))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(n)
+	var state: int = _lcg(abs(seed_value) * 7919 + 97)
+	var lp: float = 0.0
+	var pop: float = 0.0
+	for i: int in range(n):
+		state = _lcg(state)
+		var white: float = _noise(state)
+		lp += 0.02 * (white - lp)
+		if state % 1700 == 0:
+			pop = 0.25 + 0.55 * float((state >> 5) % 100) / 100.0
+		pop *= 0.985
+		samples[i] = clampf(lp * 0.9 + white * pop * pop, -0.8, 0.8)
+	return _loop_wav(samples)
+
+## 지붕이나 천 안에서 듣는 비: 높은 소리가 깎인 둔한 두드림
+static func make_rain_inside(seed_value: int = 0, duration_sec: float = 2.5) -> AudioStreamWAV:
+	var n: int = int(round(_clamp_f(duration_sec, 0.5, 6.0) * float(SAMPLE_RATE)))
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(n)
+	var state: int = _lcg(abs(seed_value) * 7919 + 41)
+	var lp: float = 0.0
+	var lp2: float = 0.0
+	for i: int in range(n):
+		state = _lcg(state)
+		lp += 0.1 * (_noise(state) - lp)
+		lp2 += 0.2 * (lp - lp2)
+		var drop: float = fposmod(float(i) / float(SAMPLE_RATE), 0.17)
+		samples[i] = clampf(lp2 * 1.6 + exp(-drop * 60.0) * _sine(TAU * 240.0 * drop) * 0.12, -0.8, 0.8)
+	return _loop_wav(samples)
+
 static func make_stream(seed_value: int = 0, duration_sec: float = 2.5) -> AudioStreamWAV:
 	var dur: float = _clamp_f(duration_sec, 0.5, 6.0)
 	var n: int = int(round(dur * float(SAMPLE_RATE)))
@@ -203,6 +237,22 @@ static func make_footstep(surface: String, seed_value: int = 0) -> AudioStreamWA
 			dur = 0.18
 			amp = 0.5
 			thump = 0.0
+		"mud":  # 낮고 질척한 소리
+			dur = 0.2
+			amp = 0.45
+			thump = 65.0
+		"rock":  # 짧고 딱딱한 소리
+			dur = 0.06
+			amp = 0.4
+			thump = 310.0
+		"gravel":  # 자잘한 돌이 서로 비벼 여러 번 잘게 부딪는다
+			dur = 0.16
+			amp = 0.5
+			thump = 0.0
+		"floor":  # 집 마루: 널 다리보다 낮고 길게 울린다
+			dur = 0.14
+			amp = 0.4
+			thump = 62.0
 	var n: int = int(round(dur * float(SAMPLE_RATE)))
 	var samples: PackedFloat32Array = PackedFloat32Array()
 	samples.resize(n)
@@ -216,6 +266,13 @@ static func make_footstep(surface: String, seed_value: int = 0) -> AudioStreamWA
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var decay: float = exp(-t * 18.0)
 		var v: float = (white * 0.7 + lp * 2.0) * decay if bright else lp * 3.0 * decay
+		if surf == "mud":  # 눌렸다가 늦게 떨어지는 두 번의 철벅
+			v = lp * 3.2 * (exp(-t * 14.0) + 0.7 * exp(-pow((t - 0.11) * 40.0, 2.0)))
+		elif surf == "rock":
+			v = (white - lp) * 0.7 * exp(-t * 110.0)
+		elif surf == "gravel":
+			var grain: float = fposmod(t * (1.0 + 0.04 * sin(t * 190.0)), 0.019)
+			v = (white - lp) * exp(-grain * 420.0) * exp(-t * 16.0) * 1.3
 		if thump > 0.0:
 			v += _sine(TAU * thump * t) * exp(-t * 25.0) * 0.35
 		samples[i] = v * amp * _seed_scale(seed_value)
@@ -322,7 +379,7 @@ static func make_call(species_id: String, seed_value: int = 0) -> AudioStreamWAV
 static func make_action_sound(sound_id: String, seed_value: int = 0) -> AudioStreamWAV:
 	var id: String = sound_id
 	match id:
-		"cloth", "grass_pull", "fruit_pop", "swish", "axe_hit", "dirt_dig", "craft_tap", "drink_gulp":
+		"cloth", "grass_pull", "fruit_pop", "swish", "axe_hit", "dirt_dig", "craft_tap", "drink_gulp", "tree_crack", "tree_thud":
 			pass
 		_:
 			id = "cloth"
@@ -377,6 +434,21 @@ static func make_action_sound(sound_id: String, seed_value: int = 0) -> AudioStr
 			bursts.append(PackedFloat32Array([0.07, 0.14, 150.0, 92.0, 16.0, 0.2, 0.8]))
 			bursts.append(PackedFloat32Array([0.25, 0.14, 145.0, 88.0, 16.0, 0.2, 0.8]))
 			bursts.append(PackedFloat32Array([0.43, 0.14, 140.0, 84.0, 16.0, 0.2, 0.8]))
+	# 쓰러지는 나무. 한 줄 = [때, 길이, 시작 높이, 끝 높이, 잦아듦, 소음 몫, 크기]
+	if id == "tree_crack":  # 뚝 갈라지고 결이 찢어지며 삐걱 기운다
+		dur = 1.7
+		bed_lp = 0.05
+		bed_amp = 0.06
+		bed_swell = 1.3
+		for row: Array in [[0.0, 0.09, 0.0, 0.0, 55.0, 1.0, 1.0], [0.07, 0.07, 0.0, 0.0, 80.0, 1.0, 0.6], [0.19, 0.16, 190.0, 90.0, 28.0, 0.75, 0.85], [0.42, 0.05, 0.0, 0.0, 90.0, 1.0, 0.45], [0.55, 0.6, 150.0, 70.0, 3.5, 0.3, 0.3], [0.83, 0.05, 0.0, 0.0, 85.0, 1.0, 0.4], [1.12, 0.09, 0.0, 0.0, 55.0, 1.0, 0.55], [1.24, 0.4, 115.0, 55.0, 6.0, 0.4, 0.3]]:
+			bursts.append(PackedFloat32Array(row))
+	elif id == "tree_thud":  # 땅에 닿는 둔한 울림, 잎과 가지, 한 번 튕김
+		dur = 1.3
+		bed_lp = 0.03
+		bed_amp = 0.08
+		bed_swell = 0.6
+		for row: Array in [[0.0, 0.75, 66.0, 36.0, 6.0, 0.12, 1.0], [0.0, 0.25, 0.0, 0.0, 16.0, 1.0, 0.5], [0.02, 1.0, 0.0, 0.0, 4.0, 1.0, 0.18], [0.3, 0.3, 58.0, 40.0, 13.0, 0.15, 0.35]]:
+			bursts.append(PackedFloat32Array(row))
 	var n: int = int(round(dur * float(SAMPLE_RATE)))
 	var samples: PackedFloat32Array = PackedFloat32Array()
 	samples.resize(n)

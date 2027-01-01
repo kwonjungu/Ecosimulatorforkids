@@ -89,7 +89,9 @@ static func compute_blend(minute: float, weather: Dictionary = {}) -> Dictionary
 	if not is_finite(moon_phase):
 		moon_phase = 0.0
 	var moon_angle: float = TAU * moon_phase
-	var moon_tangent: Vector3 = Vector3(-sun_dir.y, sun_dir.x, 0.0).normalized()
+	# 해의 길은 타원(x 0.85)을 정규화한 것이라, 원의 접선이 아니라 실제로 가는 쪽을 쓴다
+	var path_dir: Vector3 = Vector3(-0.85 * sun_dir.y, sun_dir.x / 0.85, 0.0)
+	var moon_tangent: Vector3 = (path_dir - sun_dir * path_dir.dot(sun_dir)).normalized()
 	var moon_dir: Vector3 = (-sun_dir * cos(moon_angle) + moon_tangent * sin(moon_angle)).normalized()
 	var moon_fraction: float = clampf((1.0 + cos(moon_angle)) / 2.0, 0.0, 1.0)
 	var moon_intensity: float = 1.6 * maxf(0.0, moon_dir.y) * moon_fraction * (1.0 - 0.9 * overcast_blend)
@@ -131,7 +133,8 @@ static func _make_shared_cloud_noise_tex() -> Texture2D:
 	noise_c.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
 	noise_c.fractal_type = FastNoiseLite.FRACTAL_FBM
 	noise_c.fractal_octaves = 3
-	var img_c: Image = noise_c.get_seamless_image(512, 512, true)
+	# 셋째 인자는 invert다. 뒤집기는 아래 255 - 값 한 번만 해야 셀 가운데가 밝은 뭉친 덩이가 된다
+	var img_c: Image = noise_c.get_seamless_image(512, 512)
 	if img_c.get_format() != Image.FORMAT_L8:
 		img_c.convert(Image.FORMAT_L8)
 	var data_c: PackedByteArray = img_c.get_data()
@@ -141,6 +144,17 @@ static func _make_shared_cloud_noise_tex() -> Texture2D:
 	var img_b: Image = noise_b.get_seamless_image(512, 512)
 	if img_b.get_format() != Image.FORMAT_L8:
 		img_b.convert(Image.FORMAT_L8)
+	# 알파: 넓은 무리 무늬. 큰 구름이 모이는 곳과 빈 하늘을 나눈다
+	var noise_d: FastNoiseLite = FastNoiseLite.new()
+	noise_d.seed = 7719
+	noise_d.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise_d.frequency = 1.0 / 220.0
+	noise_d.fractal_type = FastNoiseLite.FRACTAL_FBM
+	noise_d.fractal_octaves = 2
+	var img_d: Image = noise_d.get_seamless_image(512, 512)
+	if img_d.get_format() != Image.FORMAT_L8:
+		img_d.convert(Image.FORMAT_L8)
+	var data_d: PackedByteArray = img_d.get_data()
 	var data_a: PackedByteArray = img_a.get_data()
 	var data_b: PackedByteArray = img_b.get_data()
 	var bytes: PackedByteArray = PackedByteArray()
@@ -151,7 +165,7 @@ static func _make_shared_cloud_noise_tex() -> Texture2D:
 		bytes[i * 4] = va
 		bytes[i * 4 + 1] = vb
 		bytes[i * 4 + 2] = 255 - int(data_c[i])
-		bytes[i * 4 + 3] = 255
+		bytes[i * 4 + 3] = data_d[i]
 	var img: Image = Image.create_from_data(512, 512, false, Image.FORMAT_RGBA8, bytes)
 	img.generate_mipmaps()
 	var tex: Texture2D = ImageTexture.create_from_image(img)

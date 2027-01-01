@@ -4,12 +4,13 @@ extends Node
 const GameData = preload("res://core/game_data.gd")
 
 const MODULES: Array = [
-	"res://scenes/motion_held.gd", "res://scenes/motion_head.gd", "res://scenes/motion_look.gd",
+	"res://scenes/motion_held.gd", "res://scenes/motion_look.gd",
 	"res://scenes/motion_book.gd", "res://scenes/motion_landing.gd", "res://scenes/motion_weather.gd",
 	"res://scenes/motion_breath.gd", "res://scenes/motion_ripple.gd", "res://scenes/motion_swim.gd",
 	"res://scenes/motion_frog.gd", "res://scenes/motion_notice.gd",
 	"res://scenes/motion_dust.gd", "res://scenes/motion_fish.gd", "res://scenes/motion_camp.gd",
-	"res://scenes/motion_wade.gd",
+	"res://scenes/motion_wade.gd", "res://scenes/motion_rest.gd",
+	"res://scenes/motion_head.gd",  # 늦게 도는 것 가운데 맨 마지막: 시선이 돌린 목을 아무도 덮지 않게
 ]
 
 var _modules: Array = []
@@ -48,6 +49,7 @@ static func ensure(host: Variant) -> Node:
 
 func _load_modules() -> void:
 	_modules.clear()
+	_fits.clear()
 	for path: String in MODULES:
 		var res: Resource = GameData._asset(path)
 		if res == null:
@@ -62,6 +64,12 @@ func _load_modules() -> void:
 		if instance == null:
 			continue
 		_modules.append(instance)
+
+## 불러온 뒤: 모듈이 앞 플레이에서 쥔 것을 비운다
+func reset_state() -> void:
+	for module: Variant in _modules:
+		if module is Object and (module as Object).has_method("reset"):
+			(module as Object).call("reset", get_parent())
 
 func _can_call_tick_with_two(module: Object) -> bool:
 	var methods: Array = module.get_method_list()

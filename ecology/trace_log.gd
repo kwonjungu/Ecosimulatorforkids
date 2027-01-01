@@ -22,6 +22,8 @@ var _wash: PackedInt32Array = PackedInt32Array()
 
 var _actor: PackedInt32Array = PackedInt32Array()
 var _by: Dictionary = {}  # 사냥 자리의 잡은 종("분:칸:잡힌 종"). 모르면 없다
+var _expired_at: int = -1  # _rained 에서 바랜 시각을 마지막으로 뺀 때. 게임 1분에 한 번이면 된다
+var _rained: Dictionary = {}  # 칸 -> 장부에서 밀려난 비를 적은 시각들. 발자국이 남는 동안(12시간) 둔다
 ## events()가 마지막으로 만든 목록. 시각이 흐르거나 흔적이 늘거나 되돌리면 비운다(그 사이에는 몇 번을 물어도 다시 만들지 않는다)
 var _listed: Array = []
 var _listed_ok: bool = false
@@ -73,6 +75,7 @@ func advance(minute: int) -> void:
 ## 다 바랜 줄을 빼고, 그래도 한도를 넘으면 덜 아까운 줄부터 뺀다. 남는 줄의 차례는 그대로다
 
 func _prune() -> void:
+	_expire_rained()
 	while _actor.size() < _kind.size():
 		_actor.append(-1)
 	var gone: PackedInt32Array = PackedInt32Array()
@@ -170,29 +173,50 @@ func events() -> Array:
 	var out: Array = []
 	var recent: Dictionary = {}
 	for i: int in range(_kind.size()):
-		var life: int = _lifetime(_kind[i])
-		var age: int = _now - _minute[i]
-		var d: Vector2 = Vector2(_dx[i], _dz[i])
-		var dir: Vector2 = d / d.length() if d.length() > 0.0 else Vector2.ZERO
-		var wet: bool = false
 		if _kind[i] == "rain":
 			recent[_cell[i]] = _minute[i]
-		elif _kind[i] == "move" and _cell[i] in recent:
-			var rain_age: int = _minute[i] - int(recent[_cell[i]])
-			wet = rain_age >= 0 and rain_age <= 120
-		out.append({
-			"kind": _kind[i], "species_id": _species[i], "cell": _cell[i],
-			"minute": _minute[i], "position": Vector3(_px[i], _py[i], _pz[i]),
-			"delta": d, "direction": dir,
-			"normal": Vector3(_nx[i], _ny[i], _nz[i]),
-			"age": age, "wash": _wash[i], "wet": wet,
-			"freshness": 1.0 - float(age + _wash[i]) / float(life),
-			"actor": _actor[i] if i < _actor.size() else -1})
-		if _kind[i] == "kill":
-			out[out.size() - 1]["by"] = _by.get("%d:%d:%s" % [_minute[i], _cell[i], _species[i]], "")
+		out.append(_row(i, recent))
 	_listed = out
 	_listed_ok = true
 	return out.duplicate()
+
+## events()에서 kind(와 species_id)가 같은 줄만, 같은 차례와 같은 값으로. 자주 묻는 안내문은 이것을 쓴다(512줄을 다 만들지 않는다)
+func events_of(kind: String, species_id: String = "") -> Array:
+	if _listed_ok:
+		return _listed.filter(func(e: Dictionary) -> bool: return e["kind"] == kind and (species_id == "" or e["species_id"] == species_id))
+	_prune()
+	var out: Array = []
+	var recent: Dictionary = {}
+	for i: int in range(_kind.size()):
+		if _kind[i] == "rain":
+			recent[_cell[i]] = _minute[i]
+		if _kind[i] == kind and (species_id == "" or _species[i] == species_id):
+			out.append(_row(i, recent))
+	return out
+
+## i번째 줄. recent는 그 줄까지 지나온 비(칸 -> 시각)
+func _row(i: int, recent: Dictionary) -> Dictionary:
+	var age: int = _now - _minute[i]
+	var d: Vector2 = Vector2(_dx[i], _dz[i])
+	var dir: Vector2 = d / d.length() if d.length() > 0.0 else Vector2.ZERO
+	var wet: bool = false
+	if _kind[i] == "move" and _cell[i] in recent:
+		var rain_age: int = _minute[i] - int(recent[_cell[i]])
+		wet = rain_age >= 0 and rain_age <= 120
+	if not wet and _kind[i] == "move" and _cell[i] in _rained:  # 밀려난 비도 적시는 것은 같다
+		for t: int in _rained[_cell[i]]:
+			wet = wet or (_minute[i] >= t and _minute[i] - t <= 120)
+	var row: Dictionary = {
+		"kind": _kind[i], "species_id": _species[i], "cell": _cell[i],
+		"minute": _minute[i], "position": Vector3(_px[i], _py[i], _pz[i]),
+		"delta": d, "direction": dir,
+		"normal": Vector3(_nx[i], _ny[i], _nz[i]),
+		"age": age, "wash": _wash[i], "wet": wet,
+		"freshness": 1.0 - float(age + _wash[i]) / float(_lifetime(_kind[i])),
+		"actor": _actor[i] if i < _actor.size() else -1}
+	if _kind[i] == "kill":
+		row["by"] = _by.get("%d:%d:%s" % [_minute[i], _cell[i], _species[i]], "")
+	return row
 
 func get_state() -> Dictionary:
 	_prune()
@@ -206,7 +230,29 @@ func get_state() -> Dictionary:
 		var by: String = _by.get("%d:%d:%s" % [_minute[i], _cell[i], _species[i]], "") if _kind[i] == "kill" else ""
 		if by != "":
 			rows[rows.size() - 1]["by"] = by
-	return {"now": _now, "rows": rows}
+	var state: Dictionary = {"now": _now, "rows": rows}
+	var washed: Array = []
+	for cell: int in _rained:
+		for t: int in _rained[cell]:
+			washed.append([cell, t])
+	if not washed.is_empty():
+		state["rained"] = washed
+	return state
+
+## 발자국이 남는 동안(12시간)이 지난 시각을 뺀다. 저장하지 않고 오래 놀아도 쌓이지 않는다
+func _expire_rained() -> void:
+	if _expired_at == _now:
+		return
+	_expired_at = _now
+	for cell: int in _rained.keys():
+		var kept: PackedInt32Array = PackedInt32Array()
+		for t: int in _rained[cell]:
+			if _now >= t and _now - t < _lifetime("rain"):
+				kept.append(t)
+		if kept.is_empty():
+			_rained.erase(cell)
+		else:
+			_rained[cell] = kept
 
 func restore(state: Dictionary) -> bool:
 	if not state.has("now") or not state.has("rows"):
@@ -321,6 +367,13 @@ func restore(state: Dictionary) -> bool:
 	_wash = w
 	_actor = a
 	_by = hunters
+	_rained = {}
+	_expired_at = -1
+	for pair: Variant in (state.get("rained", []) if state.get("rained", []) is Array else []):
+		if pair is Array and pair.size() == 2 and _int_like(pair[0]) and _int_like(pair[1]):
+			var at: int = _to_int(pair[1])
+			if _to_int(pair[0]) >= 0 and at >= 0 and at <= now:  # 앞날의 시각은 그때 가서 비를 적는 것을 막는다
+				_note_rain(_to_int(pair[0]), at)
 	if _kind.size() > MAX_ROWS:
 		_prune()
 	return true
@@ -335,6 +388,9 @@ func _worth(i: int) -> int:
 	return 2 if owned else 0
 
 func _drop(i: int) -> void:
+	if _kind[i] == "rain" and _minute[i] <= _now:  # 장부가 차서 밀려난 비: 씻은 때는 따로 남는다
+		if _now - _minute[i] < _lifetime("rain"):
+			_note_rain(_cell[i], _minute[i])
 	var hunted: bool = _kind[i] == "kill" and not _by.is_empty()
 	var minute: int = _minute[i]
 	var cell: int = _cell[i]
@@ -359,10 +415,20 @@ func _drop(i: int) -> void:
 				return
 		_by.erase("%d:%d:%s" % [minute, cell, species])
 
+func _note_rain(cell: int, minute: int) -> void:
+	var times: PackedInt32Array = _rained.get(cell, PackedInt32Array())
+	if not times.has(minute):
+		times.append(minute)
+		_rained[cell] = times
+
 ## minute에서 볼 때 60분 안에 비를 적은 칸
 
 func rained_cells(minute: int) -> Dictionary:
 	var out: Dictionary = {}
+	for cell: int in _rained:
+		for t: int in _rained[cell]:
+			if minute >= t and minute - t < 60:
+				out[cell] = true
 	for i: int in range(_kind.size()):
 		if _kind[i] == "rain" and minute >= _minute[i] and minute - _minute[i] < 60:
 			out[_cell[i]] = true

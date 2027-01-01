@@ -5,7 +5,8 @@ extends RefCounted
 
 const Footprints := preload("res://world/footprints.gd")
 
-const LAYER: int = 16  # 카메라 팔과 시선 검사(층 1)는 이것을 보지 않는다
+const LAYER: int = 16  # 시선 검사(층 1)는 이것을 보지 않는다
+const VIEW_LAYER: int = 32  # 카메라 팔만 본다. 큰 바위와 굵은 줄기처럼 화면을 가리는 것
 const REACH: float = 7.0
 const POOL: int = 96
 const CELL: float = 16.0  # 막는 것을 찾는 눈금
@@ -13,13 +14,18 @@ const BODY_R: float = 0.35
 const BODY_H: float = 1.75
 const LOW_M: float = 0.37  # 이보다 낮게 솟은 것은 넘어 다닌다
 const BUILT_M: float = 0.9  # 사람이 만든 것은 낮아도 올라서지 못한다
-const TRUNKS: Array[String] = ["tree_conifer", "tree_broad", "wind_pine"]
+const TRUNKS: Array[String] = ["tree_conifer", "tree_broad", "wind_pine", "dead_snag"]
 const HARD: Array[String] = ["log", "fallen_tree", "driftwood_log", "bracket_log", "driftwood_root", "rock", "boulder", "cliff_rock",
-	"sea_rock", "tide_pool_rock", "lichen_rock", "rock_slab", "standing_stone", "stump", "mossy_stump"]
+	"sea_rock", "tide_pool_rock", "lichen_rock", "rock_slab", "standing_stone", "stump", "mossy_stump", "mussel_rock", "sea_stack", "summit_cairn"]
+const BIG_M: float = 2.5  # 이보다 넓고 BIG_TALL_M 보다 높은 바위는 바둑판으로 나눠 잰다(띠 하나로 재면 보이는 모양이 2m까지 삐져나와 카메라가 속에 들었다)
+const BIG_TALL_M: float = 2.0
+const GRID_M: float = 1.4
 const SMALL_UNIT: Array[String] = ["lichen_rock"]  # 보이는 거리 100m 이하라 16m 칸 묶음이다
 const BUILT: Array[String] = ["fence", "woodpile", "firewood_pile", "hearth", "clothesline", "drying_rack"]
 
 static var _shapes: Dictionary = {}  # 메시 -> [[가운데, 반 크기, 둥근가]] (메시 좌표)
+const ROOT_M: float = 0.8  # 메시 좌표. 이 아래의 뿌리 벌어짐은 쓰러지는 나무에서 깎는다
+static var _cuts: Dictionary = {}  # 나무 메시 -> 밑을 깎은 메시(render/tree_fall.gd)
 
 # 막는 것 하나 = [가운데, 방향, 반 크기, 둥근가, 종류(0 자연, 1 사람이 만든 것, 2 시설 뼈대)]
 var _span: Array = []
@@ -32,14 +38,19 @@ var _fixed: Array = []
 var _fixed_key: Array = []
 var _used: Array = []
 var _body: StaticBody3D = null
+var _view: StaticBody3D = null
+var _seen: Array = []
 var _at: Vector2 = Vector2.INF
 var _wait: int = 0
+var _felled_rev: int = 0
 
 func follow(player: CharacterBody3D) -> void:
 	var xz := Vector2(player.position.x, player.position.z)
 	if not _todo.is_empty():
 		var next: Array = _todo.pop_back()
 		shape_of(next[0], next[1])
+		if next[1]:
+			cut_of(next[0])
 	_wait -= 1
 	if _wait > 0 and xz.distance_squared_to(_at) < 4.0:
 		return
@@ -60,14 +71,48 @@ func prepare(host: Node, xz: Vector2) -> void:
 	_queue(host)
 	for row: Array in _todo:
 		shape_of(row[0], row[1])
+		if row[1]:  # 도끼질 순간에 만들면 GPU에서 되읽느라 0.05초 멈춘다
+			cut_of(row[0])
 	_todo.clear()
+	var view: Dictionary = host.get_meta("view_assets", {})
+	for kind: String in TRUNKS:  # 가까운 숲의 메시가 흩뿌림 것과 다른 객체일 때
+		for variant: Dictionary in (view.get("grove", {}) as Dictionary).get(kind, []):
+			cut_of(variant["lods"][0])
 	if host.has_node("SettlementRoot"):
 		gather(host, xz)
+
+## 잘린 나무의 밑: 벌어진 뿌리를 줄기 굵기 안으로 모은다(안 그러면 뿌리가 함께 떠서 돈다). 모양마다 한 번만 만든다
+static func cut_of(mesh: Mesh) -> Mesh:
+	if not (mesh is ArrayMesh):
+		return mesh
+	if _cuts.has(mesh):
+		return _cuts[mesh]
+	var parts: Array = shape_of(mesh, true)
+	var radius: float = float((parts[0][1] as Vector3).x) * 1.1 if not parts.is_empty() else 0.25
+	var source := mesh as ArrayMesh
+	var out := ArrayMesh.new()
+	for s: int in source.get_surface_count():
+		var arrays: Array = source.surface_get_arrays(s)
+		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		for i: int in points.size():
+			var v: Vector3 = points[i]
+			var wide: float = Vector2(v.x, v.z).length()
+			if v.y < ROOT_M and wide > radius:
+				points[i] = Vector3(v.x * radius / wide, maxf(v.y, 0.0), v.z * radius / wide)
+		arrays[Mesh.ARRAY_VERTEX] = points
+		out.add_surface_from_arrays(source.surface_get_primitive_type(s), arrays, [], {}, source.surface_get_format(s))
+		out.surface_set_material(s, source.surface_get_material(s))
+	_cuts[mesh] = out
+	return out
 
 ## 지금 둘레에서 걸음을 막는 것. 가까운 것부터 POOL개까지
 func gather(host: Node, xz: Vector2) -> Array:
 	if _cache.size() > 600:
 		_cache.clear()
+	if host.has_meta("felled_rev") and int(host.get_meta("felled_rev")) != _felled_rev:  # 벤 나무의 충돌을 버린다
+		_felled_rev = int(host.get_meta("felled_rev"))
+		for gone: int in host.get_meta("felled_stale", []):
+			_cache.erase(gone)
 	var rows: Array = []
 	var world: Object = host.get("_world") as Object
 	var places: Node = host.get_node("SettlementRoot")
@@ -143,7 +188,7 @@ func _from_stage(host: Node, xz: Vector2, rows: Array, world: Object, cabin: Arr
 		var made: Dictionary = {}
 		var assets: Dictionary = grove.get_meta("solid_assets", {})
 		for e: Dictionary in grove.get_meta("solid_entries", []):
-			if e["kind"] in TRUNKS:
+			if e["kind"] in TRUNKS and not _felled(host, (e["xf"] as Transform3D).origin):
 				_instance(made, e["xf"], assets[e["kind"]][int(e["variant"])]["lods"][0], e["kind"])
 		for child: Node in grove.get_children():
 			if child.has_meta("solid_xforms"):
@@ -152,6 +197,17 @@ func _from_stage(host: Node, xz: Vector2, rows: Array, world: Object, cabin: Arr
 					_instance(made, xf, (child as MultiMeshInstance3D).multimesh.mesh, kind)
 		_cache[id] = made
 	_take(_cache[id], xz, rows, world, cabin)
+
+## 숲 무대의 줄기 자리가 벤 자리인가
+static func _felled(host: Node, at: Vector3) -> bool:
+	var spots: Dictionary = host.get_meta("felled_spots", {})
+	var key := Vector2i(floori(at.x / 4.0), floori(at.z / 4.0))
+	for dx: int in range(-1, 2):
+		for dz: int in range(-1, 2):
+			for spot: Vector2 in spots.get(key + Vector2i(dx, dz), []):
+				if spot.distance_to(Vector2(at.x, at.z)) < 0.8:
+					return true
+	return false
 
 func _of_home(home: Node) -> Dictionary:
 	var id: int = home.get_instance_id()
@@ -196,6 +252,8 @@ func _queue(host: Node) -> void:
 			_todo.append([variant["lods"][0], kind in TRUNKS])
 
 static func _instance(out: Dictionary, xf: Transform3D, mesh: Mesh, kind: String) -> void:
+	if xf.basis.y.length_squared() < 0.0001:  # 벤 나무(render/tree_fall.gd)
+		return
 	var size: Vector3 = xf.basis.get_scale().abs()
 	var turn: Basis = xf.basis.orthonormalized()
 	var round: bool = kind in TRUNKS
@@ -254,7 +312,8 @@ static func shape_of(mesh: Mesh, trunk: bool) -> Array:
 		var index: Variant = arrays[Mesh.ARRAY_INDEX]
 		var count: int = (index as PackedInt32Array).size() if index is PackedInt32Array else 0
 		var total: int = (count if count > 0 else verts.size()) / 3
-		for f: int in range(0, total, maxi(1, total / 250)):
+		var big: bool = maxf(mesh.get_aabb().size.x, mesh.get_aabb().size.z) > BIG_M and mesh.get_aabb().end.y > BIG_TALL_M  # 칸마다 점이 빠지지 않게 더 촘촘히
+		for f: int in range(0, total, maxi(1, total / (1500 if big else 250))):
 			var a: Vector3 = verts[index[f * 3]] if count > 0 else verts[f * 3]
 			var b: Vector3 = verts[index[f * 3 + 1]] if count > 0 else verts[f * 3 + 1]
 			var c: Vector3 = verts[index[f * 3 + 2]] if count > 0 else verts[f * 3 + 2]
@@ -286,6 +345,8 @@ static func _boxes(points: PackedVector3Array) -> Array:
 	for p: Vector3 in points:
 		low = low.min(p)
 		high = high.max(p)
+	if maxf(high.x - low.x, high.z - low.z) > BIG_M and high.y > BIG_TALL_M:
+		return _grid(points, low, high)
 	var long: int = 0 if high.x - low.x >= high.z - low.z else 2
 	var cross: int = 2 - long
 	var n: int = clampi(ceili((high[long] - low[long]) / 1.2), 1, 6)
@@ -326,6 +387,27 @@ static func _boxes(points: PackedVector3Array) -> Array:
 		half[long] = maxf(0.05, (a1 - a0) * 0.5)
 		half[cross] = maxf(0.05, (c1 - c0) * 0.5 * 0.92)
 		out.append([center, half, false])
+	return out
+
+## 큰 바위: 위에서 본 칸마다 그 칸의 가장 높은 점까지 세운 상자 하나
+static func _grid(points: PackedVector3Array, low: Vector3, high: Vector3) -> Array:
+	var nx: int = clampi(ceili((high.x - low.x) / GRID_M), 1, 5)
+	var nz: int = clampi(ceili((high.z - low.z) / GRID_M), 1, 5)
+	var cells: Dictionary = {}  # 칸 -> [낮은 구석, 높은 구석]
+	for p: Vector3 in points:
+		var key := Vector2i(clampi(int((p.x - low.x) / (high.x - low.x) * nx), 0, nx - 1), clampi(int((p.z - low.z) / (high.z - low.z) * nz), 0, nz - 1))
+		if not cells.has(key):
+			cells[key] = [p, p]
+		else:
+			cells[key] = [(cells[key][0] as Vector3).min(p), (cells[key][1] as Vector3).max(p)]
+	var out: Array = []
+	for key: Vector2i in cells:
+		var a: Vector3 = cells[key][0]
+		var b: Vector3 = cells[key][1]
+		if b.y <= 0.15:
+			continue
+		var center := Vector3((a.x + b.x) * 0.5, (b.y - 0.4) * 0.5, (a.z + b.z) * 0.5)
+		out.append([center, Vector3(maxf(0.05, (b.x - a.x) * 0.5), (b.y + 0.4) * 0.5, maxf(0.05, (b.z - a.z) * 0.5)), false])
 	return out
 
 ## 자리가 바뀌지 않는 시설의 뼈대
@@ -369,25 +451,44 @@ func _post(base: Transform3D, at: Vector3, radius: float, half_height: float) ->
 
 func _apply(host: Node, found: Array) -> void:
 	if not is_instance_valid(_body) or _body.get_parent() != host:
-		_body = StaticBody3D.new()
-		_body.name = "SolidBody"
-		_body.collision_layer = LAYER
-		_body.collision_mask = 0
-		host.add_child(_body)
+		_body = _make(host, "SolidBody", LAYER)
+		_view = _make(host, "SolidView", VIEW_LAYER)
 		_used.clear()
-	while _body.get_child_count() < found.size():
+		_seen.clear()
+	_fill(_body, _used, found)
+	_fill(_view, _seen, found.filter(hides))
+
+static func _make(host: Node, label: String, layer: int) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.name = label
+	body.collision_layer = layer
+	body.collision_mask = 0
+	host.add_child(body)
+	return body
+
+## 카메라가 속에 들면 화면이 가려지는 크기인가. 가는 줄기, 기둥, 낮은 돌, 모닥불은 그냥 지나친다
+static func hides(solid: Array) -> bool:
+	var half: Vector3 = solid[2]
+	if half.y < 0.55:
+		return false
+	if solid[3]:
+		return solid[4] != 2 and half.x >= 0.18
+	return minf(half.x, half.z) >= 0.32
+
+static func _fill(body: StaticBody3D, used: Array, found: Array) -> void:
+	while body.get_child_count() < found.size():
 		var shape := CollisionShape3D.new()
 		shape.disabled = true
 		shape.set_meta("box", BoxShape3D.new())
 		shape.set_meta("capsule", CapsuleShape3D.new())
-		_body.add_child(shape)
-	_used.resize(_body.get_child_count())
-	for i: int in _used.size():
-		var slot := _body.get_child(i) as CollisionShape3D
+		body.add_child(shape)
+	used.resize(body.get_child_count())
+	for i: int in used.size():
+		var slot := body.get_child(i) as CollisionShape3D
 		var want: Variant = found[i] if i < found.size() else null
-		if typeof(_used[i]) == typeof(want) and _used[i] == want:
+		if typeof(used[i]) == typeof(want) and used[i] == want:
 			continue
-		_used[i] = want
+		used[i] = want
 		if want == null:
 			slot.disabled = true
 			continue

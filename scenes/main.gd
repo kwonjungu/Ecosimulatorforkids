@@ -41,7 +41,7 @@ const PauseMenu := preload("res://ui/pause_menu.gd")
 const MainKeys := preload("res://scenes/main_keys.gd")
 func _ready() -> void:
 	if not has_meta("boot_built"): start_game()  # 있으면 scenes/main_boot.gd가 이미 지었다
-	if _wants_title():
+	if not preload("res://play/save_shape.gd").resume(self) and _wants_title():  # 섬 모양이 다른 저장을 이어 불러오는 중이면 시작 화면 없이
 		_show_title()
 
 func _headless() -> bool:
@@ -60,6 +60,7 @@ func _current_minute() -> int:
 func start_game(seed_value: int = 2026) -> Dictionary:
 	_data = GameData.load_data()
 	_world = WorldBuilder.new()
+	preload("res://play/save_shape.gd").prepare(self)
 	var world: Dictionary = _world.generate_world(seed_value)
 	if not bool(world.get("ok", false)):
 		return {"ok": false}
@@ -399,15 +400,39 @@ func _update_sky() -> void:
 func _refresh_hud() -> void:
 	if _sim == null or _hud == null:
 		return
-	var view: Dictionary = _sim.get_state_view()
+	var lean: bool = _sim.has_method("get_inventory") and _sim.has_method("get_catalog") and _sim.has_method("get_journal")
+	var view: Dictionary = _hud_view() if lean else _sim.get_state_view()
 	_hud.update_clock(_sim.get_total_minutes())
 	_hud.update_weather(view.get("weather", {}))
 	_hud.update_inventory(view.get("inventory_slots", []), _names)
-	_hud.update_recipes(view.get("recipes", []), view.get("craftable_map", {}), view.get("inventory_slots", []))
+	if not lean or view.has("recipes"):
+		_hud.update_recipes(view.get("recipes", []), view.get("craftable_map", {}), view.get("inventory_slots", []))
 	_hud.update_journal(view.get("journal_entries", {}), _names)
 	poll_hint()
 	preload("res://ui/sight_note.gd").badge(self, _hud)
 	preload("res://audio/nature_mood.gd").new().update(self, view, 0.25)
+## get_state_view()는 토양 평균, 동물 합계, 지형 사전 복사까지 만든다. 화면 글에 쓰는 값만 읽는다.
+## 제작 목록은 가방에만 달렸으므로 가방(이나 HUD, 판)이 바뀐 때만 "recipes"를 넣는다
+func _hud_view() -> Dictionary:
+	var inv: RefCounted = _sim.get_inventory()
+	var slots: Array = inv.get_state() if inv != null else []
+	var journal: RefCounted = _sim.get_journal()
+	var view: Dictionary = {"minute_of_day": _sim.get_total_minutes() % 1440, "weather": _sim.get_weather(), "inventory_slots": slots, "journal_entries": journal.get_all_entries() if journal != null else {}}
+	var key: Array = [slots, _hud.get_instance_id(), _sim.get_instance_id()]
+	if has_meta("hud_recipe_key") and get_meta("hud_recipe_key") == key:
+		return view
+	set_meta("hud_recipe_key", key)
+	var catalog: RefCounted = _sim.get_catalog()
+	var recipes: Array = []
+	var craftable: Dictionary = {}
+	for rid: String in (_sim.get("_recipe_ids") if catalog != null else []):
+		var recipe: Dictionary = catalog.get_recipe(rid)
+		recipes.append(recipe)
+		if inv != null:
+			craftable[rid] = bool(preload("res://player/crafting.gd").can_craft(recipe, inv).get("ok", false))
+	view["recipes"] = recipes
+	view["craftable_map"] = craftable
+	return view
 func set_drive(dir: Vector2, sprint: bool, yaw: float) -> void:
 	_drive_active = true
 	_drive_dir = dir
@@ -472,7 +497,7 @@ func poll_hint() -> Dictionary:
 func save_game(slot: String = "quick") -> Dictionary:
 	return preload("res://scenes/main_slots.gd").new().save_game(self, slot)
 func load_game(slot: String = "quick") -> Dictionary:
-	return preload("res://scenes/main_slots.gd").new().load_game(self, slot)
+	return preload("res://play/save_shape.gd").load_game(self, slot)
 func _update_shade_exposure(delta: float) -> float:
 	return preload("res://scenes/main_sky.gd").new()._update_shade_exposure(self, delta)
 func _water_distance_m(xz: Vector2, biome: String) -> float:
@@ -609,7 +634,7 @@ func _set_title_pause(paused: bool) -> void:
 	if paused:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 func _close_title() -> void:
-	if not has_meta("title_layer"):
+	if not has_meta("title_layer") or not preload("res://play/save_shape.gd").pending.is_empty():  # 다른 모양의 섬을 다시 여는 중이면 옛 섬을 드러내지 않는다
 		return
 	var layer: CanvasLayer = get_meta("title_layer") as CanvasLayer
 	remove_meta("title_layer")
@@ -618,7 +643,7 @@ func _close_title() -> void:
 	_set_title_pause(false); set_meta("mouse_want", true)
 func _on_title_chosen(action: String) -> void:
 	if action == "new":
-		_close_title()
+		if not preload("res://play/save_shape.gd").new_game(self): _close_title()
 	elif action == "continue":
 		var result: Dictionary = load_game("quick")
 		if bool(result.get("ok", false)):

@@ -4,7 +4,7 @@ const SettingsState := preload("res://ui/settings_state.gd")
 signal setting_changed(key: String, value: Variant)
 const VALUE_KEYS: Array[String] = ["mouse_sensitivity", "master_volume", "ambience_volume", "effects_volume", "screen_shake", "motion_blur", "graphics_tier", "gamepad_enabled", "gamepad_deadzone"]
 const VALUE_NAMES: Array[String] = ["마우스 빠르기", "전체 소리", "환경 소리", "효과 소리", "화면 흔들림", "화면 번짐", "그래픽 단계", "게임패드 켜기", "게임패드 데드존"]
-const ACTION_NAMES: Array[String] = ["앞으로", "뒤로", "왼쪽", "오른쪽", "달리기", "채집", "가방", "제작", "도감", "조사", "저장", "불러오기"]
+const ACTION_NAMES: Array[String] = ["앞으로", "뒤로", "왼쪽", "오른쪽", "달리기", "채집", "지도", "가방", "제작", "도감", "조사", "저장", "불러오기"]
 const KEY_NAMES: Dictionary = {KEY_SHIFT: "Shift", KEY_TAB: "Tab", KEY_CTRL: "Ctrl", KEY_ALT: "Alt", KEY_SPACE: "Space", KEY_ENTER: "Enter", KEY_ESCAPE: "Esc", KEY_UP: "Up", KEY_DOWN: "Down", KEY_LEFT: "Left", KEY_RIGHT: "Right"}
 var _state: RefCounted = null
 var _open: bool = false
@@ -118,7 +118,7 @@ func _build() -> void:
 		_make("Inc_" + key, "▶", Vector2(440.0 * s, y), Vector2(40.0 * s, h), 20.0 * s, true, false)
 	for i: int in SettingsState.ACTIONS.size():
 		var action: String = SettingsState.ACTIONS[i]
-		var y: float = 112.0 * s + float(i) * 48.0 * s
+		var y: float = 112.0 * s + float(i) * 44.0 * s
 		var h: float = 38.0 * s
 		_make("Label_" + action, ACTION_NAMES[i], Vector2(660.0 * s, y), Vector2(170.0 * s, h), 20.0 * s, false, false)
 		_make("Value_" + action, "", Vector2(836.0 * s, y), Vector2(170.0 * s, h), 20.0 * s, false, true)

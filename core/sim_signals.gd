@@ -30,6 +30,10 @@ static func rewind_agents(squirrel: Dictionary, minute: int) -> void:
 		for entry: Variant in (table as Dictionary).values():
 			if not entry is Dictionary:
 				continue
+			if name == "agents" and int(entry.get("minute", -1)) > minute:  # 앞날의 자리에서 이어지는 가짜 발자국을 막는다
+				entry.erase("day")
+				entry.erase("pos")
+				entry["elapsed"] = 0.0
 			for key: String in ["minute", "state_since", "last_threat"]:
 				if (entry as Dictionary).has(key) and int(entry[key]) > minute:
 					entry[key] = maxi(0, minute - 1) if name == "agents" else minute
@@ -77,4 +81,4 @@ static func rewind_trace_log(squirrel: Dictionary, minute: int) -> bool:
 		var rm: int = int(rm_v)
 		if rm >= 0 and rm <= minute:
 			kept.append(row)
-	return bool(log_obj.call("restore", {"now": minute, "rows": kept}))
+	return bool(log_obj.call("restore", {"now": minute, "rows": kept, "rained": state.get("rained", [])}))  # 밀려난 비도 남긴다. 앞날의 것은 restore 가 뺀다
