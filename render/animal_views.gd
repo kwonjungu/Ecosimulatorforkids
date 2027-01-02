@@ -44,7 +44,7 @@ var _swim: Dictionary = {}     # 키 -> [x,z, 수면 높이, 분]
 
 # forge/rig의 *_anim.json speed_mps: 동작 1배속일 때 발이 땅을 미는 속도(m/s)
 const STRIDE := {
-	"A05": {"hop": 1.5, "run": 3.5},
+	"A05": {"walk": 0.45, "hop": 1.5, "run": 3.5},
 	"A06": {"walk": 0.35, "run": 1.5},
 	"A07": {"hop": 0.4, "run": 1.0},
 	"A08": {"walk": 0.35, "run": 1.0},
@@ -214,6 +214,8 @@ func update(parent: Node3D, animals: Array, scenes: Dictionary, camera_pos: Vect
 					continue
 				parent.add_child(view)
 				node = view
+			if species_id == "A05":
+				preload("res://render/hare_gait.gd").dress(node)  # 새 뜀(한 모습에 한 번)
 			_source[key] = source
 			_nodes[key] = node
 			_species[key] = species_id
@@ -242,7 +244,7 @@ func update(parent: Node3D, animals: Array, scenes: Dictionary, camera_pos: Vect
 			if drawn != null and absf(float(drawn) - position_3d.y) <= 2.5:
 				shown_y = float(drawn)
 		# 물가 종: 시뮬레이션의 성긴 높이 대신 그려지는 땅과 수면에 붙인다
-		if profile.has("shore") or loco == "amphibious":  # 물뭍 동물도 뭍에서는 보이는 땅, 물에서는 수면
+		if profile.has("shore") or loco == "amphibious" or data.get("species_id", "") == "A05":  # 물뭍 동물도 뭍에서는 보이는 땅, 물에서는 수면. 옛 저장의 물에 뜬 멧토끼는 뭍으로 옮기기 전까지 수면에
 			var feet: Variant = _shore_height(parent, position_3d)
 			if feet != null:
 				shown_y = float(feet)
@@ -256,6 +258,14 @@ func update(parent: Node3D, animals: Array, scenes: Dictionary, camera_pos: Vect
 				var top: Variant = _shore_height(parent, position_3d)
 				if bed != null and top != null and float(bed) + 0.03 > shown_y and float(top) - float(bed) > 0.05:
 					shown_y = float(bed) + 0.03
+		# 반딧불이: 땅에서 0.5~2m 를 천천히 떠다닌다. 쫓기면 불을 끄고 풀로 내려앉는다(t70a)
+		if species_id == "A02":
+			var under: Variant = _floor_height(parent, position_3d)
+			var scared: bool = str(data.get("mind", "")) == "flee" or action == "FLEE"
+			if under != null:
+				var up: float = 0.08 if scared else 1.25 + 0.7 * sin(Time.get_ticks_msec() * 0.0007 + agent_id * 1.7)
+				shown_y = move_toward(node.position.y, float(under) + up, 0.8 * clampf(delta, 0.0, 0.1)) if reuse else float(under) + up
+			_lamp(node, not scared)
 		var lead: Vector2 = Vector2.ZERO
 		var glides: bool = loco == "water" and action != "REST"
 		if data.has("turn_still") and action != "REST" and not glides:
@@ -330,6 +340,15 @@ func update(parent: Node3D, animals: Array, scenes: Dictionary, camera_pos: Vect
 			_tilt[key] = tilt
 		var ground: Vector3 = tilt[1]
 		node.basis = Basis(Quaternion(Vector3.UP, ground)) * Basis(Vector3.UP, -PI / 2.0 - current_heading)
+		# 눈에 보이는 사냥(ecology/hunt.gd): 살금살금은 몸을 낮추고, 달려들 때는 뛰어오르고, 잡으면 입에 문다
+		if data.get("hunt", "") == "stalk":
+			node.basis = node.basis * Basis.from_scale(Vector3(1.0, 0.72, 1.0))
+		node.position.y += float(data.get("lift", 0.0))
+		if species_id == "A05":
+			preload("res://render/hare_gait.gd").lean(node, current_heading, float(data.get("speed_mps", 0.0)), delta)
+		var squirrel: Variant = data.get("squirrel")  # 사람을 보는 머리(scenes/motion_gaze.gd)가 읽는다
+		node.set_meta("gaze_data", [str(data.get("mind", "")), float(data.get("alert", 0.0)), float(data.get("speed_mps", 0.0)), action, str((squirrel as Dictionary).get("state", "")) if squirrel is Dictionary else "", data.has("mind")])
+		_carry(node, str(data.get("carry", "")), scenes, distance, delta)
 		var airborne: bool = floor_y != null and shown_y - float(floor_y) > 1.0
 		var motion: Dictionary = _motion_for(data, species_id, node, str(_gait.get(key, "")))
 		var moving: bool = float(motion["speed"]) > 0.05 and action != "REST"
@@ -377,6 +396,52 @@ func update(parent: Node3D, animals: Array, scenes: Dictionary, camera_pos: Vect
 			_air.forget(key)
 		_air_y.erase(key)
 	return result
+
+var _glow: SphereMesh = null
+
+func _lamp(node: Node3D, lit: bool) -> void:
+	var lamp: Node3D = node.get_node_or_null("lamp") as Node3D
+	if lamp == null:
+		if _glow == null:
+			_glow = SphereMesh.new()
+			_glow.radius = 0.012
+			_glow.height = 0.024
+			_glow.radial_segments = 8
+			_glow.rings = 4
+			var light := StandardMaterial3D.new()
+			light.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			light.albedo_color = Color(0.75, 1.0, 0.35)
+			light.emission_enabled = true
+			light.emission = Color(0.7, 1.0, 0.3)
+			light.emission_energy_multiplier = 2.0
+			_glow.material = light
+		var dot := MeshInstance3D.new()
+		dot.name = "lamp"
+		dot.mesh = _glow
+		dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		dot.position = Vector3(0.0, 0.03, 0.06)  # 배 끝
+		node.add_child(dot)
+		lamp = dot
+	lamp.visible = lit
+
+func _carry(node: Node3D, species_id: String, scenes: Dictionary, distance: float, delta: float) -> void:
+	var held: Node = node.get_node_or_null("carried")
+	if species_id == "" or not scenes.has(species_id):
+		if held != null:
+			held.free()
+		return
+	if held == null:
+		var view: Node3D = preload("res://render/rigged_view.gd").new()
+		if not _result_ok(view.call("setup", scenes[species_id])):
+			view.free()
+			return
+		view.name = "carried"
+		node.add_child(view)
+		# 몸 앞(-z) 입 높이에 가로로 문다
+		view.transform = Transform3D(Basis(Vector3.FORWARD, 0.5).scaled(Vector3.ONE * 0.8), Vector3(0.0, 0.28, -0.55))
+		held = view
+	held.call("tick", "idle", 0.0, 1.0, distance, delta)
+
 
 func _floor_height(parent: Node3D, at: Vector3) -> Variant:
 	var target: Variant = parent
@@ -530,7 +595,7 @@ func _gait_motion(node: Variant, species_id: String, table: Dictionary, speed: f
 	if clip == "":
 		return {"clip": still, "speed": speed, "stride_speed": speed / clampf(speed / float(table.get(still, 1.0)), 0.6, 1.8)}
 	var ratio: float = speed / float(table[clip])
-	# 밤송꼬리는 초당 4.5m로 다닌다(wander.gd). 1.8배에서 자르면 발이 1.8m/s씩 미끄러진다. 작은 짐승은 발이 잦다
+	# 청설모는 초당 4.5m로 다닌다(wander.gd). 1.8배에서 자르면 발이 1.8m/s씩 미끄러진다. 작은 짐승은 발이 잦다
 	var held: float = clampf(ratio, 0.6, 2.7 if species_id == "A06" and clip == "run" else 1.8)
 	if absf(held - ratio) > 0.001:
 		var tag: String = species_id + "/" + clip

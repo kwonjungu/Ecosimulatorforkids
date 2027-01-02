@@ -2,7 +2,10 @@ extends RefCounted
 const Scatter := preload("res://world/scatter.gd")
 const Patches := preload("res://world/scatter_patches.gd")
 const MeshSwap := preload("res://render/mesh_swap.gd")
+const NearSolids := preload("res://render/near_solids.gd")
+const FootShade := preload("res://render/foot_shade.gd")
 var _scatter: RefCounted = null
+var _near: RefCounted = NearSolids.new()  # 바로 옆의 돌과 나무토막은 따로 자세히 그린다
 var _called: bool = false
 var _has_last: bool = false
 var _last_cell: Vector2i = Vector2i(-9999, -9999)
@@ -62,6 +65,7 @@ func update(parent: Node3D, world: RefCounted, player_xz: Vector2, assets: Dicti
 	_called = true
 	if parent == null or world == null or assets.is_empty() or not is_finite(player_xz.x) or not is_finite(player_xz.y):
 		return {"ok": false}
+	FootShade.grove(parent)
 	if not _scatter_inst().has_method("place"):
 		return {"ok": false}
 	if budget_ms < 0.0:
@@ -82,6 +86,7 @@ func update(parent: Node3D, world: RefCounted, player_xz: Vector2, assets: Dicti
 	if finished or _refresh_at.distance_to(player_xz) >= 2.0:
 		_refresh_at = player_xz
 		_refresh_built(player_xz, assets)
+	_near.step(parent, player_xz, assets)
 	if threaded and is_first:
 		_adopt(player_xz)
 	return {"ok": true, "chunks": _unit_counts.size(), "instances": _instances_total, "pending": _pending.size()}
@@ -185,6 +190,8 @@ func _rebuild_groups(player_xz: Vector2, assets: Dictionary) -> void:
 				ng["node"] = old["node"]
 				ng["built"] = true
 				ng["lod_index"] = int(old.get("lod_index", -1))
+				if old.has("spots"):
+					_near.swap(old, ng)
 		keep[key] = true
 	for key in _groups.keys():
 		var old: Dictionary = _groups[key]
@@ -263,8 +270,9 @@ func _build_group(parent: Node3D, g: Dictionary, player_xz: Vector2, assets: Dic
 	var variants: Array = assets[String(g["kind"])]
 	var vdata: Dictionary = variants[int(g["variant"])]
 	var lods: Array = vdata["lods"]
+	var solid: bool = NearSolids.takes(g, lods.size())
 	var dist: float = (g["center"] as Vector2).distance_to(player_xz)
-	var lod: int = _lod_for(lods.size(), dist)
+	var lod: int = maxi(1, _lod_for(lods.size(), dist)) if solid else _lod_for(lods.size(), dist)  # 가장 자세한 것은 near_solids 몫
 	var node: MultiMeshInstance3D = MultiMeshInstance3D.new()
 	parent.add_child(node)
 	var center: Vector2 = g["center"]
@@ -282,6 +290,8 @@ func _build_group(parent: Node3D, g: Dictionary, player_xz: Vector2, assets: Dic
 	mm.set_buffer(buffer)
 	mm.set_meta("trace_buffer", buffer)
 	node.multimesh = mm
+	if g["kind"] == "rock" or g["kind"] == "boulder":  # t115: 바위 셰이더가 밑동 0~12cm 를 땅빛으로 물들인다(묻는 깊이는 world/scatter_rules.gd 의 sink)
+		node.set_instance_shader_parameter("ground_y", float(vdata.get("height", 0.0)) * (0.25 if g["kind"] == "rock" else 0.30))
 	node.set_meta("trace_buffer", buffer)
 	node.visibility_range_end = float(g["range_m"])
 	node.visibility_range_end_margin = 8.0
@@ -290,9 +300,12 @@ func _build_group(parent: Node3D, g: Dictionary, player_xz: Vector2, assets: Dic
 	g["node"] = node
 	g["built"] = true
 	g["lod_index"] = lod
+	if solid:
+		_near.add(g, float(vdata.get("radius", 0.5)))
 	var ukey: String = _unit_str(int(g["unit_kind"]), g["unit"])
 	_unit_counts[ukey] = int(_unit_counts.get(ukey, 0)) + 1
 	_instances_total += (g["items"] as Array).size()
+	FootShade.sync(node, g["items"], String(g["kind"]), dist)
 	if g.has("old"):
 		_free_group(g["old"])
 		g.erase("old")
@@ -352,9 +365,11 @@ func _refresh_one(g: Dictionary, player_xz: Vector2, assets: Dictionary) -> void
 	var lods: Variant = (vdata as Dictionary).get("lods", [])
 	if not (lods is Array) or (lods as Array).is_empty():
 		return
-	var dist: float = (g["center"] as Vector2).distance_to(player_xz)
-	var lod: int = _lod_for((lods as Array).size(), dist)
+	var solid: bool = g.has("spots")
+	var dist: float = NearSolids.reach(g, player_xz) if solid else (g["center"] as Vector2).distance_to(player_xz)
+	var lod: int = maxi(1, _lod_for((lods as Array).size(), dist)) if solid else _lod_for((lods as Array).size(), dist)
 	var node: MultiMeshInstance3D = g["node"]
+	FootShade.sync(node, g["items"], String(g["kind"]), dist)
 	if lod != int(g.get("lod_index", -1)) and node.multimesh != null:
 		MeshSwap.to(node.multimesh, (lods as Array)[lod])
 		g["lod_index"] = lod
@@ -373,6 +388,7 @@ func _lod_for(count: int, dist: float) -> int:
 		return 1
 	return mini(2, count - 1)
 func _free_group(g: Dictionary) -> void:
+	_near.drop(g)
 	if g.get("built", false) and is_instance_valid(g.get("node", null)):
 		(g["node"] as Node).free()
 		var ukey: String = _unit_str(int(g["unit_kind"]), g["unit"])
@@ -507,7 +523,7 @@ func _adopt(player_xz: Vector2) -> void:
 
 ## _lod_for의 경계(16, 24, 60m)와 그림자 경계(40m) 가운데 가장 가까운 것까지 걸어야 이 묶음이 바뀐다
 func _plan_check(key: String, g: Dictionary, player_xz: Vector2) -> void:
-	var dist: float = (g["center"] as Vector2).distance_to(player_xz)
+	var dist: float = NearSolids.reach(g, player_xz) if g.has("spots") else (g["center"] as Vector2).distance_to(player_xz)
 	var room: float = minf(minf(absf(dist - 16.0), absf(dist - 24.0)), minf(absf(dist - 40.0), absf(dist - 60.0)))
 	var step: int = maxi(floori((_walked + room) / 2.0), _due_step + 1)
 	g["due"] = step
@@ -604,6 +620,7 @@ func _update_threaded(parent: Node3D, world: RefCounted, player_xz: Vector2, ass
 		else:
 			break
 		worked = true
+	_near.step(parent, player_xz, assets)
 	var waiting: int = _todo.size() + _sweep.size() + (1 if _task != -1 else 0)
 	return {"ok": true, "chunks": _unit_counts.size(), "instances": _instances_total, "pending": _pending.size() + waiting}
 

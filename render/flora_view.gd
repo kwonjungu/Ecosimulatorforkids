@@ -8,6 +8,9 @@ const START_CLEAR_M: float = 14.0  # 새 게임의 첫 눈길을 키 큰 떨기�
 const SPECIES: Array[String] = ["P04", "P05", "P06", "P02", "P03", "P03_fruit"]
 
 const Footprints = preload("res://world/footprints.gd")
+const Region = preload("res://world/region.gd")
+const Patches = preload("res://world/scatter_patches.gd")
+const KIN := 3  # 강아지풀은 한 포기씩 나지 않고 몇 포기가 모여 난다(m81)
 
 func update(host: Node3D, sim: RefCounted, world: RefCounted, player_xz: Vector2, time_sec: float, assets: Dictionary = {}) -> Dictionary:
 	var spread: bool = host != null and host.has_meta("flora_spread")  # 나눠 쓰기는 게임만 켠다
@@ -160,12 +163,39 @@ func _make_mesh() -> ArrayMesh:
 
 func _height_of(sid: String) -> float:
 	match sid:
-		"P04": return 0.6
-		"P05": return 0.45  # 초롱꽃 30~50cm
-		"P06": return 0.35  # 데이지 20~40cm
+		"P04": return 0.6  # 강아지풀 20~70cm
+		"P05": return 0.65  # 개망초 30~100cm
+		"P06": return 0.32  # 닭의장풀 15~50cm
 		"P02": return 1.8
 		"P03": return 2.0
 	return 0.0
+
+## 들풀 한 포기의 크기 몫. 양이 줄면 포기가 하나씩 사라지고, 남은 포기는 제 크기의 절반 아래로 작아지지 않는다(m73).
+## 예전에는 네 포기가 모두 6cm 로 줄어 미니어처처럼 보였다. 0 이면 그 포기는 없다
+static func herb_size(share: float, k: int, count: int) -> float:
+	var left: float = float(count) * minf(share * 1.5, 1.0) - float(k)
+	return 0.0 if left <= 0.0 else lerpf(0.60, 1.0, minf(left, 1.0)) * lerpf(0.85, 1.0, share)
+
+## 키 큰 풀밭에 난 들풀은 빛을 좇아 더 높이 자란다(가을강아지풀과 개망초는 1 m 까지). 짧은 풀밭에서는 제 키 그대로다.
+## 그대로 두면 이삭이 풀잎 속에 묻혀 강아지풀을 알아볼 수 없었다(m81)
+static func stretch(sid: String, at: Vector2) -> float:
+	if sid != "P04" and sid != "P05":
+		return 1.0
+	return lerpf(1.55 if sid == "P04" else 1.4, 1.0, clampf(Patches.lawn(at), 0.0, 1.0))
+
+## 한 포기 곁의 포기들: 자리, 키, 방향. 높이는 그 자리의 기울기로 셈한다
+static func kin_of(world: RefCounted, rng: RandomNumberGenerator, origin: Vector3, h: float, w: float, sink: float) -> Array:
+	var east: float = (float(world.height_at(Vector2(origin.x + 0.6, origin.z))) - origin.y) / 0.6
+	var south: float = (float(world.height_at(Vector2(origin.x, origin.z + 0.6))) - origin.y) / 0.6
+	var out: Array = []
+	if not is_finite(east) or not is_finite(south):
+		return out
+	var turn: float = rng.randf() * TAU
+	for i: int in KIN:
+		var off: Vector2 = Vector2.from_angle(turn + TAU * i / KIN + rng.randf_range(-0.6, 0.6)) * rng.randf_range(0.22, 0.75)
+		var share: float = rng.randf_range(0.70, 1.0)
+		out.append({"origin": origin + Vector3(off.x, off.x * east + off.y * south, off.y), "height": h * share, "width": w * share, "yaw": rng.randf() * TAU, "sink": sink})
+	return out
 
 func _width_of(sid: String) -> float:
 	match sid:
@@ -187,12 +217,16 @@ func _offsets_of(sid: String) -> Array:
 
 static var start_at: Vector2 = Vector2.INF  # 새 게임의 시작 자리(host의 start_xz)
 
+## 다른 동네의 논, 밭, 길에는 들풀과 떨기가 나지 않는다: 해마다 갈고 날마다 밟는 땅이다. 섬에서는 어디나 참
+static func grows(at: Vector2) -> bool:
+	return not Region.here or not (Region.cover_at(at) in [Region.PADDY, Region.FIELD, Region.PATH])
+
 ## 칸의 떨기나무(P03)가 서는 자리(물가에서 옮긴 것은 빼고). 시작 자리 곁이라 안 그리면 INF. 짐승이 눈길을 셀 때 쓴다
 static func shrub_spot(cell_id: int) -> Vector2:
 	if not _spots.has(cell_id):
 		_spots[cell_id] = _shrub_roll(cell_id)
 	var spot: Vector2 = _spots[cell_id]
-	return Vector2.INF if spot.distance_to(start_at) <= START_CLEAR_M else spot
+	return Vector2.INF if spot.distance_to(start_at) <= START_CLEAR_M or not grows(spot) else spot
 
 static var _spots: Dictionary = {}  # 칸 -> 자리(칸 번호로만 정해져 바뀌지 않는다)
 
@@ -265,10 +299,15 @@ func _compute_placements(biomass: Dictionary, world: RefCounted, player_cell: Ve
 				if b <= 0.0 or not is_finite(b):
 					continue
 				var scale: float = clampf(b / CAP, 0.1, 1.0)
-				var h: float = _height_of(sid) * scale
-				var w: float = _width_of(sid) * scale
+				var herb: bool = sid == "P04" or sid == "P05" or sid == "P06"
+				var offsets: Array = _offsets_of(sid)
 				var k: int = 0
-				for off: Vector2 in _offsets_of(sid):
+				for off: Vector2 in offsets:
+					var size: float = herb_size(scale, k, offsets.size()) if herb else scale
+					if size <= 0.0:
+						break
+					var h: float = _height_of(sid) * size
+					var w: float = _width_of(sid) * size
 					var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 					rng.seed = cell_id * 9176 + sidx * 131 + k * 17 + 12345
 					var dxj: float = rng.randf_range(-2.5, 2.5)
@@ -290,8 +329,14 @@ func _compute_placements(biomass: Dictionary, world: RefCounted, player_cell: Ve
 						y = float(world.height_at(gxz))
 						if not is_finite(y) or top - y > WET_FEET_M:
 							continue
+					if not grows(gxz):
+						continue
 					var origin: Vector3 = Vector3(gxz.x, y, gxz.y)
-					mine[sid].append({"origin": origin, "height": h, "width": w, "yaw": yaw, "sink": _sink_of(world, gxz, y, h, w)})
+					h *= stretch(sid, gxz)
+					var one: Dictionary = {"origin": origin, "height": h, "width": w, "yaw": yaw, "sink": _sink_of(world, gxz, y, h, w)}
+					if sid == "P04":
+						one["kin"] = kin_of(world, rng, origin, h, w, one["sink"])
+					mine[sid].append(one)
 			kept[cell_id] = [amounts, mine]
 			for sid: String in species:
 				(placements[sid] as Array).append_array(mine[sid])
@@ -374,6 +419,9 @@ func _render(host: Node3D, state: Dictionary, placements: Dictionary, lean_max: 
 				var at: Vector3 = p.get("origin")
 				var cell_id: int = Grid.cell_id(Grid.world_to_cell(Vector2(at.x, at.z)))
 				groups[posmod(cell_id + start, meshes.size())].append(p)
+				var near: Array = p.get("kin", [])
+				for i: int in near.size():  # 곁의 포기는 다른 모양으로
+					groups[posmod(cell_id + start + i + 1, meshes.size())].append(near[i])
 		for child: Node in root.get_children():
 			var label: String = String(child.name)
 			if label.begins_with(sid + "_") and label.trim_prefix(sid + "_").is_valid_int() and int(label.trim_prefix(sid + "_")) >= meshes.size():

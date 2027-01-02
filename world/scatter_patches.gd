@@ -28,18 +28,50 @@ static func weight(kind: String, xz: Vector2, seed_value: int) -> float:
 ## 온통 60cm 이삭이면 28cm 짐승은 어디 서 있어도 앞의 풀에 묻힌다(12-31). 심는 자리와 수는 그대로 두고 키만 준다
 const TURF: PackedStringArray = ["sward_meadow", "sward_tall", "sward_dry", "sward_low", "grass_seed", "grass_mid", "grass_tall", "grass_dry"]
 const TURF_LOW := 0.25
+const SHORT_LOW := 0.5  # 본디 짧은 풀(sward_low)은 덜 줄인다. 4분의 1 이면 4cm 라 땅에 묻힌다(m72)
 const TURF_SEED := 505
 const _CELL := 16.0
 
+## t115: 눈에 보이는 경계는 잡음으로 구불거리고, 경계 띠에는 중간 키 무더기가 섞인다. lawn() 의 값과 심는 수는 그대로다
+## 청설모가 가림을 셀 때 한 걸음에 수백 번 부르므로 잡음은 한 번만 찾아 두고, 띠 밖에서는 더 셈하지 않는다
+const EDGE_WARP_M := 1.6
+static var _turf_noise: Array = []  # 굽힘, 무더기, 덤불 둘레 너비, 넓은 빈터
+
+static func _turf() -> Array:
+	if _turf_noise.is_empty():
+		_turf_noise = [_make_noise(TURF_SEED + 2, 1.0 / 8.0), _make_noise(TURF_SEED + 3, 1.0 / 2.2), _make_noise(TURF_SEED, 1.0 / 20.0), _make_noise(TURF_SEED + 1, 1.0 / 34.0)]
+	return _turf_noise
+
 static func height_share(kind: String, xz: Vector2) -> float:
-	return lerpf(1.0, TURF_LOW, lawn(xz)) if TURF.has(kind) else 1.0
+	if not TURF.has(kind):
+		return 1.0
+	var noise: Array = _turf()
+	var middle: Vector2 = (xz / _CELL).floor() * _CELL + Vector2.ONE * _CELL * 0.5
+	var at: Vector2 = xz
+	var far: float = xz.distance_to(middle)
+	if far > 1.5:  # 덤불 둘레 빈터는 그대로
+		var warp: FastNoiseLite = noise[0]
+		at += Vector2(warp.get_noise_2d(xz.x, xz.y), warp.get_noise_2d(xz.x + 71.0, xz.y + 37.0)) * EDGE_WARP_M * smoothstep(1.5, 4.5, far)
+	var l: float = lawn(at, 0.7)  # 그림의 경계 띠는 조금 넓게(약 5m)
+	var share: float = lerpf(1.0, SHORT_LOW if kind == "sward_low" else TURF_LOW, l)
+	if kind == "sward_low" or l <= 0.0 or l >= 1.0:
+		return share
+	var clump: float = (noise[1] as FastNoiseLite).get_noise_2d(xz.x, xz.y)  # 포기 무더기마다 중간 키
+	return clampf(share + clump * 0.35 * minf(1.0, 5.0 * l * (1.0 - l)), TURF_LOW, 1.0)
+
+## 청설모의 가림 셈(ecology/squirrel_bush.gd)이 쓰는 굽힘 없는 키. 한 걸음에 수백 번 불러 가볍게 둔다
+static func plain_share(kind: String, xz: Vector2) -> float:
+	return lerpf(1.0, SHORT_LOW if kind == "sward_low" else TURF_LOW, lawn(xz)) if TURF.has(kind) else 1.0
 
 ## 0이면 키 큰 풀, 1이면 짧은 잔디
-static func lawn(xz: Vector2) -> float:
+static func lawn(xz: Vector2, soft: float = 0.0) -> float:
 	var middle: Vector2 = (xz / _CELL).floor() * _CELL + Vector2.ONE * _CELL * 0.5
-	var reach: float = 5.0 + 3.0 * _make_noise(TURF_SEED, 1.0 / 20.0).get_noise_2d(xz.x, xz.y)
-	var around: float = 1.0 - smoothstep(reach - 1.5, reach + 2.0, xz.distance_to(middle))
-	return maxf(around, smoothstep(0.15, 0.45, _make_noise(TURF_SEED + 1, 1.0 / 34.0).get_noise_2d(xz.x, xz.y)))
+	var noise: Array = _turf()
+	var reach: float = 5.0 + 3.0 * (noise[2] as FastNoiseLite).get_noise_2d(xz.x, xz.y)
+	var around: float = 1.0 - smoothstep(reach - 1.5 - soft, reach + 2.0 + soft, xz.distance_to(middle))
+	if around >= 1.0:
+		return 1.0
+	return maxf(around, smoothstep(0.15 - soft * 0.07, 0.45 + soft * 0.07, (noise[3] as FastNoiseLite).get_noise_2d(xz.x, xz.y)))
 
 static func yaw(kind: String, xz: Vector2, world: RefCounted) -> float:
 	if kind != "wrack_line" or world == null or not is_finite(xz.x) or not is_finite(xz.y) or not world.has_method("height_at"):

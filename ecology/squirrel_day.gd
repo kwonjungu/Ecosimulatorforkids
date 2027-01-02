@@ -12,7 +12,7 @@ const HIDE_EARLY := 9  # 달아난 뒤의 쉬기는 보통 쉬기(23~25분)보�
 
 
 func _is_active(minute: int) -> bool:
-	# 밤과 아침(5~10시)에 움직인다. 소리 시간표와 같은 표를 본다
+	# 낮 동물: 5~11시와 15~19시에 움직이고 밤에는 둥지에 있다. 소리 시간표와 같은 표를 본다
 	var hour: float = float(posmod(minute, 1440)) / 60.0
 	for window: Array in Soundscape.ACTIVITY_WINDOWS.get("A06", []):
 		if float(window[0]) <= hour and hour < float(window[1]):

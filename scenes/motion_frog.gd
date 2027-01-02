@@ -22,7 +22,7 @@ const NEAR := 0.12             # 이보다 가까우면 앉아 있는다
 const BIG := 0.40              # 이보다 뒤처지면 큰 뜀
 const SNAP := 5.0
 ## 몸 높이(모델 12cm). 물이 그 절반보다 깊으면 눈과 등만 내놓고 떠서 뒷다리로 헤엄친다
-const BODY_H := 0.12
+const BODY_H := 0.048           # t71: 몸길이 7cm 참개구리
 const EYES := 0.02             # 떠 있을 때 물 위로 내놓는 높이
 const KICK_S := 0.9            # 헤엄 한 번: 다리를 모았다 차고 미끄러진다
 const KICK_M := 0.22

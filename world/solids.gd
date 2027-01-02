@@ -14,7 +14,8 @@ const BODY_R: float = 0.35
 const BODY_H: float = 1.75
 const LOW_M: float = 0.37  # 이보다 낮게 솟은 것은 넘어 다닌다
 const BUILT_M: float = 0.9  # 사람이 만든 것은 낮아도 올라서지 못한다
-const TRUNKS: Array[String] = ["tree_conifer", "tree_broad", "wind_pine", "dead_snag"]
+const TRUNKS: Array[String] = ["tree_conifer", "tree_broad", "wind_pine", "dead_snag", "willow_old", "willow_young", "zelkova"]
+
 const HARD: Array[String] = ["log", "fallen_tree", "driftwood_log", "bracket_log", "driftwood_root", "rock", "boulder", "cliff_rock",
 	"sea_rock", "tide_pool_rock", "lichen_rock", "rock_slab", "standing_stone", "stump", "mossy_stump", "mussel_rock", "sea_stack", "summit_cairn"]
 const BIG_M: float = 2.5  # 이보다 넓고 BIG_TALL_M 보다 높은 바위는 바둑판으로 나눠 잰다(띠 하나로 재면 보이는 모양이 2m까지 삐져나와 카메라가 속에 들었다)
@@ -83,7 +84,9 @@ func prepare(host: Node, xz: Vector2) -> void:
 
 ## 잘린 나무의 밑: 벌어진 뿌리를 줄기 굵기 안으로 모은다(안 그러면 뿌리가 함께 떠서 돈다). 모양마다 한 번만 만든다
 static func cut_of(mesh: Mesh) -> Mesh:
-	if not (mesh is ArrayMesh):
+	if mesh.has_meta("baked_cut"):  # t113: 묶음을 구울 때 만들어 둔다. 놀이 중에 그래픽카드에서 되읽지 않는다
+		return mesh.get_meta("baked_cut")
+	if not (mesh is ArrayMesh) or mesh.has_meta("solid_parts"):  # 왕버들은 베지 않는다
 		return mesh
 	if _cuts.has(mesh):
 		return _cuts[mesh]
@@ -106,6 +109,7 @@ static func cut_of(mesh: Mesh) -> Mesh:
 	return out
 
 ## 지금 둘레에서 걸음을 막는 것. 가까운 것부터 POOL개까지
+
 func gather(host: Node, xz: Vector2) -> Array:
 	if _cache.size() > 600:
 		_cache.clear()
@@ -120,6 +124,7 @@ func gather(host: Node, xz: Vector2) -> Array:
 	var cabin: Array = [] if house == null else [{"t": house.transform, "r": Rect2(-3.2, -2.8, 6.4, 7.2)}]
 	_from_view(host, xz, rows, world, cabin)
 	_from_stage(host, xz, rows, world, cabin)
+	_from_ridge(host, xz, rows, world, cabin)
 	var home: Node = places.get_node_or_null("HomesteadRoot")
 	if home != null:
 		_take(_of_home(home), xz, rows, world, [])
@@ -198,6 +203,23 @@ func _from_stage(host: Node, xz: Vector2, rows: Array, world: Object, cabin: Arr
 		_cache[id] = made
 	_take(_cache[id], xz, rows, world, cabin)
 
+## 산 위 숲(render/ridge_forest.gd)의 줄기
+func _from_ridge(host: Node, xz: Vector2, rows: Array, world: Object, cabin: Array) -> void:
+	var ridge: Node = host.get_node_or_null("FarForest/RidgeForest")
+	if ridge == null:
+		return
+	for tile: Node in ridge.get_children():
+		if not tile.has_meta("mid") or (tile.get_meta("mid") as Vector2).distance_to(xz) > REACH + 14.0:
+			continue
+		var id: int = tile.get_instance_id()
+		if not _cache.has(id):
+			var made: Dictionary = {}
+			for child: Node in tile.get_children():
+				for xf: Transform3D in child.get_meta("solid_xforms"):
+					_instance(made, xf, child.get_meta("lods")[0], child.get_meta("solid_kind"))
+			_cache[id] = made
+		_take(_cache[id], xz, rows, world, cabin)
+
 ## 숲 무대의 줄기 자리가 벤 자리인가
 static func _felled(host: Node, at: Vector3) -> bool:
 	var spots: Dictionary = host.get_meta("felled_spots", {})
@@ -220,7 +242,7 @@ func _of_home(home: Node) -> Dictionary:
 			if made == null or not made.has_meta("solid_kind") or made.multimesh == null:
 				continue
 			var kind: String = made.get_meta("solid_kind")
-			if kind in BUILT or kind in HARD:
+			if kind in BUILT or kind in HARD or kind in TRUNKS:
 				_add(out, made, made.multimesh, made.multimesh.mesh, kind)
 	_cache[id] = out
 	return out
@@ -256,8 +278,8 @@ static func _instance(out: Dictionary, xf: Transform3D, mesh: Mesh, kind: String
 		return
 	var size: Vector3 = xf.basis.get_scale().abs()
 	var turn: Basis = xf.basis.orthonormalized()
-	var round: bool = kind in TRUNKS
-	for part: Array in shape_of(mesh, round):
+	for part: Array in shape_of(mesh, kind in TRUNKS):
+		var round: bool = part[2]
 		var at: Vector3 = xf * (part[0] as Vector3)
 		var cell := Vector2i(floori(at.x / CELL), floori(at.z / CELL))
 		if not out.has(cell):
@@ -297,6 +319,13 @@ static func shape_of(mesh: Mesh, trunk: bool) -> Array:
 	var key: Array = [mesh, trunk]
 	if _shapes.has(key):
 		return _shapes[key]
+	if trunk and mesh.has_meta("solid_parts"):  # 여러 갈래로 눕는 줄기(왕버들)는 만들 때 적어 둔 모양을 쓴다
+		_shapes[key] = mesh.get_meta("solid_parts")
+		return _shapes[key]
+	var baked := "baked_shape_trunk" if trunk else "baked_shape_boxes"  # show/boot_bake.gd 가 이 함수로 재 둔 값(t113)
+	if mesh.has_meta(baked):
+		_shapes[key] = mesh.get_meta(baked)
+		return _shapes[key]
 	var points := PackedVector3Array()
 	for s: int in mesh.get_surface_count():
 		var mat: Material = mesh.surface_get_material(s)
@@ -323,7 +352,7 @@ static func shape_of(mesh: Mesh, trunk: bool) -> Array:
 				var steps: int = clampi(ceili(from.distance_to(edge[1]) / 0.5), 1, 12)
 				for i: int in steps:
 					points.append(from.lerp(edge[1], float(i) / steps))
-	var out: Array = _trunk(points) if trunk else _boxes(points)
+	var out: Array = _trunk(points) if trunk else _rounded(_boxes(points), points)
 	_shapes[key] = out
 	return out
 
@@ -389,6 +418,31 @@ static func _boxes(points: PackedVector3Array) -> Array:
 		out.append([center, half, false])
 	return out
 
+## 밑동이나 둥근 돌처럼 위에서 본 꼴이 둥글면 상자 대신 선 캡슐로 막는다. 상자의 빈 구석과 반듯한 면에는 옆을 스쳐도 걸려 섰다(01-01)
+static func _rounded(boxes: Array, points: PackedVector3Array) -> Array:
+	if boxes.size() != 1:
+		return boxes
+	var at: Vector3 = boxes[0][0]
+	var half: Vector3 = boxes[0][1]
+	var floor_y: float = (at.y + half.y) * 0.25
+	var wide: Array[float] = []
+	for k: int in 4:  # 네 방향의 반 너비
+		var way := Vector2.from_angle(PI * k / 4.0)
+		var reach: Array = []
+		for p: Vector3 in points:
+			if p.y > floor_y:
+				reach.append(way.dot(Vector2(p.x - at.x, p.z - at.z)))
+		if reach.size() < 12:
+			return boxes
+		reach.sort()
+		wide.append((float(reach[reach.size() * 94 / 100]) - float(reach[reach.size() * 6 / 100])) * 0.5)
+	var straight: float = (wide[0] + wide[2]) * 0.5
+	var slant: float = (wide[1] + wide[3]) * 0.5
+	var r: float = (straight + slant) * 0.5
+	if minf(wide[0], wide[2]) < 0.72 * maxf(wide[0], wide[2]) or slant > straight * 1.18 or r > half.y or r < 0.05:
+		return boxes
+	return [[at, Vector3(r, half.y, r), true]]
+
 ## 큰 바위: 위에서 본 칸마다 그 칸의 가장 높은 점까지 세운 상자 하나
 static func _grid(points: PackedVector3Array, low: Vector3, high: Vector3) -> Array:
 	var nx: int = clampi(ceili((high.x - low.x) / GRID_M), 1, 5)
@@ -428,10 +482,27 @@ func _structures(places: Node) -> Array:
 				for x: float in [-1.5, 1.5]:
 					_box(node.transform, Vector3(x, 0.15, 2.65), Vector3(0.22, 0.33, 1.07))
 				_post(node.transform, Vector3(0.0, 1.0, 2.6), 0.78, 2.4)  # 모닥불은 위에 설 수 없다
+			"upo_boats":
+				for boat: Node in node.get_children():
+					_box(node.transform * (boat as Node3D).transform, Vector3(0.0, 0.17, 0.0), Vector3(0.5, 0.17, 2.1))
+			"nest_tree":
+				_post(node.transform, Vector3(0.0, 1.5, 0.0), 0.24, 1.8)  # 둥지 나무 줄기
+			"upo_blind":
+				_box(node.transform, Vector3(0.0, 1.0, 0.0), Vector3(1.55, 1.0, 0.08))
+				for x: float in [-1.5, 1.5]:
+					_box(node.transform, Vector3(x, 0.95, -0.4), Vector3(0.06, 0.95, 0.38))
 			"lookout":
 				for x: float in [-1.5, 1.5]:
 					for z: float in [-1.5, 1.5]:
 						_box(node.transform, Vector3(x, 0.6, z), Vector3(0.3, 2.4, 0.3))
+				# 마루와 난간. 사다리 쪽 난간은 가운데가 트였다
+				_box(node.transform, Vector3(0.0, 3.3, 0.0), Vector3(1.7, 0.1, 1.7))
+				for side: float in [-1.5, 1.5]:
+					_box(node.transform, Vector3(side, 3.87, 0.0), Vector3(0.05, 0.47, 1.55))
+				_box(node.transform, Vector3(0.0, 3.87, -1.5), Vector3(1.55, 0.47, 0.05))
+				for side: float in [-0.99, 0.99]:
+					_box(node.transform, Vector3(side, 3.87, 1.5), Vector3(0.56, 0.47, 0.05))
+				_box(node.transform, Vector3(0.0, 3.66, -1.3), Vector3(1.0, 0.26, 0.2))
 			"farmland":
 				_post(node.transform, Vector3(2.3, 0.8, 1.65), 0.1, 1.0)
 			"wetland_deck":
@@ -473,7 +544,7 @@ static func hides(solid: Array) -> bool:
 		return false
 	if solid[3]:
 		return solid[4] != 2 and half.x >= 0.18
-	return minf(half.x, half.z) >= 0.32
+	return minf(half.x, half.z) >= 0.3  # 전망대 기둥(반폭 0.3)도: 통과하면 화면 절반이 가렸다
 
 static func _fill(body: StaticBody3D, used: Array, found: Array) -> void:
 	while body.get_child_count() < found.size():

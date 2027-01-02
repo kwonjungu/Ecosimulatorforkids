@@ -5,6 +5,7 @@ const RADIUS_M: float = 60.0
 const STEP_M: float = 4.0
 const RENEW_M: float = 16.0
 const KINDS: Array = ["sea_rock", "tide_pool_rock", "kelp"]
+const MID_TIDE := 720  # 물때가 0 m 인 분(world/water.gd tide_height). 바위는 물이 들고 나도 같은 자리에 있다. 지금 물때로 재면 16m 걸을 때나 불러올 때 바위가 생기고 사라진다
 
 func update(host: Variant) -> Dictionary:
 	if not (host is Object):
@@ -97,7 +98,7 @@ func update(host: Variant) -> Dictionary:
 			for kind_name: String in KINDS:
 				if old_placements.has(kind_name) and not (old_placements[kind_name] is Array):
 					valid = false
-			if valid and pxz.distance_to(old_center) <= RENEW_M:
+			if valid and pxz.distance_to(old_center) <= RENEW_M and int(state.get("world", 0)) == (world as Object).get_instance_id():
 				var counts: Dictionary = {}
 				var total_count: int = 0
 				for kind_name: String in KINDS:
@@ -156,7 +157,7 @@ func update(host: Variant) -> Dictionary:
 				continue
 			if String(world.biome_at(pos)) != "OCEAN":
 				continue
-			var water: Variant = world.water_at(pos, minute, weather)
+			var water: Variant = world.water_at(pos, MID_TIDE, weather)
 			if not (water is Dictionary):
 				continue
 			if String(water.get("kind", "")) != "OCEAN":
@@ -197,7 +198,7 @@ func update(host: Variant) -> Dictionary:
 			var basis: Basis = tilt_basis * Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT * s, Vector3.UP * s, Vector3.BACK * s)
 			var y: float = float(h) - asset_height * s * sink
 			(placements[kind_name] as Array).append({"variant": variant, "xform": Transform3D(basis, Vector3(pos.x, y, pos.y))})
-	host.set_meta("shallows_view_state", {"center": pxz, "placements": placements})
+	host.set_meta("shallows_view_state", {"center": pxz, "placements": placements, "world": (world as Object).get_instance_id()})
 	var root: Node3D = null
 	var existing: Variant = host.get_node_or_null("ShallowsRoot")
 	if existing is Node3D:

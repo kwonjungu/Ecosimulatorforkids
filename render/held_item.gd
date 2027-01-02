@@ -7,6 +7,7 @@ const PICKUP_SECONDS: float = 0.9
 const RUN_SPEED: float = 3.6  # 이보다 빠르면 손을 반쯤 쥔다
 const RUN_GRIP: float = 0.45
 const ROD_LENGTH: float = 1.75
+const BERRY_GRIP: float = 0.85  # 열매는 거의 움켜쥔다
 const CUP_GRIP: float = 0.3  # 물을 뜰 때 손가락을 이만큼 굽힌다
 # 손목에서 본 주먹 가운데(쉬는 자세, 뼈대 좌표. x 는 그 손 바깥쪽). action_pose 도 이 값을 쓴다
 const GRIP := Vector3(-0.0165, -0.079, 0.056)  # 쥔 손가락 고리의 가운데(PATCH_hands_sub 가 메시에서 잰다)
@@ -93,6 +94,8 @@ func tick(delta: float) -> Dictionary:
 		var palm: Vector3 = hand_pose.affine_inverse() * grip_of(_skeleton, _hand_index).origin
 		var away: float = 1.0 - clampf((_pickup_time - HOLD_SECONDS) / TRAVEL_SECONDS, 0.0, 1.0)
 		(_item_nodes[_pickup_id] as Node3D).position = palm * away
+		if _pickup_id == "branch":  # 줄기(+y)를 손가락 고리의 축(도끼 자루와 같은 z)에 눕힌다
+			(_item_nodes["branch"] as Node3D).basis = hand_pose.basis.orthonormalized().inverse() * grip_of(_skeleton, _hand_index).basis * Basis(Vector3.RIGHT, PI * 0.5)
 		if _pickup_time < HOLD_SECONDS:
 			transform = hand_pose
 		else:
@@ -149,7 +152,7 @@ func _shape_hands(delta: float, fishing: bool) -> void:
 	elif fishing:
 		want.x = 1.0
 	elif _pickup_id != "":
-		want.x = 0.55
+		want.x = 1.0 if _pickup_id == "branch" else (BERRY_GRIP if _pickup_id == "berry" else 0.55)  # 나뭇가지는 감아쥔다
 	elif doing_from(get_parent()) == "drink":
 		want = Vector2(CUP_GRIP, CUP_GRIP)  # 오목하게 모은 두 손
 	var next: Vector2 = _grip.move_toward(want, delta / 0.15) if delta > 0.0 else _grip
@@ -239,21 +242,21 @@ func _build_fiber(root_node: Node3D) -> void:
 
 func _build_berry(root_node: Node3D) -> void:
 	var berry_mat: StandardMaterial3D = _make_material(Color(0.62, 0.16, 0.34))
-	# 지름 3cm 안팎 열매 다섯 알이 손바닥에 한 줌
-	var at: Array[Vector3] = [Vector3(0.0, 0.016, 0.0), Vector3(-0.022, 0.004, 0.006), Vector3(0.022, 0.002, -0.005), Vector3(-0.006, -0.012, 0.018), Vector3(0.010, -0.011, -0.017)]
+	# 지름 2cm 안팎 열매 다섯 알이 쥔 손 안에 한 줌(3cm 알은 손 옆으로 비어졌다)
+	var at: Array[Vector3] = [Vector3(0.0, 0.009, 0.0), Vector3(-0.011, 0.002, 0.004), Vector3(0.011, 0.001, -0.003), Vector3(-0.003, -0.007, 0.010), Vector3(0.006, -0.006, -0.010)]
 	for i: int in at.size():
-		var r: float = 0.016 - 0.001 * float(i % 3)
+		var r: float = 0.010 - 0.0006 * float(i % 3)
 		root_node.add_child(_instance("Berry%d" % i, _sphere_mesh(at[i], Vector3(r, r, r), Vector3.ZERO, 4, 8, 0.0), berry_mat))
 
 func _build_branch(root_node: Node3D) -> void:
 	var branch_mat: StandardMaterial3D = _make_material(Color(0.42, 0.28, 0.16))
-	root_node.add_child(_instance("Stem", _cuboid_mesh(Vector3(0.0, 0.0, 0.0), Vector3(0.032, 0.30, 0.032), Vector3(0.0, 0.0, 0.48)), branch_mat))
+	root_node.add_child(_instance("Stem", _cuboid_mesh(Vector3(0.0, 0.0, 0.0), Vector3(0.028, 0.30, 0.028), Vector3.ZERO), branch_mat))
 	root_node.add_child(_instance("BranchA", _cuboid_mesh(Vector3(0.065, 0.075, 0.012), Vector3(0.022, 0.19, 0.022), Vector3(0.15, 0.0, -0.85)), branch_mat))
 	root_node.add_child(_instance("BranchB", _cuboid_mesh(Vector3(-0.060, 0.085, -0.010), Vector3(0.018, 0.15, 0.018), Vector3(-0.55, 0.0, 0.95)), branch_mat))
 
 func _build_stone(root_node: Node3D) -> void:
 	var stone_mat: StandardMaterial3D = _make_material(Color(0.52, 0.52, 0.50))
-	root_node.add_child(_instance("Rock", _sphere_mesh(Vector3.ZERO, Vector3(0.078, 0.056, 0.066), Vector3(0.35, 0.50, 0.20), 4, 7, 0.16), stone_mat))
+	root_node.add_child(_instance("Rock", _sphere_mesh(Vector3.ZERO, Vector3(0.044, 0.032, 0.038), Vector3(0.35, 0.50, 0.20), 4, 7, 0.16), stone_mat))
 
 ## forge/player/tools.py 가 블렌더에서 만든 메시. 이름마다 마디 하나, 그 안의 부품마다 표면 하나
 func _build_tool(root_node: Node3D, nodes: Dictionary) -> void:
@@ -334,12 +337,12 @@ func _cuboid_mesh(center: Vector3, size: Vector3, euler: Vector3) -> ArrayMesh:
 		var world_n: Vector3 = (xf.basis * local_n).normalized()
 		for _copy in 4:
 			normals.append(world_n)
-		indices.append(base_idx)
+		indices.append(base_idx)  # 밖에서 보아 시계 방향이 앞면이다(거꾸로면 속이 빈 그릇처럼 어둡게 보였다)
+		indices.append(base_idx + 2)
 		indices.append(base_idx + 1)
-		indices.append(base_idx + 2)
 		indices.append(base_idx)
-		indices.append(base_idx + 2)
 		indices.append(base_idx + 3)
+		indices.append(base_idx + 2)
 	return _mesh_from(verts, normals, indices)
 
 func _sphere_mesh(center: Vector3, radii: Vector3, euler: Vector3, lat_steps: int, lon_steps: int, jagged: float) -> ArrayMesh:
@@ -354,7 +357,8 @@ func _sphere_mesh(center: Vector3, radii: Vector3, euler: Vector3, lat_steps: in
 			var dir_v: Vector3 = Vector3(cos(phi) * cos(theta), sin(phi), cos(phi) * sin(theta))
 			var bump: float = 1.0
 			if jagged > 0.0:
-				bump = 1.0 + jagged * (0.6 * sin(theta * 3.0 + phi * 4.0) + 0.4 * sin(theta * 5.0 - phi * 3.0))
+				var round_at: float = 0.0 if lat_i == 0 or lat_i == lat_steps else theta  # 꼭짓점은 한 곳에 모인다(틈이 벌어졌다)
+				bump = 1.0 + jagged * (0.6 * sin(round_at * 3.0 + phi * 4.0) + 0.4 * sin(round_at * 5.0 - phi * 3.0))
 			var local_p: Vector3 = Vector3(dir_v.x * radii.x * bump, dir_v.y * radii.y * bump, dir_v.z * radii.z * bump)
 			verts.append(xf * local_p)
 			normals.append((xf.basis * dir_v).normalized())
@@ -366,9 +370,9 @@ func _sphere_mesh(center: Vector3, radii: Vector3, euler: Vector3, lat_steps: in
 			var c_idx: int = a_idx + row_stride
 			var d_idx: int = c_idx + 1
 			indices.append(a_idx)
-			indices.append(c_idx)
-			indices.append(b_idx)
 			indices.append(b_idx)
 			indices.append(c_idx)
+			indices.append(b_idx)
 			indices.append(d_idx)
+			indices.append(c_idx)
 	return _mesh_from(verts, normals, indices)

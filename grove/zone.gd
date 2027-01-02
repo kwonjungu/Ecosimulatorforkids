@@ -27,6 +27,7 @@ const MeshSwap := preload("res://render/mesh_swap.gd")
 var _merge: RefCounted = Merge.new()
 
 
+var used_native: bool = false  # 나무와 풀 놓기를 Rust(BionPlace)가 했는가
 var _keep: Array = []  # 시설 자리. 안에는 풀과 바닥 소품을 놓지 않는다
 
 func _rooms_of(parent: Node) -> Array:
@@ -108,11 +109,49 @@ func _compare_entries(a: Dictionary, b: Dictionary) -> bool:
 	return ca.y < cb.y
 
 
+## 다른 동네(우포…)에는 강화도 숲 무대를 세우지 않는다: 둑에 전나무가 서고 둘레 96 m 가 비었다(U5)
+static func _region(world: RefCounted) -> bool:
+	var ways: Variant = world.get("_waterways") if world != null else null
+	return ways is Dictionary and (ways as Dictionary).has("region")
+
 func _biome_at(ids: PackedByteArray, pos: Vector2) -> int:
 	var cell: int = Grid.cell_id(Grid.world_to_cell(pos))
 	return int(ids[cell]) if cell >= 0 and cell < ids.size() else -1
 
+# Rust 판(native/animals/src/place.rs). 같은 씨앗이면 trees.gd, grass.gd 와 같은 결과다. 못 하면 {}
+func _native_place(assets: Dictionary, seed_value: int) -> Dictionary:
+	if not ClassDB.class_exists(&"BionPlace"):
+		return {}
+	var core: Object = ClassDB.instantiate(&"BionPlace")
+	return core.call("run", seed_value, 68.0, Rect2(-48, -48, 96, 96), assets)
+
+# 작업 스레드에서 짓고 tick 마다 다 됐는지 본다. tick 이 없으면 바로 짓는다
+func _native_place_tick(assets: Dictionary, seed_value: int, tick: Signal) -> Dictionary:
+	if tick.is_null() or not ClassDB.class_exists(&"BionPlace"):
+		return _native_place(assets, seed_value)
+	var core: Object = ClassDB.instantiate(&"BionPlace")
+	if not bool(core.call("start", seed_value, 68.0, Rect2(-48, -48, 96, 96), assets)):
+		return {}
+	var trunks: Array = []
+	var grass: Dictionary = {}
+	while true:
+		var part: Dictionary = core.call("poll")
+		if part.has("failed"):
+			return {}
+		if part.has("done"):
+			break
+		if part.has("trunks"):
+			trunks = part["trunks"]
+		elif part.has("kind"):
+			if not grass.has(part["kind"]):
+				grass[part["kind"]] = []
+			(grass[part["kind"]] as Array).append_array(part["items"])
+		await tick
+	return {"trunks": trunks, "grass": grass}
+
 func build(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dictionary, seed_value: int = 7, minute: int = 720) -> Dictionary:
+	if _region(world):
+		return {"ok": false, "code": "NO_FOREST"}
 	clear()
 	_keep = _rooms_of(parent)
 	if not _validate_assets(assets):
@@ -156,10 +195,14 @@ func build(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dictionary
 	_has_center = true
 
 	var field: RefCounted = Field.new(seed_value)
-	var trees: RefCounted = Trees.new()
-	var trunks: Array = trees.run(field, assets, seed_value, 68.0)
-	var grass: RefCounted = Grass.new()
-	var grass_result: Dictionary = grass.run(field, trees, trunks, seed_value, Rect2(-48, -48, 96, 96))
+	var placed: Dictionary = _native_place(assets, seed_value)
+	var trunks: Array = placed.get("trunks", [])
+	var grass_result: Dictionary = placed.get("grass", {})
+	used_native = placed.has("trunks")
+	if not used_native:  # DLL 이 없으면 GDScript 로 짓는다
+		var trees: RefCounted = Trees.new()
+		trunks = trees.run(field, assets, seed_value, 68.0)
+		grass_result = Grass.new().run(field, trees, trunks, seed_value, Rect2(-48, -48, 96, 96))
 
 	var entries: Array = []
 	var tree_count: int = 0
@@ -191,7 +234,7 @@ func build(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dictionary
 			if String(wf.get("kind", "")) != "DRY":
 				continue
 		var new_xf: Transform3D = _make_xform(xf, pos, world)
-		floor_rows.append_array(Floor.around_tree(pos, float(td.get("trunk", 0.25)), String(td["kind"]) == "tree_conifer", floor_rng))
+		floor_rows.append_array(_with_bark(Floor.around_tree(pos, float(td.get("trunk", 0.25)), String(td["kind"]) == "tree_conifer", floor_rng, bool(td.get("old", false))), assets, td))
 		var offset: Vector2 = pos - _center
 		var c: Vector2i = Vector2i(floori(offset.x / 8.0), floori(offset.y / 8.0))
 		entries.append({"kind": String(td["kind"]), "variant": int(td["variant"]), "c": c, "xf": new_xf, "custom": td["custom"]})
@@ -313,6 +356,16 @@ func build(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dictionary
 	update_lod(spawn)
 	return {"ok": true, "center": _center, "root": root, "trees": tree_count, "grass": grass_count, "floor": floor_count}
 
+# t117: 활엽수 밑동의 뿌리는 그 나무의 줄기(0번 면) 재질을 쓴다. 소나무는 그대로
+static func _with_bark(rows: Array, assets: Dictionary, td: Dictionary) -> Array:
+	if String(td["kind"]) == "tree_broad" and assets.has("tree_broad"):
+		var list: Array = assets["tree_broad"]
+		var bark: Material = ((list[int(td["variant"]) % list.size()]["lods"] as Array)[0] as Mesh).surface_get_material(0)
+		for row: Dictionary in rows:
+			if row["kind"] == "root_flare":
+				row["bark"] = bark
+	return rows
+
 # 통나무 무리를 24m마다 하나꼴로 더해 바닥 무리를 만든다. 에셋은 main이 갖고 있는 scenery_assets를 쓴다
 func _add_floor(parent: Node3D, root: Node3D, world: RefCounted, field: RefCounted, rows: Array, rng: RandomNumberGenerator, spawn: Vector2, minute: int) -> int:
 	var main: Node = parent.get_parent()
@@ -329,6 +382,18 @@ func _add_floor(parent: Node3D, root: Node3D, world: RefCounted, field: RefCount
 			var spot := Vector2(-48.0 + 8.0 * gx + rng.randf_range(1.0, 7.0), -48.0 + 8.0 * gz + rng.randf_range(1.0, 7.0))
 			if rng.randf() < 0.67 and field.path_dist(spot.x, spot.y) > 2.0 and String(world.biome_at(_center + spot)) == "LOWLAND_FOREST":
 				rows.append_array(Floor.gap(_center + spot, rng))
+	# 굵은 쓰러진 줄기: 32m 칸마다 하나. 길에서 5m 넘게 떨어진 숲에만, 그 둘레의 고사리와 떨기는 걷어 낸다
+	var falls: Array = []
+	for gx: int in 3:
+		for gz: int in 3:
+			for attempt: int in 4:
+				var at := Vector2(-48.0 + 32.0 * gx + rng.randf_range(4.0, 28.0), -48.0 + 32.0 * gz + rng.randf_range(4.0, 28.0))
+				if field.path_dist(at.x, at.y) > 5.0 and String(world.biome_at(_center + at)) == "LOWLAND_FOREST":
+					falls.append(_center + at)
+					break
+	rows = rows.filter(func(row: Dictionary) -> bool: return not (String(row["kind"]) in ["fern", "forest_patch", "shrub", "sapling_conifer", "sapling_broad"] and falls.any(func(f: Vector2) -> bool: return f.distance_to(row["xz"]) < 2.6)))
+	for f: Vector2 in falls:
+		rows.append_array(Floor.deadfall(f, rng))
 	rows = rows.filter(func(row: Dictionary) -> bool: return not _in_room(row["xz"]))
 	return Floor.build(root, world, rows, main.get_meta("scenery_assets"), spawn, minute)
 
@@ -397,6 +462,8 @@ func clear() -> void:
 	_merge = Merge.new()
 
 func build_tick(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dictionary, seed_value: int = 7, minute: int = 720, tick: Signal = Signal()) -> Dictionary:
+	if _region(world):
+		return {"ok": false, "code": "NO_FOREST"}
 	clear()
 	_keep = _rooms_of(parent)
 	var mark: int = Time.get_ticks_usec()
@@ -441,10 +508,20 @@ func build_tick(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dicti
 	_has_center = true
 
 	var field: RefCounted = Field.new(seed_value)
-	var trees: RefCounted = Trees.new()
-	var trunks: Array = trees.run(field, assets, seed_value, 68.0)
-	var grass: RefCounted = Grass.new()
-	var grass_result: Dictionary = await grass.run_tick(field, trees, trunks, seed_value, Rect2(-48, -48, 96, 96), tick)
+	var placed: Dictionary = await _native_place_tick(assets, seed_value, tick)
+	var trunks: Array = placed.get("trunks", [])
+	var grass_result: Dictionary = placed.get("grass", {})
+	used_native = placed.has("trunks")
+	if used_native:
+		var reader: Object = preload("res://core/game_data.gd").bake_reader()
+		var baked: Variant = reader.call("grass_field", seed_value, Rect2(-48, -48, 96, 96), trunks) if reader != null else null
+		if baked is Dictionary:
+			grass_result = baked
+	else:
+		var trees: RefCounted = Trees.new()
+		trunks = trees.run(field, assets, seed_value, 68.0)
+		grass_result = await Grass.new().run_tick(field, trees, trunks, seed_value, Rect2(-48, -48, 96, 96), tick)
+	mark = Time.get_ticks_usec()
 
 	var entries: Array = []
 	var tree_count: int = 0
@@ -479,7 +556,7 @@ func build_tick(parent: Node3D, world: RefCounted, spawn: Vector2, assets: Dicti
 			if String(wf.get("kind", "")) != "DRY":
 				continue
 		var new_xf: Transform3D = _make_xform(xf, pos, world)
-		floor_rows.append_array(Floor.around_tree(pos, float(td.get("trunk", 0.25)), String(td["kind"]) == "tree_conifer", floor_rng))
+		floor_rows.append_array(_with_bark(Floor.around_tree(pos, float(td.get("trunk", 0.25)), String(td["kind"]) == "tree_conifer", floor_rng, bool(td.get("old", false))), assets, td))
 		var offset: Vector2 = pos - _center
 		var c: Vector2i = Vector2i(floori(offset.x / 8.0), floori(offset.y / 8.0))
 		entries.append({"kind": String(td["kind"]), "variant": int(td["variant"]), "c": c, "xf": new_xf, "custom": td["custom"]})

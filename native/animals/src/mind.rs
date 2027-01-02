@@ -7,8 +7,8 @@ use godot::prelude::*;
 pub struct Sense {
     pub at: V2,
     vel: V2,
-    speed: f64,
-    noise: f64,
+    pub speed: f64,
+noise: f64,
     sight: f64,
     still: f64,
     /// 바람이 부는 쪽과 빠르기(m/s)
@@ -136,7 +136,7 @@ impl Mind {
         }
         // 바람 아래에서는 냄새를 맡는다: 보이지 않아도 그쪽을 본다(냄새만으로는 달아나지 않는다)
         let gust = f64::from(sense.wind.len());
-        if nose > 0.0 && gust > 0.5 && away > 0.01 && away <= nose * minf(1.0, gust / 3.0) && shy.is_some_and(|s| sense.still <= s[2]) {
+        if nose > 0.0 && gust > 0.5 && away > 0.01 && away <= nose * minf(1.0, gust / 3.0) && shy.is_some() && sense.still <= 0.0 {
             let along = (f64::from(pos.x) - f64::from(at.x)) / away * f64::from(sense.wind.x) / gust + (f64::from(pos.y) - f64::from(at.y)) / away * f64::from(sense.wind.y) / gust;
             if along > 0.75 {
                 level = maxf(level, 0.6);

@@ -4,13 +4,17 @@ extends RefCounted
 const Grid := preload("res://core/grid.gd")
 const GRID_SIZE := 128
 const CELL_COUNT := 16384
-const CLOSER_M := 6.0  # 칸 가운데(덤불에서 16m)에서 집 쪽 덤불로 다가선 거리. 16m 밖의 밤송꼬리는 화면에서 몇 화소뿐이다
+const CLOSER_M := 6.0  # 칸 가운데(덤불에서 16m)에서 집 쪽 덤불로 다가선 거리. 16m 밖의 청설모는 화면에서 몇 화소뿐이다
 
 static var prefer := -1  # 섬 모양 2: 지금 섬의 시작 덤불 칸(core/simulation.gd new_game 이 정한다). 1에서는 -1
+
+static var fixed := Vector2.INF  # 다른 동네: 정해 둔 시작 자리. 섬에서는 INF
 
 static func pick(passable: PackedByteArray, plants: Dictionary, homes: PackedInt32Array) -> Dictionary:
 	if passable.size() != CELL_COUNT:
 		return {"ok": false}
+	if fixed.is_finite():
+		return {"ok": true, "position": fixed, "home_cell_id": Grid.cell_id(Grid.world_to_cell(fixed)), "reason": "REGION"}
 	if not plants.has("P03"):
 		return {"ok": false}
 	var raw_p03: Variant = plants["P03"]

@@ -74,7 +74,7 @@ static func box_in_view(box: AABB, planes: Array) -> bool:
 			return false
 	return true
 
-## 물 조각이나 갯바위 웅덩이가 하나라도 시야에 걸리는가. 알 수 없으면 참(그린다)
+## 거울을 쓰는 물(호수, 습지)이 하나라도 시야에 걸리는가. 갯바위 웅덩이는 거울을 쓰지 않는다. 알 수 없으면 참(그린다)
 static func water_in_view(world: Object, camera: Camera3D, aspect: float) -> bool:
 	if world == null or camera == null or not camera.is_inside_tree() or not world.has_method("get_water_view"):
 		return true
@@ -87,12 +87,6 @@ static func water_in_view(world: Object, camera: Camera3D, aspect: float) -> boo
 	for root: Variant in (chunks as Dictionary).values():
 		if root is Node and is_instance_valid(root) and _any_mesh_in_view(root as Node, planes):
 			return true
-	for coord: Variant in (terrain as Dictionary):
-		var mi: Variant = (terrain as Dictionary)[coord]
-		if mi is Node and is_instance_valid(mi):
-			var pools: Node = (mi as Node).get_node_or_null("TidePools_%d_%d" % [coord.x, coord.y])
-			if pools != null and _any_mesh_in_view(pools, planes):
-				return true
 	return false
 
 static func _any_mesh_in_view(root: Node, planes: Array) -> bool:

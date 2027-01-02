@@ -3,14 +3,14 @@
 extends RefCounted
 
 ## [{"t": 시설의 자리, "r": 시설 좌표의 네모, "long": 길게 뻗은 것인가}]. main 아래 SettlementRoot를 본다
-static func of(main: Node) -> Array:
+static func of(main: Node, only: Array = []) -> Array:
 	var out: Array = []
 	var places: Node = main.get_node_or_null("SettlementRoot") if main != null else null
 	if places == null:
 		return out
 	for child: Node in places.get_children():
 		var node := child as Node3D
-		if node == null or not node.has_meta("structure_type"):
+		if node == null or not node.has_meta("structure_type") or not (only.is_empty() or only.has(String(node.get_meta("structure_type")))):
 			continue
 		match String(node.get_meta("structure_type")):
 			"cabin":
@@ -19,6 +19,10 @@ static func of(main: Node) -> Array:
 				_add(out, node.transform, Rect2(-2.0, -1.6, 4.0, 5.4))
 			"lookout":
 				_add(out, node.transform, Rect2(-2.0, -2.0, 4.0, 4.8))
+			"upo_boats":
+				_add(out, node.transform, Rect2(-3.5, -3.5, 7.0, 7.0), true)  # 배가 풀과 고사리에 묻히지 않게
+			"upo_blind":
+				_add(out, node.transform, Rect2(-2.0, -1.4, 4.0, 4.0), true)
 			"farmland":
 				_add(out, node.transform, Rect2(-2.6, -1.9, 5.2, 3.8))
 			"bridge":
@@ -49,6 +53,9 @@ static func of(main: Node) -> Array:
 				if walkway != null:
 					_add(out, node.transform * walkway.transform, Rect2(-1.1, 0.0, 2.2, float(walkway.get_meta("reach", 0.0))), true)
 	return out
+
+## 비를 가리는 시설. 밭과 배 자리는 하늘이 열려 있다
+const ROOFED: Array = ["cabin", "camp", "lookout", "upo_blind", "bridge", "wetland_deck", "dock"]
 
 static func _add(out: Array, t: Transform3D, r: Rect2, long: bool = false) -> void:
 	out.append({"t": t, "r": r, "long": long})

@@ -7,7 +7,7 @@ const SEED := 7
 const RECT := Rect2(-48, -48, 96, 96)
 const SCATTER_SRC: Array = ["world/scatter.gd", "world/scatter_rules.gd", "world/scatter_patches.gd", "world/terrain.gd", "world/hydrology.gd",
 	"world/stream_bed.gd", "world/biomes.gd", "world/water.gd", "world/world_builder.gd", "core/grid.gd", "render/terrain_mesh.gd",
-	"world/shape2.gd", "world/shape2_data.gd", "world/woods2.gd", "world/woods2_data.gd"]  # 섬 모양 2(없으면 빈 값)
+	"world/shape2.gd", "world/shape2_data.gd", "world/woods2.gd", "world/woods2_data.gd", "world/silver_grass.gd"]  # 섬 모양 2(없으면 빈 값)
 const GRASS_SRC: Array = ["grove/field.gd", "grove/trees.gd", "grove/grass.gd"]
 
 var _manifest: Variant = null

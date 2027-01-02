@@ -151,7 +151,8 @@ func _rest(host: Node, visual: Node3D, delta: float) -> void:
 		_sit += delta
 		_slid = minf(1.0, _slid + delta * 2.0)
 		var off: Vector3 = visual.global_transform.affine_inverse() * _seat
-		off = Vector3(off.x * _slid, maxf(off.y - HIP_M, -0.11), off.z * _slid)  # 땅이 돋은 곳에서는 발이 묻히지 않게
+		# m16: 선 자리가 야영지 바닥보다 48cm 높으면 -0.11 에서 막혀 엉덩이가 24cm 떴다. 발은 foot_plant.seat 가 땅에 다시 놓는다
+		off = Vector3(off.x * _slid, maxf(off.y - HIP_M, -0.5), off.z * _slid)
 		visual.set_meta("sit", "sit_write" if fmod(_sit, 24.0) > 12.0 else "sit_idle")
 		visual.set_meta("sit_at", off)
 		visual.set_meta("sit_turn", wrapf(_face - visual.global_rotation.y, -PI, PI) * _slid)

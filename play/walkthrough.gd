@@ -173,7 +173,7 @@ func play(seed_value: int, data: Dictionary) -> Dictionary:
 				else:
 					player = _move_toward(player, actor_pos, SPRINT_METERS_PER_MINUTE)
 		var state3: Dictionary = case_obj.get_state()
-		if bool(state3.get("solved", false)) and str(state3.get("name", "")) == "밤송꼬리":
+		if bool(state3.get("solved", false)) and str(state3.get("name", "")) == "청설모":
 			return _row(seed_value, true, "", "", sim.get_total_minutes(), marks, notes, trace_minutes, saw, sight_minute, case_obj, sim)
 	var final_state: Dictionary = case_obj.get_state()
 	var final_count: int = int(final_state.get("count", 0))

@@ -38,6 +38,24 @@ func _vector3_finite(v: Vector3) -> bool:
 	return is_finite(v.x) and is_finite(v.y) and is_finite(v.z)
 
 
+## 불러온 뒤: 내려앉던 몸을 제 높이로 돌리고 먼지를 거둔다
+func reset(host: Variant) -> void:
+	if not (host is Object):
+		return
+	var h: Object = host
+	var player: Variant = h.get("_player")
+	var rig: Variant = (player as Node).get_node_or_null("PlayerVisual/PlayerRig") if player is Node else null
+	if rig is Node3D and _meta_float(h, "landing_elapsed", -1.0) >= 0.0:
+		(rig as Node3D).position.y = _meta_float(h, "landing_baseline_y", (rig as Node3D).position.y)
+	var dust: int = _meta_int(h, "landing_dust_handle", -1)
+	var particles: Variant = _particles_of(h)
+	if dust >= 1 and particles != null and (particles as Object).has_method("release"):
+		(particles as Object).call("release", dust)
+	for key: String in ["landing_prev_vy", "landing_elapsed", "landing_depth", "landing_baseline_y", "landing_dust_handle"]:
+		if h.has_meta(key):
+			h.remove_meta(key)
+
+
 func tick(host: Variant, delta: float) -> Dictionary:
 	if host == null or not (host is Object) or not is_instance_valid(host):
 		return {"ok": false}

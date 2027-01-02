@@ -7,7 +7,7 @@ const MODULES: Array = [
 	"res://scenes/motion_held.gd", "res://scenes/motion_look.gd",
 	"res://scenes/motion_book.gd", "res://scenes/motion_landing.gd", "res://scenes/motion_weather.gd",
 	"res://scenes/motion_breath.gd", "res://scenes/motion_ripple.gd", "res://scenes/motion_swim.gd",
-	"res://scenes/motion_frog.gd", "res://scenes/motion_notice.gd",
+	"res://scenes/motion_frog.gd", "res://scenes/motion_notice.gd", "res://scenes/motion_gaze.gd",
 	"res://scenes/motion_dust.gd", "res://scenes/motion_fish.gd", "res://scenes/motion_camp.gd",
 	"res://scenes/motion_wade.gd", "res://scenes/motion_rest.gd",
 	"res://scenes/motion_head.gd",  # 늦게 도는 것 가운데 맨 마지막: 시선이 돌린 목을 아무도 덮지 않게

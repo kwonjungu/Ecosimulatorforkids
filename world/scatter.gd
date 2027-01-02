@@ -24,7 +24,7 @@ static func old_water(world: RefCounted) -> RefCounted:
 	return OldWater.new(world) if Water.unified and world.has_method("classic_water_at") else world
 
 ## 바닷물이 드나드는 자리에 있어도 되는 것. 나머지 뭍 식물은 만조선 위에만 난다
-const SHORE: PackedStringArray = ["clump", "lichen_rock", "standing_stone", "shells", "wrack_line", "driftwood_log", "driftwood_small", "log", "reed", "reed_bed", "marsh_plant"]
+const SHORE: PackedStringArray = ["clump", "lichen_rock", "standing_stone", "shells", "wrack_line", "driftwood_log", "driftwood_small", "log", "reed", "reed_bed", "cattail", "marsh_plant"]
 const Ground := preload("res://render/terrain_mesh.gd")
 const Footing := preload("res://render/step_ground.gd")
 const REEDS: PackedStringArray = ["reed", "reed_bed", "cattail"]
@@ -61,6 +61,16 @@ static func _reed_fits(world: RefCounted, kind: String, pos: Vector2, biome: Str
 				return true
 	return false
 
+## 갈대와 부들이 나는 물가: 물에서 이 거리(m) 안. 규칙 표의 거리가 더 멀어도 여기서 자른다 (판정 01-01 20:50)
+const REED_REACH := 2.0
+
+static func water_within(world: RefCounted, pos: Vector2, minute: int = 720, weather: Dictionary = {}) -> bool:
+	for reach: float in [1.0, REED_REACH]:
+		for i: int in 8:
+			if float((world.water_at(pos + Vector2.from_angle(TAU * i / 8.0) * reach, minute, weather) as Dictionary).get("depth", 0.0)) > 0.05:
+				return true
+	return false
+
 ## 수련과 개구리밥이 뜰 수 있는 물인가: 만조에도 바닷물이 아니고, 보이는 바닥 위로 물이 있다(12-31: 바다와 모래 위에 수련 잎이 깔려 있었다)
 static func _fresh_pool(world: RefCounted, pos: Vector2, now: Dictionary) -> bool:
 	if String(now.get("kind", "")) == "OCEAN" or String((world.water_at(pos, HIGH_TIDE_MIN, {}) as Dictionary).get("kind", "")) == "OCEAN":
@@ -88,6 +98,9 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 		return {}
 	if chunk.x < 0 or chunk.x > 31 or chunk.y < 0 or chunk.y > 31:
 		return {}
+	var ways_r: Variant = world.get("_waterways")  # 다른 동네는 덮개로 놓는다(U5). 강화도에서는 지나간다
+	if ways_r is Dictionary and (ways_r as Dictionary).has("region"):
+		return preload("res://world/region_scatter.gd").new().place(world, chunk, assets, seed_value, keep_out)
 	var chunk_rect: Rect2 = Rect2(Vector2(-1024.0 + float(chunk.x) * 64.0, -1024.0 + float(chunk.y) * 64.0), Vector2(64.0, 64.0)).grow(0.1)
 	# 이 청크에 닿는 것만 추린다. 비울 곳이 이천 개를 넘어, 심을 때마다 전부 훑으면 청크 하나가 1초 넘게 걸린다
 	var near_keep: Array = []
@@ -150,7 +163,7 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 			var variants: Array = variants_v
 			if variants.is_empty():
 				continue
-			var is_adult: bool = kind == "tree_conifer" or kind == "tree_broad" or kind == "wind_pine"
+			var is_adult: bool = kind == "tree_conifer" or kind == "tree_broad" or kind == "wind_pine" or kind == "willow_old" or kind == "willow_young"
 			var per: float = float(row.get("per_100m2", 0.0))
 			var mult: float = 1.6 if is_adult else 3.0
 			var thicket: bool = thickets and kind == "shrub" and biome_name == "MEADOW"
@@ -274,11 +287,16 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 					continue
 				if (kind == "dune_grass" or kind == "driftwood_root") and [0, 360, 540].any(func(tm: int) -> bool: return float((ask.water_at(pos, tm, {}) as Dictionary).get("depth", 0.0)) > 0.05):
 					continue
+				if kind == "cattail" and float(w.get("depth", 0.0)) > 0.5:  # 부들은 얕은 물까지만
+					continue
 				var near_top: float = -INF  # 가까운 물의 수면. 물칸 옆의 마른 칸도 땅이 이보다 낮으면 물에 잠겨 보인다
-				if has_near:
+				if has_near or REEDS.has(kind):
 					var near_found: bool = false
-					for dir_v2 in dirs:
-						var nw_pos: Vector2 = pos + dir_v2 * near_max
+					var offsets: Array = []  # 갈대와 부들은 규칙 표의 거리 대신 물 2 m 안 (판정 01-01 20:50)
+					for reach: float in ([0.0, 1.0, REED_REACH] if REEDS.has(kind) else [near_max]):
+						offsets.append_array(dirs.map(func(v: Vector2) -> Vector2: return v * reach))
+					for offset: Vector2 in offsets:
+						var nw_pos: Vector2 = pos + offset
 						var w2: Dictionary = ask.water_at(nw_pos, 720, {})
 						if float(w2.get("depth", 0.0)) > 0.05:
 							near_found = true
@@ -289,7 +307,7 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 				if REEDS.has(kind) and (reed_stand(pos) <= 0.0 or not _reed_fits(ask, kind, pos, cand_biome, dirs)):
 					continue
 				var h: float = world.height_at(pos)
-				if kind == "marsh_plant" and (near_top - h > 0.15 or Footing.at(world, pos) in ["mud", "sand"]):  # 펄과 모래에는 안 난다
+				if kind == "marsh_plant" and (near_top - h > 0.15 or Footing.before_t100(world, pos) in ["mud", "sand"]):  # 펄과 모래에는 안 난다
 					continue
 				var hx: float = world.height_at(pos + Vector2(1.0, 0.0))
 				var hz: float = world.height_at(pos + Vector2(0.0, 1.0))
@@ -375,6 +393,8 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 					y = h - float(piece.get("height", 0.0)) * s / 3.0
 				var xform: Transform3D = Transform3D(basis, Vector3(pos.x, y, pos.y))
 				var custom: Color = Color(rng.randf(), rng.randf(), rng.randf(), range_m_v / 100.0)
+				if kind == "marsh_plant" and Footing.at(world, pos) in ["mud", "sand"]:  # t100: 화면에서 펄·모래인 자리. 난수를 다 뽑은 뒤에 빼야 뒤의 나무와 바위가 그대로다
+					continue
 				if not result.has(out_kind):
 					result[out_kind] = []
 				if not placed_by_kind.has(kind):
@@ -388,7 +408,129 @@ func place(world: RefCounted, chunk: Vector2i, assets: Dictionary, seed_value: i
 				if is_adult:
 					adult_positions.append(pos)
 	Story.new().add(world, chunk, result, assets, seed_value, near_keep)
+	_clear_camp_rocks(world, result)
+	if not edge.is_empty():
+		preload("res://world/scatter_flowers.gd").dress(world, chunk, result, assets, seed_value, near_keep)  # 들꽃 1판
+		_cluster(world, result, edge, near_keep, (assets["sward_low"] as Array).size() if assets.has("sward_low") else 0)
+		_herb_kinds(world, result, (assets["herb"] as Array).size() if assets.has("herb") else 0)
+	preload("res://world/silver_grass.gd").add(world, chunk, assets, seed_value, near_keep, result)  # t114
+	_rock_foot(world, result, assets, seed_value, near_keep)
 	return result
+
+## t115: 바위 밑 30cm 에 낙엽과 짧은 풀이 모인다. 바위마다 자기 난수라 다른 놓기의 차례는 그대로다
+const FOOT_ROCKS: PackedStringArray = ["rock", "boulder"]
+const FOOT_KINDS: Array = [["leaf", 5, 55.0], ["grass_short", 6, 55.0]]  # 종류, 바위 하나에, 끝거리 m
+
+static func _rock_foot(world: RefCounted, result: Dictionary, assets: Dictionary, seed_value: int, keep: Array) -> void:
+	var rng := RandomNumberGenerator.new()
+	for rock: String in FOOT_ROCKS:
+		for item: Dictionary in result.get(rock, []):
+			var xform: Transform3D = item["xform"]
+			var at := Vector2(xform.origin.x, xform.origin.z)
+			if not String(world.biome_at(at)) in ["MEADOW", "LOWLAND_FOREST", "RIDGE"]:
+				continue
+			var radius: float = float((assets[rock][int(item["variant"])] as Dictionary).get("radius", 0.0)) * xform.basis.x.length()
+			if radius < 0.15:
+				continue
+			rng.seed = hash(Vector3i(roundi(at.x * 100.0), roundi(at.y * 100.0), seed_value))
+			for row: Array in FOOT_KINDS:
+				if not assets.has(row[0]) or (assets[row[0]] as Array).is_empty():
+					continue
+				var side: float = rng.randf() * TAU  # 한쪽에 몰려 모인다
+				for k: int in int(row[1]):
+					var turn: float = side + rng.randfn(0.0, 1.4)
+					var p: Vector2 = at + Vector2.from_angle(turn) * (radius * rng.randf_range(0.85, 1.0) + rng.randf_range(0.0, 0.25))
+					var size: float = rng.randf_range(1.4, 2.4) if row[0] == "grass_short" else rng.randf_range(1.2, 1.8)  # 풀 10~25cm
+					var yaw: float = rng.randf() * TAU
+					var variant: int = rng.randi_range(0, (assets[row[0]] as Array).size() - 1)
+					var custom := Color(rng.randf(), rng.randf(), rng.randf(), float(row[2]) / 100.0)
+					var blocked := false
+					for rect: Rect2 in keep:
+						blocked = blocked or rect.has_point(p)
+					if blocked:
+						continue
+					if not result.has(row[0]):
+						result[row[0]] = []
+					(result[row[0]] as Array).append({"variant": variant, "xform": Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * size), Vector3(p.x, float(world.height_at(p)) - 0.005, p.y)), "custom": custom})
+
+## m76: 들풀의 종을 자리에 맞춘다. 변종 0~2 는 볕드는 풀밭(질경이, 쑥), 3~4 는 나무 밑(주름조개풀, 그늘사초). 자리로 셈하므로 난수 차례가 그대로다
+static func _herb_kinds(world: RefCounted, result: Dictionary, count: int) -> void:
+	if count < 5:
+		return
+	for item: Dictionary in result.get("herb", []):
+		var at: Vector3 = (item["xform"] as Transform3D).origin
+		var roll: int = absi(hash(Vector2i(roundi(at.x * 100.0), roundi(at.z * 100.0))))
+		var shade: bool = String(world.biome_at(Vector2(at.x, at.z))) in ["LOWLAND_FOREST", "RIDGE"]
+		item["variant"] = 3 + roll % 2 if shade else roll % 3
+
+const TREE_KINDS: PackedStringArray = ["tree_conifer", "tree_broad", "wind_pine", "sapling_conifer", "sapling_broad"]
+
+## 01-02 판정 3번: 풀은 무리 지고(0.25~1.6배) 풀과 나무 크기는 자리마다 다르다. 셈은 Rust(cluster.rs, 2판: 구운 자료는 이 파일로만 새로 굽는다). 나무는 자리와 차례가 그대로다
+## m72: 짐승이 뜯은 짧은 풀밭에는 키 큰 풀을 눌러 눕히지 않고 짧은 풀 무리를 놓으며 솎지도 않는다.
+## 그 밖의 솎은 자리도 다섯에 셋은 짧은 풀이다. 자리로 셈하므로 난수 차례가 바뀌지 않는다
+const SHORT_FILL := 0.6
+
+static func _cluster(world: RefCounted, result: Dictionary, edge: PackedByteArray, keep: Array, low_count: int = 0) -> void:
+	if not ClassDB.class_exists(&"BionPlace"):
+		return
+	var core: Object = ClassDB.instantiate(&"BionPlace")
+	if not core.has_method("cluster"):
+		return
+	var fill: Array = []
+	for kind: String in result.keys():
+		var tree: bool = TREE_KINDS.has(kind)
+		if not tree and not Patches.COVER.has(kind) and not Patches.SWARD.has(kind):
+			continue
+		var items: Array = result[kind]
+		var points := PackedVector2Array()
+		var classes := PackedByteArray()
+		for item: Dictionary in items:
+			var at: Vector3 = (item["xform"] as Transform3D).origin
+			var xz := Vector2(at.x, at.z)
+			points.append(xz)
+			var band: int = Woods.edge_at(edge, xz + Woods.warp(edge, xz))
+			classes.append(1 if tree else (2 if band == Woods.SHRUB or band == Woods.YOUNG else 0))
+		var rows: PackedFloat32Array = core.call("cluster", points, classes)
+		var out: Array = []
+		var grazed := PackedByteArray()
+		if low_count > 0 and kind != "sward_low" and Patches.SWARD.has(kind):
+			for at: Vector2 in points:
+				grazed.append(1 if Patches.lawn(at) > 0.5 else 0)
+		var stays := PackedByteArray()
+		stays.resize(items.size())
+		for i: int in range(0, rows.size(), 4):
+			stays[int(rows[i])] = 1
+			var item: Dictionary = items[int(rows[i])]
+			var xform: Transform3D = item["xform"]
+			var moved := Vector2(rows[i + 1], rows[i + 2])
+			if moved != Vector2.ZERO:
+				var from: Vector2 = points[int(rows[i])]
+				var rise: float = float(world.height_at(from + moved)) - float(world.height_at(from))
+				var blocked: bool = rise < -0.15  # 물가로 밀려 내려가지 않게
+				for rect: Rect2 in keep:
+					blocked = blocked or rect.has_point(from + moved)
+				if blocked:
+					continue
+				xform.origin += Vector3(moved.x, rise, moved.y)
+			xform.basis = xform.basis.scaled(Vector3.ONE * rows[i + 3])
+			if grazed.size() > 0 and grazed[int(rows[i])] == 1:
+				fill.append({"variant": absi(hash(Vector2i((points[int(rows[i])] * 100.0).round()))) % low_count, "xform": xform, "custom": item["custom"]})
+				continue
+			out.append({"variant": item["variant"], "xform": xform, "custom": item["custom"]})
+		result[kind] = out
+		if low_count == 0 or not Patches.SWARD.has(kind):
+			continue
+		for i: int in items.size():
+			var roll: int = absi(hash(Vector2i((points[i] * 100.0).round())))
+			if stays[i] == 1 or (roll % 1000 >= int(SHORT_FILL * 1000.0) and Patches.lawn(points[i]) <= 0.5):
+				continue
+			var low: Transform3D = items[i]["xform"]
+			low.basis = low.basis.scaled(Vector3.ONE * (0.80 + 0.25 * float((roll / 1000) % 100) / 100.0))
+			fill.append({"variant": (roll / 100000) % low_count, "xform": low, "custom": items[i]["custom"]})
+	if not fill.is_empty():
+		var short: Array = result.get("sward_low", [])
+		short.append_array(fill)
+		result["sward_low"] = short
 
 ## 6_t25 물가 선을 따라 1.5 m 안의 띠: 떠내려온 가지와 뿌리, 자갈, 조개껍데기. 규칙 파일을 바꿔 끼우는 시험이 있어 여기에 둔다
 static func bank_rows(biome: String) -> Array:
@@ -400,3 +542,23 @@ static func bank_rows(biome: String) -> Array:
 		out.append({"kind": r[0], "per_100m2": r[1], "clump": r[2], "scale": [r[3], r[4]], "slope_max": r[5], "near_water_m": [0.0, 1.5],
 				"sink": r[6], "tilt": r[7], "range_m": r[8], "place": "ground"})
 	return out
+
+# 야영지 물건(장작더미는 가운데에서 6.5 m) 둘레에는 바위를 놓지 않는다(판정 01-02). 놓은 뒤에 빼므로 나무 자리와 번호는 그대로다
+const CAMP_ROCK_M := 8.5
+
+static func _clear_camp_rocks(world: RefCounted, result: Dictionary) -> void:
+	if not world.has_method("get_world_data"):
+		return
+	var data: Variant = world.call("get_world_data")
+	var marks: Variant = (data as Dictionary).get("landmarks", {}) if data is Dictionary else {}
+	var cells: Variant = (marks as Dictionary).get("landmarks", {}) if marks is Dictionary else {}
+	if not (cells is Dictionary) or not ((cells as Dictionary).get("camp") is Vector2i):
+		return
+	var camp: Vector2 = preload("res://core/grid.gd").cell_center((cells as Dictionary)["camp"])
+	for kind: Variant in result.keys():
+		var name := String(kind)
+		if not (name.contains("rock") or name.contains("boulder") or name.contains("scree") or name.contains("stone")) or not (result[kind] is Array):
+			continue
+		result[kind] = (result[kind] as Array).filter(func(e: Variant) -> bool:
+			var at: Vector3 = ((e as Dictionary)["xform"] as Transform3D).origin
+			return Vector2(at.x, at.z).distance_to(camp) > CAMP_ROCK_M)

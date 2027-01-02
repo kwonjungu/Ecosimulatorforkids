@@ -6,7 +6,7 @@ const STONES: PackedStringArray = ["stone", "rock", "boulder", "cliff_rock", "st
 const SAPLINGS: PackedStringArray = ["sapling_conifer", "sapling_broad"]
 const FLOWERS: PackedStringArray = ["flower_white", "flower_daisy", "flower_buttercup", "flower_bell", "flower_blue", "flower_mixed"]
 const WIDE: PackedStringArray = ["forest_patch", "sward_low", "sward_dry", "bracket_log", "reed_bed", "sapling_conifer"]  # 넓게 퍼진 것: 낮은 쪽에 맞춘다
-const TREES: PackedStringArray = ["tree_conifer", "tree_broad", "wind_pine"]
+const TREES: PackedStringArray = ["tree_conifer", "tree_broad", "wind_pine", "willow_old", "willow_young"]
 const FRESH: PackedStringArray = ["cattail", "reed", "reed_bed", "marsh_plant", "marsh_marigold"]
 const WET_OK: PackedStringArray = ["lily_pads", "lily_flower", "duckweed", "pond_weed", "kelp", "reed", "reed_bed", "cattail", "marsh_plant", "sea_stack", "stepping_stones", "sunken_log", "drift_posts", "shells", "wrack_line", "kelp_heap", "pebble_band", "driftwood_log", "driftwood_small", "driftwood_root", "log", "stone", "rock", "boulder", "cliff_rock", "stream_stones", "scree", "rock_slab", "lichen_rock", "sea_rock", "tide_pool_rock", "beach_stones", "mussel_rock", "standing_stone", "meadow_stones", "clump"]
 const ROOT_M := 0.45  # 크기 1 인 나무의 뿌리목 반지름
@@ -56,6 +56,7 @@ static func apply(world: Object, origin: Vector2, result: Dictionary, assets: Di
 			_lower(world, row, assets.get(kind, []))
 	_slabs(world, result, assets.get("rock_slab", []))
 	_tussocks(world, result, assets)
+	result.erase("lily_flower")  # m88: 섬은 10월 초다. 수련 꽃은 9월에 지고 잎만 남는다. 다 놓은 뒤에 걷어 다른 것의 자리는 그대로다
 	if not _any_water(world, origin):
 		return
 	for kind: String in result.keys():
@@ -250,7 +251,11 @@ static func _tussocks(world: Object, result: Dictionary, assets: Dictionary) -> 
 			lie = (down.normalized() + lie * 0.35).normalized()
 		var ahead := Vector3(lie.x, 0.0, lie.y).rotated(Vector3.UP, (luck - 0.5) * 0.6)
 		ahead = (ahead - normal * ahead.dot(normal)).normalized()
-		xf.basis = Basis(ahead, normal, ahead.cross(normal)).scaled_local(Vector3.ONE * size)
+		var up: Vector3 = normal
+		if down.length() > 0.08:  # 둥근 공으로 서지 않게: 내리막으로 쓰러뜨리고 길고 납작하게
+			up = (normal + Vector3(down.x, 0.0, down.y).normalized() * 0.45).normalized()
+			ahead = (ahead - up * ahead.dot(up)).normalized()
+		xf.basis = Basis(ahead, up, ahead.cross(up)).scaled_local(Vector3(1.3, 0.55, 0.9) * size)
 		xf.origin = Vector3(at.x, float(world.height_at(at)) - 0.03 * size, at.y)
 		row["xform"] = xf
 		kept.append(row)

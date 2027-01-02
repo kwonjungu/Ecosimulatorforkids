@@ -39,7 +39,7 @@ func record(host: Variant, animals: Array, minute: int, first_minute_frame: bool
 		var sid: String = str(row.get("species_id", ""))
 		if row.has("turn_still") and state.has(row.get("agent_id", -1)):
 			continue
-		if sid == "A02" or sid == "A03" or sid == "A06" or sid == "A09":
+		if sid == "A03" or sid == "A06" or sid == "A09":
 			continue
 		var loco: String = str(Wander._profile(sid).get("loco", ""))
 		if loco != "land" and loco != "amphibious":
@@ -116,6 +116,12 @@ func record(host: Variant, animals: Array, minute: int, first_minute_frame: bool
 			kills += 1
 			if log.has_method("name_hunter"):
 				log.name_hunter(minute, c, kill[0], kill[2])
+			# 눈에 보이는 사냥(hunt.gd)이 이 자리에서 잡는 모습을 한 번 보인다
+			var store: Variant = sim.get("_squirrel")
+			if store is Dictionary and kill[2] == "A09" and kill[0] in ["A05", "A06"]:
+				var waiting: Array = (store as Dictionary).get("hunt_kills", [])
+				waiting.append({"victim": kill[0], "at": center, "age": 0.0})
+				(store as Dictionary)["hunt_kills"] = waiting
 	return {"ok": true, "moves": moves, "forages": forages, "kills": kills}
 
 # take_kills 가 없는 생태계(계약 시험 C465 의 가짜)만 쓰는 옛 방식: 장부의 증가와 최근 칸

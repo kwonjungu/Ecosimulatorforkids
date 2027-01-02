@@ -52,6 +52,8 @@ const ACTION_TURN_SEC := 0.2
 # 쭈그리기 동작(forge/player/build_moves_crouch.py). 살피기와 줍기 클립은 시간 0..1 이 동작의 진행도다
 const MOVES_PATH := "res://assets/models/player_moves_crouch.glb"
 const LOOK_PATH := "res://assets/models/player_moves_look.glb"
+# 점프, 넘기, 오르기(forge/player/build_moves_jump.py). 클립의 0..1 이 player/vault.gd 가 적는 진행도다
+
 const MOVE_ACTION_CLIPS: Dictionary = {"inspect": "inspect_kneel", "pick_low": "pick_ground", "pick_high": "pick_waist", "drink": "drink_kneel"}
 const KNEEL_CLIPS: Array[String] = ["inspect_kneel", "pick_ground", "drink_kneel"]  # 자세가 클립에 다 있어 손 뻗기는 어깨와 팔, 고개만 쓴다
 const SNEAK_WALK_STRIDE: float = 0.492
@@ -82,6 +84,8 @@ var _swim_saved: Dictionary = {}
 var _swim_on: Skeleton3D = null
 const SWIM_PACE: Dictionary = {"swim_breast": 0.9, "swim_crawl": 1.3}
 
+const JUMP_PATH := "res://assets/models/player_moves_jump.glb"
+
 func setup(lod0: Variant, lod1: Variant = null) -> Dictionary:
 	if not _rigs.is_empty() or not _make_rig(lod0):
 		return {"ok": false}
@@ -89,6 +93,7 @@ func setup(lod0: Variant, lod1: Variant = null) -> Dictionary:
 	add_moves(preload("res://core/game_data.gd")._asset(MOVES_PATH))
 	add_moves(preload("res://core/game_data.gd")._asset(SWIM_PATH))
 	add_moves(preload("res://core/game_data.gd")._asset(LOOK_PATH))
+	add_moves(preload("res://core/game_data.gd")._asset(JUMP_PATH))
 	for skeleton_value: Skeleton3D in _skeletons:
 		if skeleton_value == null or skeleton_value.find_bone("hand1") < 0 or skeleton_value.find_bone("pack") < 0:
 			continue
@@ -174,7 +179,10 @@ func tick(speed: float, delta: float, normal: Vector3, distance: float, inspect:
 	if not (result is Dictionary) or not bool(result.get("ok", false)):
 		return {"ok": false}
 	var player: AnimationPlayer = _player_of(selected)
-	if not _action.is_empty() and clip == MOVE_ACTION_CLIPS.get(_action["kind"], ""):
+	var stunt: Dictionary = _stunt()
+	if not stunt.is_empty():
+		player.seek(clampf(float(stunt["phase"]), 0.0, 1.0) * player.get_animation(clip).length, true)
+	elif not _action.is_empty() and clip == MOVE_ACTION_CLIPS.get(_action["kind"], ""):
 		player.seek(clampf(float(_action["phase"]), 0.0, 1.0) * player.get_animation(clip).length, true)
 	_plant.phase = -1.0
 	if gait and player.current_animation == clip:  # 걷는 다리의 길(walk_gait)이 동작의 걸음 위상을 따른다
@@ -186,8 +194,8 @@ func tick(speed: float, delta: float, normal: Vector3, distance: float, inspect:
 	_turn_to_action(delta)
 	var body: CharacterBody3D = _body()
 	# 사람은 비탈에서도 곧게 선다. 땅에 맞추는 것은 foot_plant가 발마다 한다
-	_align_to_ground(selected, _skeletons[lod], normal if body == null else Vector3.UP, clip)
-	var afloat: bool = SWIM_LIFT.has(clip)
+	_align_to_ground(selected, _skeletons[lod], normal if body == null else stunt.get("up", Vector3.UP), clip)  # 사다리에서는 사다리만큼 기댄다
+	var afloat: bool = SWIM_LIFT.has(clip) or not stunt.is_empty()  # 발이 땅에 없는 동안은 발을 땅에 맞추지 않는다
 	if lod == 0 and body != null and (clip == "swim_crawl" or clip == "swim_breast") and body.get("swim_surface") is float:
 		_swim_shape(_skeletons[lod], selected, clip, float(body.get("swim_surface")))
 	if lod == 0 and body != null and clip.begins_with("sit_") and get_parent().has_meta("sit_at"):
@@ -196,7 +204,7 @@ func tick(speed: float, delta: float, normal: Vector3, distance: float, inspect:
 		_plant.apply(_skeletons[lod], body, delta, body.is_on_floor())
 	if lod == 0 and body != null:
 		_wade.hold(_skeletons[lod], float(body.get_meta("wade_depth", 0.0)) if _action.is_empty() and not afloat else 0.0, delta, speed)
-	if lod == 0 and not _action.is_empty():
+	if lod == 0 and not _action.is_empty() and stunt.is_empty():
 		_apply_action(_skeletons[lod])
 	for held: Node3D in _held_items:
 		if is_instance_valid(held):
@@ -205,7 +213,14 @@ func tick(speed: float, delta: float, normal: Vector3, distance: float, inspect:
 	_last_lod = lod
 	return {"ok": true, "clip": clip, "lod": lod, "rate": player.speed_scale}
 
+## 뛰거나 넘는 중이면 그 동작과 진행도. 동작이 없는 몸이면 빈 사전이라 예전처럼 움직인다
+
 func _select_clip(speed: float, delta: float, inspect: bool) -> String:
+	var stunt: Dictionary = _stunt()
+	if not stunt.is_empty():
+		_gather_remaining = 0.0
+		_last_clip = String(stunt["clip"])
+		return _last_clip
 	var swimmer: CharacterBody3D = _body()
 	if swimmer != null and swimmer.get("swimming") == true and _player_of(_rigs[0]).has_animation("swim_idle"):
 		_last_clip = "swim_idle" if speed < 0.15 else ("swim_crawl" if speed > 1.1 else "swim_breast")
@@ -531,6 +546,9 @@ func _swing_limb(skeleton: Skeleton3D, first: int, loose: int, from: Vector3, to
 
 
 func _apply_foot_offset(rig: Node3D, skeleton: Skeleton3D, clip: String) -> void:
+	if not _stunt().is_empty():  # 뛰거나 오르는 동작은 몸의 길이 따로 있다. 발을 땅에 맞추면 무릎을 굽힌 만큼 바위 속으로 가라앉는다
+		rig.position = Vector3.ZERO
+		return
 	if SWIM_LIFT.has(clip):  # 누운 몸의 발을 땅에 맞추면 1m 가까이 가라앉는다
 		rig.position = Vector3.ZERO
 		var pelvis: int = skeleton.find_bone("pelvis")
@@ -578,6 +596,8 @@ func _finish_portrait(root: Node3D) -> Dictionary:
 		var standard: StandardMaterial3D = mesh_instance.get_active_material(0) as StandardMaterial3D
 		if standard == null or standard.albedo_texture == null:
 			continue
+		if mesh_instance.name == "Player":  # 천은 하늘을 되비치지 않는다. 걸을 때 가랑이의 늘어난 면이 남색 덩어리로 보였다
+			standard.metallic_specular = 0.08  # 덧칠 재질을 씌우지 않고 원래 재질의 값만
 		if mesh_instance.name == "Player" and standard.albedo_texture.get_width() > COAT_DETAIL_MAX:
 			continue  # 큰 그림에는 바늘땀과 깃이 이미 그려져 있다. 덧칠하면 압축이 풀린 그림이 하나 더 올라간다
 		if mesh_instance.name == "Player" and standard.normal_texture != null:
@@ -736,3 +756,10 @@ func set_tool(item_id: String) -> Dictionary:
 	if succeeded:
 		return {"ok": true, "item_id": item_id}
 	return {"ok": false}
+
+func _stunt() -> Dictionary:
+	var body: CharacterBody3D = _body()
+	if body == null or not body.has_meta("stunt"):
+		return {}
+	var row: Dictionary = body.get_meta("stunt")
+	return row if _player_of(_rigs[0]).has_animation(String(row["clip"])) else {}

@@ -48,20 +48,33 @@ static func _part(under: Node3D, label: String, mesh: Mesh, at: Vector3, mat: Ma
 static func _gull() -> Node3D:
 	var gull := Node3D.new()
 	var white := _paint(Color(0.92, 0.92, 0.90))
-	var grey := _paint(Color(0.50, 0.53, 0.58))
+	var grey := _paint(Color(0.36, 0.39, 0.44))  # 괭이갈매기: 짙은 잿빛 등
 	var black := _paint(Color(0.07, 0.07, 0.08))
 	var yellow := _paint(Color(0.93, 0.70, 0.13))
-	var pink := _paint(Color(0.84, 0.56, 0.52))
+	var shank := _paint(Color(0.86, 0.74, 0.22))
+	var red := _paint(Color(0.78, 0.10, 0.06))
 	var body := _part(gull, "Body", GullMesh.mesh("body"), Vector3.ZERO, white)
 	_part(body, "Back", GullMesh.mesh("back"), Vector3.ZERO, grey)
 	var head := _part(gull, "Head", GullMesh.mesh("head"), HEAD_AT, white)
 	_part(head, "Eyes", GullMesh.mesh("eyes"), Vector3.ZERO, black)
-	_part(gull, "Beak", GullMesh.mesh("beak"), HEAD_AT + BEAK_FROM_HEAD, yellow).rotation.z = -PI * 0.5
+	var bill := _part(gull, "Beak", GullMesh.mesh("beak"), HEAD_AT + BEAK_FROM_HEAD, yellow)
+	bill.rotation.z = -PI * 0.5
+	# 부리 끝의 검은 띠와 붉은 점, 꽁지의 검은 띠
+	var reach: float = bill.mesh.get_aabb().end.y
+	for tip: Array in [["BillBand", 0.62, 0.0078, black], ["BillTip", 0.86, 0.0056, red]]:
+		var dot := SphereMesh.new()
+		dot.radius = tip[2]
+		dot.height = float(tip[2]) * 1.6
+		_part(bill, tip[0], dot, Vector3(0.0, reach * float(tip[1]), 0.0), tip[3])
+	var fan := SphereMesh.new()
+	fan.radius = 0.5
+	fan.height = 1.0
+	_part(body, "TailBand", fan, Vector3(-0.148, 0.188, 0.0), black).scale = Vector3(0.030, 0.016, 0.044)
 	for side: float in [-1.0, 1.0]:
 		var letter: String = "L" if side < 0.0 else "R"
 		var wing := _part(gull, "Wing" + letter, GullMesh.mesh("fold", side), Vector3(0.04, 0.19, 0.058 * side), grey)
 		_part(wing, "Tip", GullMesh.mesh("fold_tip", side), Vector3.ZERO, black)
-		_part(gull, "Leg" + letter, GullMesh.mesh("leg"), Vector3(0.0, 0.05, 0.03 * side), pink)
+		_part(gull, "Leg" + letter, GullMesh.mesh("leg"), Vector3(0.0, 0.05, 0.03 * side), shank)
 	return gull
 
 

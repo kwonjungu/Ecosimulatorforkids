@@ -138,4 +138,11 @@ DEALINGS IN THE SOFTWARE.
 ## Mesh2Motion/mesh2motion-app
 https://github.com/Mesh2Motion/mesh2motion-app
 
-The look-around, cautious-walk and sitting motions (`idle-listening`, `confused`, `walk-cautious`, `sitting-idle`, `sitting-writing`) in `assets/models/player_moves_look.glb`, the swimming motions (`swim-idle`, `swim-fwd`, `swim-2`) in `assets/models/player_moves_swim.glb`, the crouch, kneel and pick-up motions in `assets/models/player_moves_crouch.glb` and the walk, jog, run and walk-back motions in `assets/models/player_lod0.glb` and `player_lod1.glb` were adapted from Mesh2Motion animations (commit 342da149). The animations are released under CC0 1.0 Universal (public domain dedication): https://creativecommons.org/publicdomain/zero/1.0/
+The look-around, cautious-walk and sitting motions (`idle-listening`, `confused`, `walk-cautious`, `sitting-idle`, `sitting-writing`) in `assets/models/player_moves_look.glb`, the swimming motions (`swim-idle`, `swim-fwd`, `swim-2`) in `assets/models/player_moves_swim.glb`, the jump, vault, climb and ladder motions (`jump-start`, `jump-air`, `jump-land`, `jump-running`, `climbup-1m-rm`, `ledge-climb-up`, `climb-ladder`) in `assets/models/player_moves_jump.glb`, the crouch, kneel and pick-up motions in `assets/models/player_moves_crouch.glb` and the walk, jog, run and walk-back motions in `assets/models/player_lod0.glb` and `player_lod1.glb` were adapted from Mesh2Motion animations (commit 342da149). The animations are released under CC0 1.0 Universal (public domain dedication): https://creativecommons.org/publicdomain/zero/1.0/
+
+## Copernicus DEM GLO-30 (높이 자료)
+
+- 라이선스: https://docs.sentinel-hub.com/api/latest/static/files/data/dem/resources/license/License-COPDEM-30.pdf
+- 쓴 곳: `data/region_3.res`, `data/island_map3.res`, `data/island_map3_blank.res`, `world/region_3_data.gd`. 30m 간격 높이 자료를 줄이고 다듬어 우포늪의 땅을 만들었다. 원본 자료는 들어 있지 않다.
+- produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+- The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.

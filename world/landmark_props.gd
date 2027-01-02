@@ -59,7 +59,10 @@ func build(parent: Node3D, world: RefCounted, assets: Dictionary) -> Dictionary:
 	var marks: Dictionary = marks_v if marks_v is Dictionary else {}
 	var centers: Array[Vector2] = []
 	var center_by: Dictionary = {}
+	var ways: Dictionary = wd.get("waterways", {}) if wd.get("waterways", {}) is Dictionary else {}
 	for facility: String in FACILITIES:
+		if ways.has("region") and facility != "farmland":  # 우포: 장작, 건조대, 선돌, 자갈 무더기가 없다. 논의 울타리만
+			continue
 		var found: bool = false
 		var center: Vector2 = Vector2.ZERO
 		var lm_name: String = "LM_" + facility

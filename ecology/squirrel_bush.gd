@@ -1,5 +1,5 @@
 # file: ecology/squirrel_bush.gd
-# 밤송꼬리가 걸어가서 먹을 열매 덤불을 고른다. 덤불은 칸 한가운데에 그린다(render/bush_field.gd).
+# 청설모가 걸어가서 먹을 열매 덤불을 고른다. 덤불은 칸 한가운데에 그린다(render/bush_field.gd).
 # 고른 자리는 store["bush"][id] 에 두고 이동(GDScript·Rust)과 일과표가 읽는다. 저장하지 않는다(다시 고르면 된다)
 extends RefCounted
 
@@ -16,7 +16,7 @@ const HOME_M := 24.0      # 집 칸 둘레의 덤불을 먼저 돈다(멀리 떠
 const SEEN := Vector2(9.0, 25.0)  # 사람이 놀라게 하지 않고 볼 수 있는 거리(m)
 const SHOW_M := 14.0
 const EYE_M := 2.0         # 사람 눈길의 높이. 어깨 뒤 카메라는 이보다 높으니 넉넉하다
-const BODY_M := 0.2        # 먹는 밤송꼬리의 가운데 높이
+const BODY_M := 0.2        # 먹는 청설모의 가운데 높이
 const GRASS_M := 0.65      # 가장 흔한 풀(sward_meadow)의 키. 짧은 잔디는 world/scatter_patches.gd height_share
 const SHRUB_M := 1.25        # 덤불 곁에 따로 선 떨기나무(flora_view, 키 2m)가 가리는 반지름
 const LEAF_M := 0.8        # 덤불 잎이 가리는 반지름
@@ -35,7 +35,7 @@ static func plan(store: Dictionary, activation: RefCounted, waterways: Dictionar
 	var mass: Variant = biomass_map.get("P03", null)
 	if not mass is PackedFloat32Array:
 		return
-	# 일과표가 있는 것은 밤송꼬리뿐이다. 켜진 200마리를 베끼지 않고 안쪽 목록을 읽기만 한다
+	# 일과표가 있는 것은 청설모뿐이다. 켜진 200마리를 베끼지 않고 안쪽 목록을 읽기만 한다
 	var live: Variant = activation.get("_active")
 	if not live is Dictionary:
 		live = {}
@@ -101,7 +101,7 @@ static func _choose(store: Dictionary, table: Dictionary, agent: Dictionary, sin
 		if not near.is_empty():
 			open = near
 	# 사람 눈에 보이는 거리의 덤불이 있으면, 그중 풀과 땅과 잎에 덜 가리는 덤불과 자리로 간다(먹는 모습과 자국이 눈앞에 남는다).
-	# 22m 밖의 밤송꼬리는 화면에서 몇 화소뿐이라, 사람 곁에서는 집에서 조금 멀어도 가까운 덤불을 먼저 본다. 다른 밤송꼬리가 맡은 덤불은 뺀다
+	# 22m 밖의 청설모는 화면에서 몇 화소뿐이라, 사람 곁에서는 집에서 조금 멀어도 가까운 덤불을 먼저 본다. 다른 청설모가 맡은 덤불은 뺀다
 	var person: Vector2 = store.get("bush_person", Vector2.INF)
 	var taken: Dictionary = {}
 	for other: int in table:
@@ -169,7 +169,7 @@ static func hidden_share(person: Vector2, stand: Vector2, bush: Vector2, waterwa
 		if q.distance_to(stand) < 0.4:
 			break
 		var over: float = lerpf(eye, body, t) - Wander._bilinear(q, waterways)
-		if over < GRASS_M and over < GRASS_M * Patches.height_share("sward_meadow", q) or (over < 1.6 and q.distance_to(bush) < LEAF_M):
+		if over < GRASS_M and over < GRASS_M * Patches.plain_share("sward_meadow", q) or (over < 1.6 and q.distance_to(bush) < LEAF_M):
 			caught += 1
 			continue
 		var now: int = Grid.cell_id(Grid.world_to_cell(q))

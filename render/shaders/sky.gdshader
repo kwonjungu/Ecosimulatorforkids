@@ -130,7 +130,8 @@ void sky() {
 	// 낮은 뭉게구름: 넓은 무리 무늬(알파)와 덩이 무늬가 있고 없음을 정하고, 잔 덩이(puff)는 가장자리만 깎는다
 	vec4 mass = texture(cloud_noise_tex, uv * 1.25 + wind_offset);
 	vec2 puff_uv = uv * 5.0 + wind_offset * 1.35 + vec2(time_sec * 0.0021, -time_sec * 0.0013);
-	float puff = texture(cloud_noise_tex, puff_uv).b;
+	vec4 fine = texture(cloud_noise_tex, puff_uv);  // t120: 남는 줄(r, g)을 잔결로 쓴다
+	float puff = fine.b;
 	float body = 0.5 + (mass.r * 0.6 + mass.g * 0.4 - 0.5) * 1.35 + (mass.a - 0.5) * 0.9;
 	float edge_at = 0.80 - cloud_coverage * 0.60;
 	float rim_band = 1.0 - smoothstep(edge_at + 0.08, edge_at + 0.24, body);
@@ -148,6 +149,25 @@ void sky() {
 	float toward = 0.5 + (beside.r * 0.6 + beside.g * 0.4 - 0.5) * 1.35 + (beside.a - 0.5) * 0.9;
 	float core = smoothstep(edge_at + 0.08, edge_at + 0.34, cloud);
 	float c2 = clamp(0.60 + (body - toward) * 5.5 + (puff - 0.6) * 0.45 - core * 0.34, 0.0, 1.0);
+	// t120: 맑은 날의 뭉게구름. 흐린 날은 위의 값 그대로다(fair = 0). 그림은 더 읽지 않는다
+	float fair = 1.0 - smoothstep(0.10, 0.45, overcast_blend);
+	if (fair > 0.0) {
+		float base = clamp((toward - body) * 7.0, 0.0, 1.0);  // 해·머리 위쪽이 더 두꺼우면 밑면
+		float near_enough = smoothstep(0.04, 0.30, up_y);  // 먼 구름의 잔결은 지글거린다
+		float lump = puff - 0.55;  // 둥근 알갱이: 꽃양배추 머리
+		float grain = fine.r - fine.g;  // 더 잔 결
+		float band = smoothstep(edge_at - 0.02, edge_at + 0.07, cloud) * (1.0 - smoothstep(edge_at + 0.12, edge_at + 0.32, cloud));  // 빈 하늘에 새 조각은 만들지 않는다
+		float shaped = cloud + (lump * 0.24 + grain * 0.18) * near_enough * band * (1.0 - base * 0.8);
+		float open_soft = mix(0.11, 0.26, base) * (1.0 + low_sun * 0.9);
+		float shaped_cover = smoothstep(edge_at + 0.05 - open_soft * 0.5, edge_at + 0.05 + open_soft * 0.5, shaped);
+		shaped_cover *= mix(0.55, 1.0, smoothstep(edge_at + 0.02, edge_at + 0.24, shaped));  // 끝은 얇아 비친다
+		shaped_cover *= smoothstep(0.015, 0.16, dir.y);
+		// 밝기는 끊기지 않는 기울기: 해 쪽 두께 차, 속 두께, 알갱이와 잔결, 밑면
+		float tone = 0.68 + (body - toward) * 2.2 + (lump * 0.55 + grain * 0.75) * near_enough - core * 0.30 - base * 0.25;
+		cover = mix(cover, shaped_cover, fair);
+		c2 = mix(c2, clamp(tone, 0.0, 1.0), fair);
+		core = mix(core, smoothstep(edge_at + 0.08, edge_at + 0.40, shaped), fair);
+	}
 	// 높은 새털구름: 결을 다른 무늬로 비틀어 줄무늬가 되풀이되지 않게 한다
 	float warp = texture(cloud_noise_tex, high_uv * 0.55 + wind_offset * 0.6 + vec2(0.13, 0.71)).g;
 	vec2 wisp_uv = vec2(high_uv.x * 0.60, high_uv.y * 3.4) + vec2(warp * 0.30, warp * 0.22);
@@ -186,7 +206,7 @@ void sky() {
 	col = mix(col, col * mix(vec3(0.74, 0.78, 0.86), vec3(0.72, 0.55, 0.72), golden), cover * (1.0 - c2) * max(daylight, golden) * (1.0 - overcast_blend));
 	// AgX는 1.0을 회색으로 누르므로 낮의 햇빛 받은 쪽만 2배 남짓까지 올린다. 밑면과 노을, 밤은 그대로
 	float sunlit_gain = 1.4;
-	col *= 1.0 + sunlit_gain * cover * smoothstep(0.35, 0.90, c2) * daylight * (1.0 - golden) * (1.0 - overcast_blend);
+	col *= 1.0 + sunlit_gain * cover * smoothstep(0.35, 0.90, c2) * daylight * (1.0 - golden) * min(1.0 - overcast_blend, 0.40 - overcast_blend / 7.0);  // t120: 흰 곳에도 속결이 남게. t123: 흐려질수록 밝아지지 않는다(0과 0.7 위는 그대로)
 	// 해 둘레의 얇은 가장자리가 빛난다
 	float rim = cover * (1.0 - core) * pow(sun_near, 14.0) * daylight * (1.0 - overcast_blend);
 	col += mix(vec3(1.0, 0.93, 0.80), vec3(1.0, 0.55, 0.20), golden) * rim * 0.85;

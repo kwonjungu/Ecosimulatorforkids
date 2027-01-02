@@ -50,7 +50,7 @@ static func _bind_photo(mat: ShaderMaterial, kind: int) -> void:
 		enabled = enabled and texture != null
 		mat.set_shader_parameter("photo_" + channel, texture)
 	mat.set_shader_parameter("use_photo", enabled)
-	var colors: Array[Color] = [Color("916544"), Color("80796c"), Color("583c32"), Color("b79462"), Color("484e55"), Color("ffbc70"), Color("65452f")]
+	var colors: Array[Color] = [Color("916544"), Color("80796c"), Color("5b4a3c"), Color("b79462"), Color("484e55"), Color("ffbc70"), Color("65452f")]
 	var roughness_values: Array[float] = [0.85, 0.94, 0.8, 0.95, 0.45, 0.22, 0.9]
 	mat.set_shader_parameter("base_color", colors[key])
 	mat.set_shader_parameter("roughness_val", roughness_values[key])
@@ -748,10 +748,10 @@ static func build_lookout(origin: Vector3, yaw_rad: float = 0.0, parent: Node3D 
 	_gable(roof, 2.0, 5.35, 4.0, 0.5)
 	for side: float in [-0.3, 0.3]:
 		ladder.pole(Vector3(side, -1.2, 2.55 + 1.2 / 4.3), Vector3(side, 4.3, 1.55), 0.045)
-	for i in 10:
-		var t: float = (float(i) + 0.5) / 10.0
-		var at: Vector3 = Vector3(0.0, 0.0, 2.55).lerp(Vector3(0.0, 4.3, 1.55), t)
-		rungs.box(at, Vector3(0.72, 0.07, 0.07))
+	# 디딤널은 한 걸음(0.345m)씩, 비탈 아래 땅속부터 마루 바로 밑까지. 마루 위에는 없어야 사람이 지나간다(player/vault.gd)
+	for i in range(-3, 10):
+		var y: float = 0.215 + 0.345 * i
+		rungs.box(Vector3(0.0, y, 2.55 - y / 4.3), Vector3(0.72, 0.07, 0.07))
 	var center: Vector3 = Vector3(1.85, 4.05, 1.5)
 	for dy: float in [-0.15, 0.15]:
 		lantern_frame.box(center + Vector3.UP * dy, Vector3(0.28, 0.06, 0.28))
@@ -865,7 +865,7 @@ static func _build_material(key: int) -> ShaderMaterial:
 	for name in shared:
 		mat.set_shader_parameter(name, shared[name])
 	mat.set_shader_parameter("material_kind", 0 if key == 6 else key)
-	var colors := [Color("916544"), Color("80796c"), Color("583c32"), Color("b79462"), Color("484e55"), Color("ffbc70"), Color("65452f")]
+	var colors := [Color("916544"), Color("80796c"), Color("5b4a3c"), Color("b79462"), Color("484e55"), Color("ffbc70"), Color("65452f")]
 	mat.set_shader_parameter("base_color", colors[key])
 	mat.set_shader_parameter("roughness_val", [0.85, 0.94, 0.8, 0.95, 0.45, 0.22, 0.9][key])
 	mat.set_shader_parameter("metallic_val", 0.65 if key == 4 else 0.0)

@@ -93,6 +93,7 @@ func start_game(seed_value: int = 2026) -> Dictionary:
 	add_child(settlement_root)
 	_world.attach(terrain_root, water_root, settlement_root)
 	var scenery: Dictionary = get_meta("scenery_assets") if has_meta("scenery_assets") else GameData.scenery_assets()
+	scenery = preload("res://world/region_kit.gd").add(scenery, _world)  # 강화도가 아닌 동네의 나무와 풀
 	if not scenery.is_empty(): set_meta("scenery_assets", scenery); _world.set("_talus_assets", scenery)  # 돌무더기도 같은 것을 쓴다
 	_sim.set_minute(390)  # 첫 물 조각과 날씨를 굽기 전에 시작 시각으로 (00:00 조수로 구웠다가 튀지 않게)
 	var minute: int = _current_minute()
@@ -213,6 +214,7 @@ func _process(delta: float) -> void:
 		set_meta("butterflies", butterflies_v)
 	if butterflies_v is Object and (butterflies_v as Object).has_method("update"):
 		(butterflies_v as Object).call("update", self)
+	preload("res://render/small_life.gd").run(self, delta)
 	var speed: float = Vector2(_player.velocity.x, _player.velocity.z).length()
 	var normal: Vector3 = _player.get_floor_normal() if _player.is_on_floor() else Vector3.UP
 	var spring: Node = _player_part("SpringArm3D")
@@ -235,6 +237,7 @@ func _process(delta: float) -> void:
 	if _sky_timer >= 0.5:
 		_sky_timer = 0.0
 		_update_sky()
+	preload("res://scenes/main_sky.gd").face(self)
 	if delta > 0.0 and is_finite(delta):
 		var disp_speed: float = xz.distance_to(get_meta("hint_last_xz") as Vector2) / delta if has_meta("hint_last_xz") else 0.0
 		set_meta("hint_last_xz", xz)
@@ -531,36 +534,34 @@ func _update_view(delta: float) -> void:
 	var center_now_value: Variant = get_meta("view_center", pxz)
 	var center_now: Vector2 = center_now_value as Vector2 if center_now_value is Vector2 else pxz
 	var far: bool = pxz.distance_to(center_now) > 240.0
-	var other_cell: Vector2 = _grove_cell_near(pxz, center_now) if far else Vector2.INF
+	# m89: 숲 무대는 시작 자리 한 곳뿐이다. 걷는 사람을 따라 옮겨 지으면 눈앞의 나무가 모두 바뀌고, 돌아왔을 때 시작 숲도 다른 숲이 된다
+	if not has_meta("view_home"):
+		set_meta("view_home", center_now)
+	var home: Vector2 = get_meta("view_home")
 	var stage: Variant = (get_meta("view_stage") if has_meta("view_stage") else null)
 	var center: Vector2 = center_now
 	var stage_ok: bool = typeof(stage) == TYPE_OBJECT and is_instance_valid(stage) and (stage as Node3D) != null
-	if other_cell != Vector2.INF and not grove.is_empty() and stage_ok and (pxz.distance_to(center_now) <= 300.0 or is_equal_approx(pxz.distance_to(center_now), 320.0)):
-		if not building:
-			_grove_build(grove, pxz)
-			building = true
-		other_cell = Vector2.INF
-	if not stage_ok and far and other_cell != Vector2.INF and not grove.is_empty():  # 지워진 먼 숲은 새 자리에서 나눠 다시 세운다
-		set_meta("view_gone_sec", float(get_meta("view_gone_sec", 0.0)) + delta)
-		if not building and float(get_meta("view_gone_sec")) >= 1.0:  # 1초 머물러야 세운다. 지나치는 자리는 짓지 않는다
-			set_meta("view_gone_sec", 0.0)
-			_grove_build(grove, pxz)
+	if not stage_ok and building:  # 지워진 숲을 짓는 중에 돌아와도 끝나기를 기다린다. 여기서 또 지으면 화면이 멈춘다
 		return
-	if not stage_ok or other_cell != Vector2.INF:
-		if stage_ok:
-			_view_clear((get_meta("view_zone") if has_meta("view_zone") else null), stage)
-		if far and (not stage_ok or pxz.distance_to(center_now) > 300.0):
+	if not stage_ok and has_meta("view_center") and not grove.is_empty() and not has_meta("view_barren") and pxz.distance_to(center_now) > 120.0:  # 걸어서 돌아오는 길: 나눠 짓는다. 숲 한가운데로 옮겨 온 때(불러오기)만 아래에서 바로 짓는다
+		set_meta("view_gone_sec", 0.0 if far else float(get_meta("view_gone_sec", 0.0)) + delta)
+		if float(get_meta("view_gone_sec")) >= 1.0:  # 1초 머물러야 세운다. 지나치는 자리는 짓지 않는다
+			set_meta("view_gone_sec", 0.0)
+			_grove_build(grove, home)
+		return
+	if not stage_ok:
+		if far:
 			return
-		center = pxz
 		var new_stage: Node3D = Node3D.new()
 		new_stage.name = "ViewStage"
 		add_child(new_stage)
 		set_meta("view_stage", new_stage)
 		set_meta("view_zone", null)
 		set_meta("view_animals", [])
-		if not grove.is_empty():
+		if not grove.is_empty() and not has_meta("view_barren"):
+			center = home
 			var zone_v: Variant = preload("res://grove/zone.gd").new()
-			var built: Variant = zone_v.build(new_stage, _world, pxz, grove, 7, _current_minute())
+			var built: Variant = zone_v.build(new_stage, _world, home, grove, 7, _current_minute())
 			if built is Dictionary and bool((built as Dictionary).get("ok", false)):
 				var root: Variant = (built as Dictionary).get("root", null)
 				if root is Node3D and is_instance_valid(root as Node3D):
@@ -570,6 +571,7 @@ func _update_view(delta: float) -> void:
 				set_meta("view_zone", zone_v)
 			else:
 				_view_clear(zone_v, null)
+				_note_barren(built)
 		set_meta("view_center", center)
 	if pxz.distance_to(center) > 300.0 and not building:
 		_view_clear((get_meta("view_zone") if has_meta("view_zone") else null), (get_meta("view_stage") if has_meta("view_stage") else null))
@@ -777,33 +779,6 @@ func _view_clear(zone: Variant, stage: Variant) -> void:
 		set_meta("view_stage", null)
 	set_meta("view_zone", null)
 	set_meta("view_animals", [])
-func _grove_cell_near(pxz: Vector2, old_center: Vector2) -> Vector2:
-	if _world == null or not _world.has_method("get_world_data"):
-		return Vector2.INF
-	var world_data: Variant = _world.get_world_data()
-	var biomes: Variant = (world_data as Dictionary).get("biomes", null) if world_data is Dictionary else null
-	var ids_value: Variant = (biomes as Dictionary).get("biome_ids", null) if biomes is Dictionary else null
-	if not (ids_value is PackedByteArray):
-		return Vector2.INF
-	var ids: PackedByteArray = ids_value as PackedByteArray
-	var base: Vector2i = Grid.world_to_cell(pxz)
-	if base.x < 0 or base.y < 0:
-		return Vector2.INF
-	var old_cell: Vector2i = Grid.world_to_cell(old_center)
-	var best_center: Vector2 = Vector2.INF
-	var best_dist: float = INF
-	var best_id: int = -1
-	for dy: int in range(-6, 7):
-		for dx: int in range(-6, 7):
-			var cell: Vector2i = Vector2i(base.x + dx, base.y + dy)
-			var cid: int = Grid.cell_id(cell)
-			var c: Vector2 = Grid.cell_center(cell)
-			var d: float = c.distance_to(pxz)
-			if cid >= 0 and cid < ids.size() and d <= 80.0 and ids[cid] == 4 and cell != old_cell and (best_id < 0 or d < best_dist or (d == best_dist and cid < best_id)):
-				best_id = cid
-				best_dist = d
-				best_center = c
-	return best_center
 func _setup_homestead(seed_value: int) -> Dictionary:
 	if _world == null: return {"ok": false}
 	var settlement_root: Node3D = get_node_or_null("SettlementRoot") as Node3D
@@ -836,15 +811,26 @@ func _setup_homestead(seed_value: int) -> Dictionary:
 	return result
 signal grove_tick
 
+## 숲이 설 데가 없는 동네(우포). 자리는 바뀌지 않으므로 다시 묻지 않는다
+func _note_barren(built: Variant) -> void:
+	if built is Dictionary and String((built as Dictionary).get("code", "")) in ["NO_FOREST", "NO_ASSETS"]:
+		set_meta("view_barren", true)
+
 func _grove_build(grove: Dictionary, pxz: Vector2) -> void:
 	set_meta("view_building", true)
+	var felled: int = int(get_meta("felled_rev", 0))
 	var zone_v: Variant = preload("res://grove/zone.gd").new()
 	var new_stage: Node3D = Node3D.new()
 	new_stage.name = "ViewStageNext"
 	add_child(new_stage)
 	var built: Variant = await zone_v.build_tick(new_stage, _world, pxz, grove, 7, _current_minute(), grove_tick)
 	set_meta("view_building", false)
-	if not (built is Dictionary and bool((built as Dictionary).get("ok", false))):
+	var built_center: Variant = (built as Dictionary).get("center", null) if built is Dictionary else null
+	var center: Vector2 = built_center as Vector2 if built_center is Vector2 else pxz
+	# 짓는 사이 불러오기로 멀리 옮겼거나 벤 나무가 바뀌었으면 버린다. 거리는 _update_view 처럼 숲 가운데에서 잰다(씨앗 자리에서 재면 짓고 버리기를 되풀이한다)
+	var stale: bool = int(get_meta("felled_rev", 0)) != felled or (is_instance_valid(_player) and Vector2(_player.position.x, _player.position.z).distance_to(center) > 300.0)
+	if stale or not (built is Dictionary and bool((built as Dictionary).get("ok", false))):
+		_note_barren(built)
 		zone_v.call("clear")  # 옛 숲의 거리 단계와 동물은 그대로 둔다
 		if is_instance_valid(new_stage):
 			new_stage.free()
@@ -856,8 +842,6 @@ func _grove_build(grove: Dictionary, pxz: Vector2) -> void:
 		(root as Node3D).name = "GroveRoot"
 	set_meta("view_stage", new_stage)
 	set_meta("view_zone", zone_v)
-	var built_center: Variant = (built as Dictionary).get("center", null)
-	var center: Vector2 = built_center as Vector2 if built_center is Vector2 else pxz
 	set_meta("view_center", center)
 func _player_part(part: String) -> Node:
 	if _player == null or not is_instance_valid(_player):

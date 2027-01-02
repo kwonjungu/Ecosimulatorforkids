@@ -39,7 +39,7 @@ func save_game(host: Variant, slot: String = "quick", later: PackedByteArray = P
 				if notes_value is Array:
 					notes_value = (notes_value as Array).duplicate(true)
 				pack_result["notebook"] = {"trace_notes": notes_value, "trace_note": note_value}
-				pack_result["kill_reads"] = (notebook_obj.get_meta("kill_reads", []) as Array).duplicate(true)
+				pack_result["kill_reads"] = (notebook_obj.get_meta("kill_reads", []) as Array).duplicate(true); pack_result["plant_seen"] = (notebook_obj.get_meta("plant_seen", []) as Array).duplicate()
 		if not bool(pack_result.get("ok", false)):
 			result = {"ok": false, "code": "PACK_FAILED"}
 		else:
@@ -70,7 +70,7 @@ func load_game(host: Variant, slot: String = "quick") -> Dictionary:
 		else:
 			var state_dict: Dictionary = {}
 			if read_result.get("state") is Dictionary:
-				state_dict = read_result.get("state") as Dictionary
+				state_dict = preload("res://play/case.gd").renamed(read_result.get("state") as Dictionary)
 			var has_saved_book: bool = false
 			var saved_book_raw: Variant = null
 			for book_key: String in ["case_book", "case_book_state", "casebook", "book_state"]:
@@ -142,7 +142,7 @@ func load_game(host: Variant, slot: String = "quick") -> Dictionary:
 					attempts += 1
 				host._yaw = float(unpack_result.get("yaw", 0.0))
 				host._pitch = float(unpack_result.get("pitch", 0.0))
-				host._player.position = pos
+				host._player.position = preload("res://world/shape2.gd").above_ground(host._world, pos)
 				host._player.velocity = Vector3.ZERO
 				host._player.set_camera_angles(host._yaw, host._pitch); preload("res://scenes/main_map.gd").restore(host, (read_result.get("state") as Dictionary).get("map_seen"))
 				if host._player.has_method("restore_swim"):
@@ -192,7 +192,7 @@ func load_game(host: Variant, slot: String = "quick") -> Dictionary:
 				if notebook_obj == null:
 					notebook_obj = preload("res://play/notebook.gd").new()
 					host.set_meta("notebook", notebook_obj)
-				preload("res://play/kill_sites.gd").restore(notebook_obj, (read_result.get("state") as Dictionary).get("kill_reads"))
+				preload("res://play/kill_sites.gd").restore(notebook_obj, (read_result.get("state") as Dictionary).get("kill_reads")); preload("res://play/plant_guide.gd").restore(notebook_obj, (read_result.get("state") as Dictionary).get("plant_seen"))
 				if has_saved_notes:
 					notebook_obj.set_meta("trace_notes", saved_notes.duplicate(true))
 					notebook_obj.set_meta("trace_note", saved_note)
@@ -211,7 +211,7 @@ func load_game(host: Variant, slot: String = "quick") -> Dictionary:
 					if action_value is Object and is_instance_valid(action_value as Object) and (action_value as Object).has_method("cancel"):
 						(action_value as Object).call("cancel")
 				host.set_meta("action_view", {"active": false, "kind": "", "phase": 0.0, "contact": false, "target": Vector3.ZERO, "payload": {}, "cancelled": false}); preload("res://scenes/main_air.gd").forget_shore(host)  # 옛 자리의 물보라
-				for stale_key: String in ["action_result", "player_inspect", "field_sight_recorded", "field_sight_seconds", "watch_seconds", "rain_trace_minute", "foot_pos", "foot_pos_3d", "live_totals", "live_totals_wait", "inspect_next", "sky_overcast", "sky_overcast_total", "sky_overcast_time", "prompt_look", "wildlife_traces"]:  # 발자리를 남기면 불러온 첫 프레임에 헛발소리가 난다
+				for stale_key: String in ["shade_exposure", "canopy_left", "canopy_cover", "action_result", "player_inspect", "field_sight_recorded", "field_sight_seconds", "watch_seconds", "rain_trace_minute", "foot_pos", "foot_pos_3d", "live_totals", "live_totals_wait", "inspect_next", "rain_dim", "sky_overcast", "sky_overcast_total", "sky_overcast_time", "prompt_look", "wildlife_traces"]:  # 발자리를 남기면 불러온 첫 프레임에 헛발소리가 난다
 					if host.has_meta(stale_key):
 						host.remove_meta(stale_key)
 				var stumps: Node = host.get_node_or_null("Stumps") if host is Node else null

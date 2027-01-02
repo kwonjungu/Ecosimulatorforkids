@@ -7,6 +7,7 @@ const SaveFile := preload("res://core/save_file.gd")
 const SaveCodec := preload("res://persistence/save_codec.gd")
 const Eco := preload("res://ecology/eco_base.gd")
 const MainSlots := preload("res://scenes/main_slots.gd")
+const SaveShape := preload("res://play/save_shape.gd")
 const SLOTS := ["auto_a", "auto_b"]
 const EVERY := 120.0
 const RETRY := 20.0  # 쓰기에 실패한 뒤 다시 해 보기까지
@@ -53,6 +54,8 @@ func tick(delta: float) -> void:
 
 # 손동작 중이거나 뛰어 떨어지는 중이면 다음 프레임으로 미룬다. 헤엄과 펼친 안내창은 그대로 저장된다
 func safe() -> bool:
+	if not SaveShape.pending.is_empty():  # 다른 섬의 저장을 여는 중이다. 옛 섬을 가장 새 저장으로 남기지 않는다
+		return false
 	if host.has_meta("title_layer") or host.get("_sim") == null or host.get("_player") == null:
 		return false
 	var view: Variant = host.get_meta("action_view") if host.has_meta("action_view") else null
@@ -118,7 +121,7 @@ func drop() -> void:
 # 끝낼 때(창 닫기, 메뉴의 끝내기) 그 자리에서 한 번 쓰고 돌아온다. 새로 연 판을 5초도 안 놀았으면 옛 자동 저장을 덮지 않는다
 func save_on_exit() -> void:
 	finish()
-	if played >= 5.0 and is_instance_valid(host) and not host.has_meta("title_layer"):
+	if played >= 5.0 and is_instance_valid(host) and not host.has_meta("title_layer") and SaveShape.pending.is_empty():
 		var job := gather()
 		if not job.is_empty():
 			write_job(job)

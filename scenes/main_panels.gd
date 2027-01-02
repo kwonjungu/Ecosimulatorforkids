@@ -92,6 +92,9 @@ func _toggle_panel(host: Variant, panel_name: String, paper: Texture2D = null, s
 	var kills: Array = preload("res://play/kill_sites.gd").pages(notebook_obj)
 	_name_pages(tags, kills, "kill")
 	pages.append_array(kills)
+	var plants: Array = preload("res://play/plant_guide.gd").pages(notebook_obj)
+	_name_pages(tags, plants, "plant")
+	pages.append_array(plants)
 	var guide: Array = preload("res://play/field_guide.gd").new().pages(entries, host._data, int(host._sim.get_total_minutes()), sketches)
 	_name_pages(tags, guide, "guide")
 	pages.append_array(guide)
@@ -241,7 +244,7 @@ func _update_prompt(host: Variant, delta: float) -> void:
 				var last_actor: String = String(state.get("actor", ""))
 				var last_minute: int = int(state.get("last", -1))
 				if count < 3:
-					# 쓰는 줄은 밤송꼬리의 먹은 자리(첫 단서)나 발자국뿐이다. 그것만 받는다
+					# 쓰는 줄은 청설모의 먹은 자리(첫 단서)나 발자국뿐이다. 그것만 받는다
 					var events_result: Variant = trace.events_of("forage" if count == 0 else "move", "A06") if trace.has_method("events_of") else trace.events()
 					if events_result is Array:
 						var rows: Array = events_result as Array
@@ -279,6 +282,14 @@ func _update_prompt(host: Variant, delta: float) -> void:
 						if farm_center.is_finite():
 							var player_xz: Vector2 = Vector2(host._player.position.x, host._player.position.z)
 							can_farm = player_xz.distance_to(farm_center) <= 4.0
+	var what := "흔적"
+	if not can_inspect and host._player.has_method("compute_move_direction") and not preload("res://world/footprints.gd").in_cabin(host, Vector2(host._player.position.x, host._player.position.z)):
+		var plant: Dictionary = preload("res://play/plant_guide.gd").pick(host)
+		if not plant.is_empty():
+			can_inspect = true
+			what = preload("res://play/plant_guide.gd").label(host, str(plant["id"]))
+	if prompt != null:
+		prompt.set_meta("inspect_what", what)
 	host.set_meta("prompt_look", [can_inspect, can_gather, cell, can_farm])
 	host.set_meta("water_look", host._drink_target(true) if host.has_method("_drink_target") else {})
 	if prompt.has_method("update_prompt"):
@@ -334,6 +345,9 @@ func add_pause_menu(main: Node) -> void:
 # 메뉴를 열고 닫는다. 메뉴가 없으면 예전처럼 설정을 열고, 그것도 없으면 마우스만 푼다
 func escape_menu(main: Node) -> void:
 	var held: Variant = main.get_meta("game_pause_menu") if main.has_meta("game_pause_menu") else null
+	if bool(main.get_meta("settings_open", false)) and not (held is Control and is_instance_valid(held) and bool((held as Control).call("is_menu_open"))):
+		main.call("_toggle_settings")  # 열린 설정 창만 닫는다. 멈춤 메뉴를 그 위에 겹치지 않는다
+		return
 	if held is Control and is_instance_valid(held):
 		var menu: Control = held as Control
 		if bool(menu.call("is_menu_open")):
@@ -356,9 +370,13 @@ func hide_hints_under_menu(main: Node) -> bool:
 		var node: Variant = main.get_meta(key) if main.has_meta(key) else null
 		if node is Control and is_instance_valid(node):
 			(node as Control).visible = false
+	var compass: Variant = main.get_meta("map_layer") if main.has_meta("map_layer") else null
+	if is_instance_valid(compass) and (compass as Object).get("dial") is Control:  # 설정 창의 첫 단추를 가렸다. 메뉴를 닫으면 main_map 이 다시 켠다
+		((compass as Object).get("dial") as Control).visible = false
 	return true
 
 # 만들기 창의 요청은 craft 동작만 시작한다. 물건은 동작의 contact에서 craft_now로만 생긴다
+
 func craft_begin(main: Node, id: String) -> void:
 	var player: Node3D = main.get("_player") as Node3D
 	if player == null or main.get("_sim") == null:
@@ -392,10 +410,11 @@ func _name_e(host: Variant, prompt: Control) -> void:
 		if not (fishing or netting):
 			name = "물 마시기"
 		elif name == "":
-			name = "낚시" if fishing else "등불실이 잡기"
+			var loose: bool = host.has_meta("prompt_look") and bool((host.get_meta("prompt_look") as Array)[1])
+			name = "낚시" if fishing else ("" if loose else "반딧불이 잡기")  # 줍기보다 먼저인 것은 낚시뿐이다(gather_here)
 	elif name == "" and host.has_meta("prompt_look") and not bool((host.get_meta("prompt_look") as Array)[1]) and not preload("res://scenes/main_actions.gd")._indoors(host):
-		# 물을 등지거나 물가를 벗어나도 E 는 곁의 고기와 등불실이를 잡는다(gather_here). 안내도 같은 판정
-		name = {"fish": "낚시", "net": "등불실이 잡기"}.get(preload("res://play/fishing_spot.gd").catch_kind(host), "")
+		# 물을 등지거나 물가를 벗어나도 E 는 곁의 고기와 반딧불이를 잡는다(gather_here). 안내도 같은 판정
+		name = {"fish": "낚시", "net": "반딧불이 잡기"}.get(preload("res://play/fishing_spot.gd").catch_kind(host), "")
 	prompt.set_meta("sip", fishing or netting)
 	prompt.set_meta("tool_name", name)
 

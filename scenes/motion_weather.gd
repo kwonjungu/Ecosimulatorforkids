@@ -14,6 +14,12 @@ var _on: Skeleton3D = null
 var _covered: bool = false
 var _wait: float = 0.0
 
+## 불러온 뒤: 앞 판의 비에 움츠린 몸을 펴고, 지붕은 바로 다시 본다
+func reset(_host: Variant) -> void:
+	_rain_amount = 0.0
+	_covered = false
+	_wait = 0.0
+
 func _num(value: Variant) -> float:
 	if typeof(value) == TYPE_FLOAT or typeof(value) == TYPE_INT:
 		var f: float = float(value)

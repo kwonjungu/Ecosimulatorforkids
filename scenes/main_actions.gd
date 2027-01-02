@@ -73,6 +73,10 @@ func begin(host: Variant, kind: String, target: Vector3, payload: Dictionary = {
 			elif mark is Vector3 and h.has_meta("sign_found"):
 				payload["pick"] = {"sign": h.get_meta("sign_found")}
 			h.remove_meta("sign_found")
+			if not (mark is Vector3) and not payload.has("pick"):  # 흔적이 먼저, 없으면 앞의 식물
+				var plant: Dictionary = preload("res://play/plant_guide.gd").pick(h)
+				if not plant.is_empty():
+					payload["pick"] = {"plant": plant["id"]}
 		if mark is Vector3:
 			target = mark
 			var walker: Node3D = h.get("_player") as Node3D
@@ -88,6 +92,7 @@ func begin(host: Variant, kind: String, target: Vector3, payload: Dictionary = {
 			var at: Vector3 = (picker as Node3D).position
 			payload = payload.duplicate(true)
 			payload["cell_id"] = Grid.cell_id(Grid.world_to_cell(Vector2(at.x, at.z)))
+			payload["fish_first"] = bool(h.get_meta("fish_first", false))  # 팔을 뻗는 동안 E 를 다시 눌러도 처음 고른 것을 한다
 	var result: Variant = aobj.call("start", kind, target, payload)
 	if not (result is Dictionary):
 		return {"ok": false}
@@ -141,7 +146,7 @@ func tool_here(host: Variant) -> Dictionary:
 const REACH_FAR := 0.42  # 자국이 이보다 멀면 먼저 걸어가서 앉는다. 팔이 짧아(어깨에서 손끝 0.5m) 허리를 굽히지 않으려면 가까이 앉아야 한다
 const REACH_NEAR := 0.3
 
-## F 가 갈 곳. 눈앞에 사냥 자리와 밤송꼬리 자국이 둘 다 있으면 정면에 가까운 것. 사냥 자리를 고르면 meta "kill_aim"
+## F 가 갈 곳. 눈앞에 사냥 자리와 청설모 자국이 둘 다 있으면 정면에 가까운 것. 사냥 자리를 고르면 meta "kill_aim"
 func _trail_mark(h: Object) -> Variant:
 	var mark: Variant = _case_mark(h)
 	h.remove_meta("kill_aim")
@@ -161,7 +166,7 @@ func _trail_mark(h: Object) -> Variant:
 	h.set_meta("kill_aim", kill)
 	return kill["position"]
 
-## F 가 읽을 밤송꼬리 자국의 자리. 조사(main_tracking)와 같은 후보 고르기를 쓴다. 없으면 null
+## F 가 읽을 청설모 자국의 자리. 조사(main_tracking)와 같은 후보 고르기를 쓴다. 없으면 null
 func _case_mark(h: Object) -> Variant:
 	var sim: Variant = h.get("_sim")
 	var player: Variant = h.get("_player")
@@ -173,7 +178,7 @@ func _case_mark(h: Object) -> Variant:
 	var found: Dictionary = {}
 	if h.has_meta("case") and h.get_meta("case") is RefCounted:
 		found = preload("res://scenes/main_tracking.gd").new().choose(h, h.get_meta("case").get_state(), trail)
-	else:  # 사건 수첩이 없으면 눈앞의 밤송꼬리 자국 아무것이나
+	else:  # 사건 수첩이 없으면 눈앞의 청설모 자국 아무것이나
 		var rows: Array = (sim.get_trace_log().events() as Array).filter(func(e: Variant) -> bool: return e is Dictionary and str(e.get("species_id", "")) == "A06" and e.get("position") is Vector3)
 		var yaw: float = float(h.get("_drive_yaw")) if bool(h.get("_drive_active")) else float(h.get("_yaw"))
 		var any: Dictionary = trail.pick(rows, rows.map(func(e: Dictionary) -> String: return str(e.get("actor", ""))), (player as Node3D).position, player.compute_move_direction(Vector2.DOWN, yaw)) if not rows.is_empty() else {}
@@ -296,6 +301,7 @@ func update(host: Variant, delta: float) -> Dictionary:
 	if host == null:
 		return _idle_view()
 	if host is Object and is_instance_valid(host) and (host as Object).has_meta("approach"):
+		preload("res://scenes/main_keys.gd").hold_jump(host)
 		if not preload("res://scenes/main_panels.gd").window_open(host):  # 창을 보는 동안은 남은 시간과 계획을 그대로
 			_approach(host, delta)
 		return _started_view(host)  # 다가가 살피기를 시작한 프레임에 되살린 주행 방향으로 더 걷지 않는다
@@ -357,6 +363,8 @@ func update(host: Variant, delta: float) -> Dictionary:
 			var picked_v: Variant = view.get("payload", {})
 			if picked_v is Dictionary and int((picked_v as Dictionary).get("cell_id", -1)) >= 0:
 				h.set_meta("gather_cell", int((picked_v as Dictionary)["cell_id"]))
+			if picked_v is Dictionary and (picked_v as Dictionary).has("fish_first"):
+				h.set_meta("fish_first", bool((picked_v as Dictionary)["fish_first"]))
 			result = h.call("gather_here")
 			h.remove_meta("gather_cell")
 		elif kind_str == "chop" or kind_str == "plant":
@@ -382,6 +390,9 @@ func update(host: Variant, delta: float) -> Dictionary:
 			var hud: Variant = h.get("_hud")
 			if hud != null:
 				hud.show_action_result(result)
+		elif kind_str == "inspect" and _picked(view).has("plant"):
+			result = preload("res://play/plant_guide.gd").read(h, str(_picked(view)["plant"]))
+			h.set_meta("player_inspect", true)
 		elif kind_str == "inspect" and h.has_method("inspect_trail"):
 			if _picked(view).has("sign") and not (_still_there(h, _picked(view)) is Vector3):
 				# 꿇어앉는 사이에 고른 자국이 없어졌다. 다른 자국의 안내를 내지 않는다

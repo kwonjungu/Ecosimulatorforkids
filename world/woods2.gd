@@ -2,6 +2,7 @@ extends RefCounted
 # 섬 모양 2의 숲과 초원. 물기 45 + 같은 골짜기의 물가 30 + 비탈 방향 15 + 바람막이 10 점수로 나눈 것(forge/island_shape/proto.py).
 # 가장자리는 풀, 덤불 띠, 어린 나무 띠, 큰 나무 차례다. 띠는 waterways["woods_edge"] 에 두고 world/scatter.gd 가 읽는다.
 const Data := preload("res://world/woods2_data.gd")
+const Region := preload("res://world/region.gd")
 const Biomes := preload("res://world/biomes.gd")
 const SHRUB := 1
 const YOUNG := 2
@@ -14,6 +15,7 @@ const _V := 513
 static var _mud: PackedByteArray = _unpack(Data.MUD, _V * _V)  # 4 m 꼭짓점: 물때가 닿는 곳까지 m
 static var _noise: FastNoiseLite = _make_noise()
 const _SIZE := 16384
+static var _marsh: PackedByteArray = _unpack(preload("res://world/shape2_data.gd").MARSH, _SIZE)  # 16 m 칸: 염습지
 
 static func _unpack(text: String, size: int) -> PackedByteArray:
 	return Marshalls.base64_to_raw(text).decompress(size, 1)  # 1 = zlib(deflate)
@@ -41,11 +43,21 @@ static func apply(biomes: Dictionary, waterways: Dictionary) -> void:
 		ids[i] = want
 		names[i] = Biomes.biome_name_of(want)
 	_dry_banks(ids, names, edge, waterways)
+	_salt_marsh(ids, names, edge)
 	biomes["biome_ids"] = ids
 	var counts: Dictionary = biomes["counts"]
 	for name: String in counts:
 		counts[name] = names.count(name)
 	waterways["woods_edge"] = edge
+
+## 밀물이 드는 낮은 숲과 풀밭은 염습지다(t59, forge/island_shape/tide.py). 바다 칸은 그대로
+static func _salt_marsh(ids: PackedByteArray, names: Array[String], edge: PackedByteArray) -> void:
+	var marsh: PackedByteArray = _unpack(preload("res://world/shape2_data.gd").MARSH, _SIZE)
+	for i: int in _SIZE:
+		if marsh[i] != 0 and ids[i] != 255:
+			ids[i] = 2
+			names[i] = Biomes.biome_name_of(2)
+			edge[i] = 0
 
 ## 하구·강가 군계(진흙과 갈대 규칙)는 물가에만 남긴다. 물에서 24 m 넘게 떨어진 칸은 풀밭과 버들 무리.
 ## 석호 안 칸은 거리 0 이라 남는다(숲으로 바꾸면 먼 섬 그림이 물 위에 9 m 언덕을 세운다)
@@ -95,7 +107,19 @@ static func inland(xz: Vector2) -> float:
 	var d: int = _mud_m(xz)
 	if d == KEEP:
 		return 0.0
-	return smoothstep(MUD_M, MUD_M + MUD_FADE, float(d) + _noise.get_noise_2d(xz.x * 2.3, xz.y * 2.3) * 9.0)
+	return smoothstep(MUD_M, MUD_M + MUD_FADE, float(d) + _noise.get_noise_2d(xz.x * 2.3, xz.y * 2.3) * 9.0) * (1.0 - marsh_share(xz))
+
+## 염습지 몫(0~1): 16 m 칸 가운데 사이를 잇고, 자리를 몇 m 흔들어 펄과 풀밭의 경계가 물결친다. 섞이는 띠는 13 m 남짓(2 m 로 좁히면 이웃 꼭짓점에서 뚝 바뀐다)
+static func marsh_share(xz: Vector2) -> float:
+	var at: Vector2 = xz + Vector2(_noise.get_noise_2d(xz.x * 2.0 + 311.0, xz.y * 2.0), _noise.get_noise_2d(xz.x * 2.0, xz.y * 2.0 + 177.0)) * 6.0
+	var g: Vector2 = (at + Vector2(1024.0, 1024.0)) / 16.0 - Vector2(0.5, 0.5)
+	var c := Vector2i(floori(g.x), floori(g.y))
+	var f: Vector2 = g - Vector2(c)
+	var v: Array[float] = []
+	for o: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]:
+		var q: Vector2i = (c + o).clamp(Vector2i.ZERO, Vector2i(127, 127))
+		v.append(1.0 if _marsh[q.y * 128 + q.x] != 0 else 0.0)
+	return smoothstep(0.08, 0.92, lerpf(lerpf(v[0], v[1], f.x), lerpf(v[2], v[3], f.x), f.y))
 
 ## 땅색 군계: 안쪽의 하구·강가 땅은 풀밭 빛깔(흩뿌림 군계는 그대로라 갈대는 남는다)
 static func ground_bid(waterways: Dictionary, xz: Vector2, bid: int) -> int:
@@ -110,9 +134,24 @@ static func ground_bid(waterways: Dictionary, xz: Vector2, bid: int) -> int:
 		return bid
 	return 3 if (bid == 2 or bid == 6) and inland(xz) > 0.5 else bid
 
+## 그림용 안쪽 몫: inland 는 4 m 꼭짓점 하나 사이에 뒤집혀 펄과 풀밭의 경계가 계단이 된다. 둘레 7 m 를 함께 재고 얼룩으로 흩는다
+static func soft_inland(xz: Vector2) -> float:
+	var sum: float = inland(xz) * 2.0
+	for at: Vector2 in [Vector2(7.0, 0.0), Vector2(-7.0, 0.0), Vector2(0.0, 7.0), Vector2(0.0, -7.0), Vector2(5.0, 5.0), Vector2(-5.0, 5.0), Vector2(5.0, -5.0), Vector2(-5.0, -5.0)]:
+		sum += inland(xz + at)
+	var share: float = sum / 10.0
+	# 둘레 평균이 염습지 경계를 14 m 로 퍼뜨리지 않게 제자리 몫을 다시 곱한다
+	return clampf(share + _noise.get_noise_2d(xz.x * 3.0, xz.y * 3.0) * 0.6 * minf(share, 1.0 - share), 0.0, 1.0) * (1.0 - marsh_share(xz))
+
+## 안쪽의 하구·강가 땅(2, 6)에서 풀밭 빛깔을 섞는 몫. 섬 1이거나 다른 땅이면 -1
+static func meadow_share(waterways: Dictionary, xz: Vector2, bid: int) -> float:
+	return soft_inland(xz) if _ours(waterways) and (bid == 2 or bid == 6) else -1.0
+
 ## render/terrain_mesh.gd 의 uv2.y. 섬 2면 -1 - 안쪽 몫(terrain.gdshader 가 펄을 끄고 경계를 흔든다), 1이면 그대로
 static func ground_mark(waterways: Dictionary, xz: Vector2, keep: float) -> float:
-	return -1.0 - inland(xz) if _ours(waterways) else keep
+	if waterways.has("region"):
+		return -1.0 - Region.dry_share(xz)
+	return -1.0 - soft_inland(xz) if _ours(waterways) else keep
 
 ## 그 자리의 띠: 0 없음, 1 덤불, 2 어린 나무, 3 강가 숲
 static func edge_at(edge: PackedByteArray, xz: Vector2) -> int:

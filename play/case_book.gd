@@ -37,7 +37,7 @@ func finish(seen_minute: int, weather: Dictionary) -> Dictionary:
 	var state: Dictionary = get_case().get_state()
 	if not bool(state.get("solved", false)):
 		return {"ok": false}
-	if str(state.get("name", "")) != "밤송꼬리":
+	if str(state.get("name", "")) != "청설모":
 		return {"ok": false}
 	var count: int = int(state.get("count", 0))
 	var marks: Array = _marks_for(count)
@@ -203,7 +203,7 @@ func _normalized_record(element: Dictionary, index: int) -> Dictionary:
 		return {}
 	if not bool(state_state.get("solved", false)):
 		return {}
-	if str(state_state.get("name", "")) != "밤송꼬리":
+	if str(state_state.get("name", "")) != "청설모":
 		return {}
 	var actor: Variant = element["actor"]
 	if typeof(actor) != TYPE_STRING or str(actor).is_empty():

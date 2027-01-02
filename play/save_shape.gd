@@ -50,17 +50,29 @@ static func prepare(host: Object) -> void:
 
 ## main.load_game. 모양이 다른 저장이면 장면을 다시 연다
 static func load_game(host: Node, slot: String) -> Dictionary:
+	if host.has_meta("autosave"):
+		host.get_meta("autosave").drop()  # 저장을 읽는 사이(수십 ms) 돌던 자동 저장이 불러오기 전 상태를 남기지 않게 먼저 멈춘다
 	var shape: int = of_slot(slot)
 	if shape == 0 or shape == of_world(host) or not host.is_inside_tree():
-		return MainSlots.new().load_game(host, slot)
+		var result: Dictionary = MainSlots.new().load_game(host, slot)
+		if bool(result.get("ok", false)):
+			_close_menu(host)
+		return result
 	_reopen(host, shape, slot)
 	return {"ok": true, "code": "REOPEN", "slot": slot}
 
-## 시작 화면의 새 놀이. 옛 모양의 섬이 지어져 있으면 새 섬으로 다시 열고 true
+## 멈춤 메뉴에서 불러왔으면 메뉴를 닫는다. 그대로 두면 불러온 놀이가 메뉴 뒤에서 멈춰 있다
+static func _close_menu(host: Node) -> void:
+	var menu: Variant = host.get_meta("game_pause_menu") if host.has_meta("game_pause_menu") else null
+	if menu is Control and is_instance_valid(menu) and bool((menu as Control).call("is_menu_open")):
+		(menu as Control).call("close_menu")
+
+## 시작 화면의 새 놀이. 지어져 있는 곳이 고른 곳과 다르면 고른 곳으로 다시 열고 true
 static func new_game(host: Node) -> bool:
-	if of_world(host) == NEWEST or not _playing(host) or not host.is_inside_tree():
+	var to: int = WorldShape.pick if WorldShape.open.has(WorldShape.pick) else NEWEST
+	if of_world(host) == to or not _playing(host) or not host.is_inside_tree():
 		return false
-	_reopen(host, NEWEST, NEW_GAME)
+	_reopen(host, to, NEW_GAME)
 	return true
 
 static func _reopen(host: Node, shape: int, then: String) -> void:
@@ -92,6 +104,7 @@ static func resume(host: Node) -> bool:
 		return false
 	var then := pending
 	pending = ""
+	host.set_meta("mouse_want", true)  # 시작 화면을 거치지 않으니 시점용 마우스를 여기서 잡게 한다
 	if then != NEW_GAME:
 		_finish(host, then)
 	return true

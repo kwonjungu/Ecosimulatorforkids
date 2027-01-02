@@ -38,6 +38,7 @@ func _make_node() -> FogVolume:
 	var mat: FogMaterial = FogMaterial.new()
 	mat.density = 0.0
 	mat.albedo = Color(0.85, 0.90, 0.95)
+	mat.edge_fade = 0.7  # 상자 모서리가 보이지 않게
 	node.material = mat
 	node.visible = false
 	return node

@@ -27,10 +27,11 @@ var _viewport_connected: bool = false
 var _inventory_texts: Array[String] = []
 
 const Water := preload("res://world/water.gd")
+const Region := preload("res://world/region.gd")
 
-const ITEM_LABELS := {"wood": "나무줄기", "stone": "돌조각", "fiber": "식물섬유", "leaf": "잎사귀", "berry": "야생열매", "plank": "목판", "clay": "점토", "koi_fish": "물방울치", "sand": "모래", "axe": "도끼", "fishing_rod": "낚싯대",
-	"shell": "조개껍데기", "bug_net": "채집망", "rope": "밧줄", "sapling_pine": "비늘솔묘목", "wheat_seed": "은실풀씨앗", "garden_bed": "밭고랑", "log": "통나무", "branch": "가지", "shore_crab": "모래집게",
-	"firefly": "등불실이", "butterfly": "꿀점나래", "berry_jam": "열매잼", "dried_fish": "말린물고기", "herb_bundle": "허브묶음", "woven_basket": "엮음 짐바구니", "stone_brick": "돌벽돌"}  # items.json의 이름과 같아야 한다(PATCH_item_labels가 본다)
+const ITEM_LABELS := {"wood": "나무줄기", "stone": "돌조각", "fiber": "식물섬유", "leaf": "잎사귀", "berry": "야생열매", "plank": "목판", "clay": "점토", "koi_fish": "붕어", "sand": "모래", "axe": "도끼", "fishing_rod": "낚싯대",
+	"shell": "조개껍데기", "bug_net": "채집망", "rope": "밧줄", "sapling_pine": "소나무 묘목", "wheat_seed": "강아지풀 씨앗", "garden_bed": "밭고랑", "log": "통나무", "branch": "가지", "shore_crab": "칠게",
+	"firefly": "반딧불이", "butterfly": "배추흰나비", "berry_jam": "열매잼", "dried_fish": "말린물고기", "herb_bundle": "허브묶음", "woven_basket": "엮음 짐바구니", "stone_brick": "돌벽돌"}  # items.json의 이름과 같아야 한다(PATCH_item_labels가 본다)
 
 var _recipe_signature: String = ""
 
@@ -175,6 +176,10 @@ func update_weather(weather: Dictionary) -> void:
 	_ensure_nodes()
 	var kind: String = str(weather.get("kind", ""))
 	var label: String = str(WEATHER_LABELS.get(kind, kind))
+	if Region.here:  # 늪과 산에는 밀물과 썰물이 없다
+		if _weather_label != null:
+			_weather_label.text = "날씨: %s" % label
+		return
 	var minute: int = int(weather.get("minute", 0))
 	var h: float = Water.tide_height(minute)
 	var sign_text: String = "+" if h >= 0.0 else ""
@@ -376,7 +381,7 @@ func show_action_result(result: Dictionary) -> void:
 				parts.append("%s %d개" % [ITEM_LABELS.get(id, id), int(made[id])])
 			text = ", ".join(parts) + " 만들었다"
 		elif item_id == "wheat_seed":
-			text = "은실풀씨앗을 심었다"
+			text = "강아지풀 씨앗을 심었다"
 		elif item_id in ["wood", "stone", "log"]:
 			text = "%s %d개를 얻었다" % [ITEM_LABELS[item_id], int(result.get("amount", 1))]
 		elif item_id == "berry":
@@ -386,7 +391,7 @@ func show_action_result(result: Dictionary) -> void:
 		elif item_id == "koi_fish":
 			text = "물고기를 잡았다"
 		elif item_id == "firefly":
-			text = "등불실이를 잡았다"
+			text = "반딧불이를 잡았다"
 		else:
 			text = "해냈다"
 	elif item_id == "koi_fish" and code in ["NOT_ENOUGH_RESOURCE", "NOTHING_HERE"]:
@@ -394,7 +399,7 @@ func show_action_result(result: Dictionary) -> void:
 	elif code == "NOTHING_HERE":
 		text = "여기에는 주울 것이 없다"
 	elif item_id == "firefly" and code == "INVALID_TARGET":
-		text = "등불실이를 놓쳤다"
+		text = "반딧불이를 놓쳤다"
 	elif code == "MISSING_TOOL":
 		text = "맞는 도구가 없다"
 		var tools: Dictionary = result.get("missing", {})

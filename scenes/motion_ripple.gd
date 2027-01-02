@@ -16,6 +16,18 @@ const FISH_TURN_RAD: float = 0.7     # 0.3초 안에 이만큼 꺾으면 물낯�
 var _fx: Object = null               # 주인공 물보라(render/water_fx.gd). 있으면 그 부드러운 고리를 쓴다
 
 
+## 불러온 뒤: 옛 자리의 물결을 지우고, 옛 자리에서 걸어온 것으로 보지 않는다
+func reset(host: Variant) -> void:
+	if not (host is Node):
+		return
+	var root: Node = (host as Node).get_node_or_null(ROOT_NAME)
+	if root != null:
+		for ring: Node in root.get_children():
+			ring.free()
+	if (host as Node).has_meta(STATE_META):
+		(host as Node).remove_meta(STATE_META)
+
+
 func tick(host: Variant, delta: float) -> Dictionary:
 	if host == null or not (host is Object) or not is_instance_valid(host) or not (host is Node3D):
 		return {"ok": false}

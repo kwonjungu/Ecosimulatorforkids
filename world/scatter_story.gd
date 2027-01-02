@@ -40,6 +40,8 @@ func add(world: RefCounted, chunk: Vector2i, result: Dictionary, assets: Diction
 		_mussels()
 	if here.has("FRESHWATER") or here.has("ESTUARY") or result.has("reed_bed"):
 		_fresh()
+	if here.has("LOWLAND_FOREST"):
+		preload("res://world/scatter_slope.gd").edge(world, _origin, result, assets, seed_value, keep)
 	_landmarks()
 	preload("res://world/scatter_settle.gd").apply(world, _origin, result, assets)
 	if here.has("RIDGE"):
@@ -106,7 +108,7 @@ func _beside(at: Vector2, near: float, far: float) -> Vector2:
 func _land(pos: Vector2, biome: String) -> bool:
 	return String(_world.biome_at(pos)) == biome and not _wet(pos, HIGH_MIN)
 
-## 숲: 선 채로 죽은 나무 둘레에 떨어진 가지, 침엽수 밑의 솔잎 더미, 큰 나무 곁의 드러난 뿌리
+## 숲: 선 채로 죽은 나무 둘레에 떨어진 가지, 소나무 밑의 솔방울, 큰 나무 밑의 삭정이. 1 m 짜리 솔잎 봉분과 거미 다리 같은 뿌리 더미는 우리 숲에 없어 뺐다(m83)
 func _forest() -> void:
 	# 낙엽, 솔잎, 잔가지는 나무 밑부터 짙게: 줄기마다 한 장, 셋에 하나는 곁에 한 장 더
 	var litter := 0
@@ -123,7 +125,7 @@ func _forest() -> void:
 		if _rng.randf() < 0.6 and _land(at, "LOWLAND_FOREST") and _put("dead_snag", at, 0.85, 1.2, 0.04, 0.15, 260.0, NAN, 28.0):
 			for k in 3:
 				_put("fallen_branches", _beside(at, 1.2, 3.2), 0.8, 1.25, 0.1, 0.9, 50.0)
-	for stem: Array in [["tree_conifer", "needle_mound", 3, 1.3, 2.4], ["tree_broad", "root_tangle", 3, 0.5, 1.1], ["mossy_stump", "fallen_branches", 3, 0.8, 1.8]]:
+	for stem: Array in [["tree_conifer", "cones_acorns", 3, 0.7, 2.4], ["tree_broad", "fallen_branches", 3, 1.0, 2.6], ["mossy_stump", "fallen_branches", 3, 0.8, 1.8]]:
 		var from: Array = _spots(stem[0])
 		for i in mini(stem[2], from.size()):
 			var at: Vector2 = _beside(from[_rng.randi_range(0, from.size() - 1)], stem[3], stem[4])
@@ -180,7 +182,7 @@ func _mussels() -> void:
 func _sea(pos: Vector2) -> bool:
 	return String((_world.water_at(pos, HIGH_MIN, {}) as Dictionary).get("kind", "")) == "OCEAN"
 
-## 민물: 갈대 밑의 마른 줄기, 물가의 늪꽃, 얕은 개울의 디딤돌, 가장자리에 가라앉은 통나무
+## 민물: 갈대 밑의 마른 줄기, 물가의 고마리와 골풀, 얕은 개울의 디딤돌, 가장자리에 가라앉은 통나무
 func _fresh() -> void:
 	var reeds: Array = _spots("reed_bed")
 	for i in mini(5, reeds.size()):
@@ -201,7 +203,7 @@ func _fresh() -> void:
 			if marigolds < 6 and depth > -0.5 and range(4).any(func(d: int) -> bool: return _wet(at + Vector2.from_angle(TAU * d / 4.0) * 1.5, DAY_MIN) and not _sea(at + Vector2.from_angle(TAU * d / 4.0) * 1.5)):
 				for k in 3:
 					var by: Vector2 = _beside(at, 0.2, 0.9)
-					if not _wet(by, DAY_MIN) and _put("marsh_marigold", by, 0.8, 1.2, 0.08, 0.7, 45.0):
+					if not _wet(by, DAY_MIN) and _put("marsh_plant", by, 0.8, 1.2, 0.08, 0.7, 45.0):
 						marigolds += 1
 		elif not stones and String(w.get("kind", "")) == "RIVER" and depth < 0.14 and biome != "ESTUARY" and not near_sea(at):
 			var across := 0.0  # 디딤돌 줄(x축)은 가까운 마른 땅 쪽으로 놓는다

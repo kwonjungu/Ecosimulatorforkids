@@ -246,7 +246,7 @@ func new_game(seed_value: int, data: Dictionary, world: Dictionary = {}) -> Dict
 			eco_world["width"] = side2
 			eco_world["height"] = side2
 	_ecosystem.initialize(eco_world, data.get("plants", []), data.get("animals", []), seed_value)
-	preload("res://play/start_spot.gd").prefer = preload("res://world/shape2.gd").settle(_ecosystem) if _waterways.has("shape2") else -1; _refresh_plant_biomass()
+	preload("res://play/start_spot.gd").prefer = preload("res://world/shape2.gd").settle(_ecosystem) if _waterways.has("shape2") else -1; preload("res://play/start_spot.gd").fixed = preload("res://world/region.gd").start(_waterways); _refresh_plant_biomass()
 	var lm: Dictionary = _landmarks.get("landmarks", {})
 	if lm.has("settlement") and lm["settlement"] is Vector2i:
 		_player_pos = Grid.cell_center(lm["settlement"])
@@ -455,6 +455,7 @@ func try_action(action: Dictionary) -> Dictionary:
 	var inventory_state: Array = []
 	if _inventory != null:
 		inventory_state = _inventory.get_state().duplicate(true)
+	if has_species and kind != "plant" and str(_resources.get(str(act.get("item_id", "")), 1000)).to_float() < requested_amount: _resources[str(act.get("item_id", ""))] = 1000  # 1000번 얻으면 영영 못 얻던 옛 상한. 남은 양은 위에서 본 식물이 정한다
 	var resources_before: Dictionary = _resources.duplicate(true)
 	var result: Dictionary = Gathering.try_action(act, _inventory, _ecosystem, _activation)
 	if bool(result.get("ok", false)):
@@ -632,7 +633,6 @@ func get_resources() -> Dictionary:
 
 func get_plant_biomass_map() -> Dictionary:
 	return _plant_biomass_map.duplicate()
-
 
 func get_plant_version() -> int:
 	return _plant_version

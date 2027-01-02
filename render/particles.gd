@@ -298,14 +298,14 @@ func _make_node(kind: String) -> GPUParticles3D:
 		if kind == "rain":
 			node.lifetime = 1.1  # 8m 위에서 땅까지. 더 길면 대부분이 땅속에서 헛돈다
 	if kind == "splash" and not keep_visible:  # 빗방울이 튀는 높이는 한 뼘. 발걸음 물 튐은 그대로
-		node.lifetime = 0.22
+		node.lifetime = 0.12  # 눈 깜짝할 사이
 		var pm := node.process_material as ParticleProcessMaterial
 		pm.gravity = Vector3(0.0, -14.0, 0.0)
 		pm.damping_min = 70.0  # 왕관은 날아오르지 않는다: 솟는 속도를 몇 cm 안에 죽인다
 		pm.damping_max = 70.0
 		var crown := node.draw_pass_1 as QuadMesh
-		crown.size = Vector2(3.6, 1.8)  # 입자 크기 0.03~0.07 을 곱해 폭 11~25 cm, 높이 5~13 cm
-		crown.center_offset = Vector3(0.0, 0.76, 0.0)  # 밑동이 땅에 닿는다
+		crown.size = Vector2(0.9, 0.45)  # 입자 크기 0.03~0.07 을 곱해 폭 3~6 cm, 높이 1~3 cm
+		crown.center_offset = Vector3(0.0, 0.19, 0.0)  # 밑동이 땅에 닿는다
 		(crown.material as StandardMaterial3D).albedo_texture = _crown_texture()
 		(crown.material as StandardMaterial3D).billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y  # 내려다보면 납작하게 눌려 보인다
 	if keep_visible and kind in KEPT_KINDS:
@@ -519,6 +519,8 @@ func spawn(kind: String, pos: Vector3, intensity: float = 1.0, wind_dir: Vector2
 	else:
 		node = _make_node(kind)
 		_parent.add_child(node)
+	if kind == "splash":  # 새로 켠 방출기는 기본 상자에서 뿜는다: 같은 칸이어도 자리를 다시 입힌다
+		_surface_centers.erase(kind)
 	if node.amount != amount:
 		node.amount = amount
 	node.amount_ratio = eff_int

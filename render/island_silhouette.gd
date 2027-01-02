@@ -37,8 +37,7 @@ func build(parent: Node3D, world: RefCounted) -> Dictionary:
 				return {"ok": false}
 			var biome: String = String(world.biome_at(Vector2(x, z)))
 			var y: float = base_y + _OFFSET_M
-			if biome == "LOWLAND_FOREST":
-				y += _jag_for(ix, iz)
+			# 숲도 땅 높이 그대로. 예전에는 나무 대신 8~12m 들어 올렸는데, 이제 render/far_forest.gd 가 나무를 세우므로 들어 올리면 나무가 묻혀 민둥산이 된다
 			if not is_finite(y):
 				return {"ok": false}
 			var idx: int = iz * _GRID_N + ix
@@ -136,13 +135,6 @@ func update_camera(cam_pos: Vector3) -> Dictionary:
 	var cam_xz: Vector2 = Vector2(cam_pos.x, cam_pos.z)
 	_material.set_shader_parameter("cam_xz", cam_xz)
 	return {"ok": true, "cam_xz": cam_xz}
-
-func _jag_for(ix: int, iz: int) -> float:
-	var h: int = ix * 374761393 + iz * 668265263 + 974634
-	h = (h ^ (h >> 13)) * 1274126177
-	h = h ^ (h >> 16)
-	var bucket: int = abs(h % 4001)
-	return 8.0 + float(bucket) / 1000.0
 
 func _color_for(biome: String) -> Color:
 	match biome:

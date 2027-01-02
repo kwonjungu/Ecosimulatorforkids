@@ -7,7 +7,9 @@ extends RefCounted
 const REACH := 0.6  # 발 위아래로 땅을 찾는 거리
 const MAX_SHIFT := 0.15
 const SLOPE_SHIFT := 0.35  # 비탈에서는 앞뒤 발의 높이 차만큼 더 움직인다
-const MAX_ANKLE := 0.38  # 발바닥을 비탈에 맞추는 한도(22도). 더 가파르면 발끝이나 뒤꿈치로 딛는다
+const MAX_ANKLE := 0.54  # 발바닥을 비탈에 맞추는 한도(31도). 22도였을 때 30도 비탈에서 앞꿈치가 5cm 떴다
+const STEEP_ANKLE := 0.38  # 그보다 가파른 비탈에서의 한도(22도)
+const ANKLE_BEND := 0.57  # 비탈에서 정강이에 대해 발목이 꺾이는 한도(33도)
 const NORMAL_FOLLOW := 14.0  # 1/s
 const FOLLOW := 25.0  # 1/s
 const LEAN_PER_G := 0.35
@@ -104,6 +106,7 @@ func apply(skeleton: Skeleton3D, body: CharacterBody3D, delta: float, grounded: 
 		var pitch: float = 0.0
 		var flat_at: float = 0.0  # 발목에서 붙잡을 자리까지(앞뒤)
 		var down: bool = false
+		var raised: float = 0.0  # 걷기 길에서 발바닥이 땅에서 뜬 높이(뒤꿈치, 앞꿈치를 축으로 구르며 발목이 오른 것은 빼고)
 		if _gait > 0.0:  # 걷기: 발목 자리와 발 각을 걷기 길에서 가져온다. side 1("foot-1")이 위상 0에 닿는다
 			var leg: Dictionary = (GAIT.back_foot if _back else GAIT.foot).call(_gait_phase + (0.5 if side == 0 else 0.0), cycle, rest.origin.y, _length(skeleton, legs[side][0], shin), _length(skeleton, shin, foot))
 			var hip_rest: Vector3 = skeleton.get_bone_global_rest(legs[side][0]).origin
@@ -111,12 +114,13 @@ func apply(skeleton: Skeleton3D, body: CharacterBody3D, delta: float, grounded: 
 			pitch = float(leg.pitch) * _gait
 			flat_at = float(leg.flat) - float(leg.z)
 			down = bool(leg.down)
+			raised = maxf(0.0, float(leg.y) - GAIT.roll(float(leg.pitch), rest.origin.y).y)
 			tip = tip.lerp(ankle_at, _gait)
 			# 여러 뼈를 곱해 온 회전은 길이가 0.99999처럼 어긋나 있다. 바로잡지 않으면 slerp 가 장면마다 오류를 낸다
 			pose = Transform3D(pose.basis.orthonormalized().slerp((Basis(Vector3.RIGHT, float(leg.pitch)) * rest.basis).orthonormalized(), _gait), pose.origin.lerp(ankle_at, _gait))
 		var sole: Vector3 = pose * (rest.affine_inverse() * Vector3(rest.origin.x, 0.0, rest.origin.z))
-		if _gait >= 0.5:  # 구르는 발바닥이 아니라 발목 바로 아래를 기준으로
-			sole = Vector3(pose.origin.x, pose.origin.y - rest.origin.y, pose.origin.z)
+		if _gait >= 0.5:  # 구르는 발바닥이 아니라 발목 바로 아래 땅을 기준으로. 여기를 축으로 돌려야 뒤꿈치, 앞꿈치가 비탈 면에 남는다
+			sole = Vector3(pose.origin.x, ground_y + raised, pose.origin.z)
 		var want: float = 0.0
 		var plane: float = 0.0
 		var aside := Vector3.ZERO
@@ -140,10 +144,10 @@ func apply(skeleton: Skeleton3D, body: CharacterBody3D, delta: float, grounded: 
 			var bend: float = own_up.angle_to(_ground)
 			if bend > 0.01:
 				var axis: Vector3 = (to_local.basis * own_up.cross(_ground)).normalized()
-				var used: float = minf(bend, MAX_ANKLE)
-				turn = Quaternion(axis, used * lerpf(1.0, 0.4, smoothstep(0.06, 0.22, sole.y)))
+				var used: float = minf(bend, lerpf(MAX_ANKLE, STEEP_ANKLE, smoothstep(0.55, 0.66, bend)))  # 38도 넘게 가파르면 발끝이나 뒤꿈치로 딛는다
+				turn = Quaternion(axis, used * lerpf(1.0, 0.4, smoothstep(0.06, 0.22, sole.y - ground_y)))
 				plane += 0.1 * tan(bend - used)
-				plane -= maxf(sole.y, 0.0) * 0.5 * minf(tan(bend), 1.0)  # 비탈에서는 옮기는 발을 덜 든다
+				plane -= maxf(sole.y - ground_y, 0.0) * 0.5 * minf(tan(bend), 1.0)  # 비탈에서는 옮기는 발을 덜 든다
 			var ray := PhysicsRayQueryParameters3D.create(at + Vector3.UP * REACH, at + Vector3.DOWN * REACH)
 			ray.exclude = [body.get_rid()]
 			var hit: Dictionary = space.intersect_ray(ray)
@@ -214,6 +218,9 @@ func apply(skeleton: Skeleton3D, body: CharacterBody3D, delta: float, grounded: 
 		var base: Transform3D = skeleton.get_bone_global_pose(foot_parent) if foot_parent >= 0 else Transform3D.IDENTITY
 		skeleton.set_bone_pose(foot, base.affine_inverse() * ankle)
 		skeleton.force_update_all_bone_transforms()
+		var tilted: float = smoothstep(0.08, 0.16, own_up.angle_to(_ground)) if grounded else 0.0
+		if tilted > 0.0:
+			_ease_ankle(skeleton, thigh, shin, foot, (to_local.basis * _ground).normalized(), tilted)
 		var toe: int = skeleton.find_bone(str(LEGS[side][2]).replace("foot", "toe"))
 		if _gait > 0.0 and toe >= 0:  # 뒤꿈치를 들 때 앞코는 땅에 눕혀 둔다. 뒤꿈치로 닿을 때는 발과 함께 든다
 			_saved[toe] = skeleton.get_bone_pose(toe)
@@ -223,6 +230,39 @@ func apply(skeleton: Skeleton3D, body: CharacterBody3D, delta: float, grounded: 
 				_turn(skeleton, toe, Quaternion(Vector3.RIGHT, -pitch * (1.0 if fposmod(_gait_phase + (0.5 if side == 0 else 0.0), 1.0) < (GAIT.BACK_STANCE if _back else GAIT.STANCE) else 0.3)))
 	if _waist > 0.01:
 		_push_through(skeleton, body, up, to_local)
+
+
+## 비탈에서 발목이 ANKLE_BEND 넘게 꺾이면 발을 덜 꺾는다. 땅에 가장 가까운 발바닥 점은 그 자리에 두고(오르막이면 뒤꿈치가 들린다)
+## 다리를 다시 뻗는다. n 은 비탈의 방향(뼈대 좌표)
+func _ease_ankle(skeleton: Skeleton3D, thigh: int, shin: int, foot: int, n: Vector3, share: float) -> void:
+	var rest: Transform3D = skeleton.get_bone_global_rest(foot)
+	var between: Basis = skeleton.get_bone_global_rest(shin).basis.orthonormalized().inverse() * rest.basis.orthonormalized()
+	for again: int in 2:
+		var pose: Transform3D = skeleton.get_bone_global_pose(foot)
+		var lower: Basis = skeleton.get_bone_global_pose(shin).basis.orthonormalized()
+		var bent: Quaternion = ((lower * between).inverse() * pose.basis.orthonormalized()).get_rotation_quaternion().normalized()
+		var angle: float = 2.0 * acos(clampf(absf(bent.w), 0.0, 1.0))
+		if angle <= ANKLE_BEND + 0.005:
+			return
+		var eased := Quaternion.IDENTITY.slerp(bent, 1.0 - share * (1.0 - ANKLE_BEND / angle))
+		var basis: Basis = lower * between * Basis(eased)
+		var turn: Basis = basis * pose.basis.orthonormalized().inverse()
+		var lowest := INF
+		var low_new := INF
+		var move := Vector3.ZERO
+		for z: float in [-GAIT.HEEL, GAIT.BALL]:
+			var point: Vector3 = pose * (rest.affine_inverse() * Vector3(rest.origin.x, 0.0, rest.origin.z + z))
+			var turned: Vector3 = pose.origin + turn * (point - pose.origin)
+			lowest = minf(lowest, n.dot(point))
+			if n.dot(turned) < low_new:
+				low_new = n.dot(turned)
+				move = point - turned
+		move += n * (lowest - low_new - n.dot(move))
+		_reach(skeleton, thigh, shin, foot, _tip(skeleton, shin, foot) + move)
+		var parent: int = skeleton.get_bone_parent(foot)
+		var above: Transform3D = skeleton.get_bone_global_pose(parent) if parent >= 0 else Transform3D.IDENTITY
+		skeleton.set_bone_pose(foot, above.affine_inverse() * Transform3D(basis, pose.origin + move))
+		skeleton.force_update_all_bone_transforms()
 
 
 ## 디딘 발은 몸이 나아가거나 돌아도 그 자리에 둔다. 돌려주는 것은 동작 자리에 더할 수평 거리
@@ -273,7 +313,7 @@ func seat(skeleton: Skeleton3D, body: CharacterBody3D) -> void:
 			continue
 		for bone: int in [thigh, shin, foot]:
 			_saved[bone] = skeleton.get_bone_pose(bone)
-		var lift: Vector3 = up * clampf((hit["position"] as Vector3).y - low.y, -0.25, 0.25)
+		var lift: Vector3 = up * clampf((hit["position"] as Vector3).y - low.y, -0.25, 0.5)  # 몸을 의자까지 내린 만큼 발을 올린다
 		var ankle: Transform3D = skeleton.get_bone_global_pose(foot)
 		_reach(skeleton, thigh, shin, foot, _tip(skeleton, shin, foot) + lift)
 		ankle.origin += lift

@@ -10,6 +10,14 @@ var _wait: float = 0.0
 var _last: Dictionary = {}
 
 
+## 불러온 뒤: 옛 자리와 견주면 모든 동물이 갑자기 움직인 것이 된다
+func reset(host: Variant) -> void:
+	_wait = 0.0
+	_last.clear()
+	if host is Object and (host as Object).has_meta("gaze_notice"):
+		(host as Object).remove_meta("gaze_notice")
+
+
 func tick(host: Variant, delta: float) -> Dictionary:
 	if not (host is Object) or delta <= 0.0:
 		return {"ok": false}

@@ -57,6 +57,7 @@ func tick(host: Variant, delta: float) -> Dictionary:
 		var height: float = view.position.y - float(world.height_at(Vector2(view.position.x, view.position.z)))
 		if height < 1.0:
 			_stalk(view, dt)
+		preload("res://render/heron_wade.gd").tick(view, world, dt)
 		var wings: Node3D = view.get_node_or_null("Wings") as Node3D
 		if height > 3.0:
 			if wings == null:

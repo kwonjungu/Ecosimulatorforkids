@@ -17,11 +17,11 @@ func page(state: Dictionary, entries: Dictionary) -> Dictionary:
 	else:
 		p = 1
 	result["page"] = p
-	if name == "밤송꼬리":
+	if name == "청설모":
 		result["sketch"] = "A06"
 		result["unknown"] = []
 		if solved:
-			result["sentence"] = "노을매를 먹은 건 밤송꼬리였다."
+			result["sentence"] = "보리수 열매를 먹은 건 청설모였다."
 		else:
 			var seen_count: int = 0
 			var raw_entry: Variant = entries.get("A06", {})
@@ -32,7 +32,7 @@ func page(state: Dictionary, entries: Dictionary) -> Dictionary:
 					seen_count = raw_count
 				elif raw_count is float and is_finite(raw_count):
 					seen_count = int(raw_count)
-			result["sentence"] = "밤송꼬리를 %d번 봤다." % seen_count
+			result["sentence"] = "청설모를 %d번 봤다." % seen_count
 	elif name == "":
 		result["sketch"] = ""
 		result["unknown"] = ["이름", "스케치"]
@@ -73,7 +73,7 @@ func _sentence_for(p: int, count: int) -> String:
 		return "자국을 %d개 살폈다." % count
 	if p >= 3:
 		return "발자국 주인을 찾아보자."
-	return "노을매 덤불을 살펴보자."
+	return "보리수나무 덤불을 살펴보자."
 
 func book_pages(book: RefCounted, entries: Dictionary) -> Array:
 	if book == null or not book.has_method("get_case") or not book.has_method("get_pages"):

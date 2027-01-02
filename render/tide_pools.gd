@@ -143,7 +143,7 @@ static func _make_disk(radii: PackedFloat32Array, depth: float) -> ArrayMesh:
 	normals.append(Vector3.UP)
 	uvs.append(Vector2.ZERO)
 	depths.append(Vector2(depth, 0.0))
-	colors.append(Color(0.0, 0.0, depth, 1.0))
+	colors.append(Color(0.0, 0.0, depth, 0.0))  # a 는 평면 반사의 몫. 거울은 호수 높이 하나뿐이라 웅덩이에 쓰면 어긋난다
 	for i in range(SEGMENTS):
 		var angle: float = TAU * float(i) / float(SEGMENTS)
 		var c: float = cos(angle)
@@ -152,7 +152,7 @@ static func _make_disk(radii: PackedFloat32Array, depth: float) -> ArrayMesh:
 		normals.append(Vector3.UP)
 		uvs.append(Vector2.ZERO)
 		depths.append(Vector2(depth, 0.0))
-		colors.append(Color(0.0, 0.0, depth, 1.0))
+		colors.append(Color(0.0, 0.0, depth, 0.0))  # a 는 평면 반사의 몫. 거울은 호수 높이 하나뿐이라 웅덩이에 쓰면 어긋난다
 	for i in range(SEGMENTS):
 		indices.append(0)
 		indices.append(1 + i)  # 위에서 볼 때 시계 방향이 앞면. 거꾸로면 물밑 화면으로 그려진다

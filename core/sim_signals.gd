@@ -21,7 +21,7 @@ static func should_emit_tide(prev_tide: float, current_tide: float) -> bool:
 	return absf(current_tide - prev_tide) > TIDE_EPSILON
 
 
-## 시간을 되돌리면 밤송꼬리의 상태, 허기, 먹이 캐시에 남은 미래 시각을 지금으로 당긴다
+## 시간을 되돌리면 청설모의 상태, 허기, 먹이 캐시에 남은 미래 시각을 지금으로 당긴다
 static func rewind_agents(squirrel: Dictionary, minute: int) -> void:
 	for name: String in ["agents", "appetites"]:
 		var table: Variant = squirrel.get(name, null)

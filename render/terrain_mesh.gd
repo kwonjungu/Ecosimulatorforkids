@@ -3,6 +3,7 @@ extends RefCounted
 const Woods2 := preload("res://world/woods2.gd")
 const CHUNK_SIZE := 64.0
 const Shape2 := preload("res://world/shape2.gd")
+const Region := preload("res://world/region.gd")
 const SUBDIVS := [16, 8, 4]
 const SKIRT_DEPTH_M := 6.0
 const NOISE_TEX_SIZE := 256
@@ -113,6 +114,19 @@ static func forest_share(at: Vector2, ids: PackedByteArray, n: int, cell_size: f
 	share += (_value_noise(at.x, at.y, 9.0, 33.1) - 0.5) * 1.2 * minf(share, 1.0 - share)
 	return smoothstep(0.36, 0.86, share)
 
+## 능선 숲 바닥의 몫(0~1). 너럭바위 자리는 native/animals/src/summit.rs 의 bare() 와 같은 셈: 기울기 0.75 넘거나 마루 양쪽이 14 m 에서 2.2 m 넘게 낮다
+static func ridge_litter(heights: PackedFloat32Array, n: int, cell_size: float, at: Vector2, slope: float) -> float:
+	var h: float = sample_grid_bilinear(heights, n, cell_size, at)
+	var crest := 0.0
+	for axis: Vector2 in [Vector2(14.0, 0.0), Vector2(0.0, 14.0), Vector2(9.8, 9.8), Vector2(9.8, -9.8)]:
+		crest = maxf(crest, minf(h - sample_grid_bilinear(heights, n, cell_size, at + axis), h - sample_grid_bilinear(heights, n, cell_size, at - axis)))
+	# 나무는 오르막 비율 0.75(37도, 여기 단위로 0.60)까지 선다. 낙엽도 거기까지 깔린다(0.35~0.55 로 두어 나무 밑이 맨 자갈이었다, m70)
+	return (1.0 - smoothstep(1.6, 2.6, crest)) * (1.0 - smoothstep(0.52, 0.64, slope))
+
+## 가파른 숲 비탈에서 낙엽을 뚫고 드러나는 바위 마루와 부스러기 띠의 한가운데(0~1). 20도까지는 없고 27도부터 온전히 드러난다(m70)
+static func outcrop(color: Color, gravel: float, slope: float) -> float:
+	return smoothstep(0.34, 0.46, slope) * maxf(smoothstep(0.78, 0.88, color.a), smoothstep(0.55, 0.68, gravel))
+
 static func compute_weights(height: float, slope: float, moisture: float, biome_id: int) -> Color:
 	var m: float = clampf(moisture, 0.0, 1.0)
 	var g: float = 0.55 + 0.20 * m
@@ -213,6 +227,9 @@ static func set_textures(textures: Dictionary) -> void:
 		var flat: Variant = textures.get("rock_flat" + suffix, textures.get("rock_cliff" + suffix, null))
 		if flat is Texture2D:
 			_photo_textures["rock_flat" + suffix] = flat
+		var grus: Variant = textures.get("ground_grus" + suffix, textures.get("ground_gravel" + suffix, null))  # 산의 마사토 길(없으면 냇돌 자갈)
+		if grus is Texture2D:
+			_photo_textures["ground_grus" + suffix] = grus
 	var alive: Array = []
 	for entry: Variant in _tracked_materials:
 		if not (entry is WeakRef):
@@ -287,6 +304,8 @@ static func vertex_height(waterways: Dictionary, biomes: Dictionary, ix: int, iz
 	var cell_size: float = float(waterways["cell_size"])
 	var step: float = CHUNK_SIZE / float(subdivs_for_lod(0))
 	var world := Vector2(-1024.0 + float(ix) * step, -1024.0 + float(iz) * step)
+	if waterways.has("region"):
+		return Region.ground(world)
 	var bid: int = 3
 	var ids: Variant = biomes.get("biome_ids", null)
 	if ids is PackedByteArray and (ids as PackedByteArray).size() == n * n:
@@ -334,6 +353,7 @@ static func build_mesh_data(chunk_coord: Vector2i, waterways: Dictionary, biomes
 	var forest_flags: PackedFloat32Array = PackedFloat32Array()
 	var moss_values: PackedFloat32Array = PackedFloat32Array()
 	var gravel_values: PackedFloat32Array = PackedFloat32Array()
+	var zones := PackedByteArray()  # 산허리: 자갈 길, 얇은 흙, 산허리인 몫(CUSTOM1). 나머지는 드러난 바위
 	var step: float = CHUNK_SIZE / float(sub)
 	for iz in range(sub + 1):
 		for ix in range(sub + 1):
@@ -363,14 +383,13 @@ static func build_mesh_data(chunk_coord: Vector2i, waterways: Dictionary, biomes
 				normal = Shape2.normal(world, normal)
 				if step > 4.0:
 					h = Shape2.far_ground(world, h, step)
+			elif waterways.has("region"):  # 다른 동네: 자료의 높이 그대로
+				h = Region.ground(world)
+				normal = Region.normal(world)
 			var slope: float = sqrt(normal.x * normal.x + normal.z * normal.z)
-			var bid: int = rounded_bid(world + Woods2.ground_warp(waterways, world), biome_ids, n, cell_size, warp) if has_b else 3
-			if bid == 255 and raw_bid != 255:
-				bid = raw_bid
-			# 원래 바다인 자리에는 워프로 끌려온 육지의 숲·이끼·자갈을 싣지 않는다
-			if raw_bid == 255:
-				bid = 255
-			bid = Woods2.ground_bid(waterways, world, bid)
+			var ids_here: Vector2i = ground_ids(waterways, world, biome_ids, n, cell_size, warp, raw_bid) if has_b else Vector2i(3, Woods2.ground_bid(waterways, world, 3))
+			var was: int = ids_here.x
+			var bid: int = ids_here.y
 			var moist: float = sample_grid_bilinear(moisture_arr, n, cell_size, world) if has_m else 0.5
 			var mix: Dictionary = ground_mix(world, slope, moist, bid)
 			vertices.append(Vector3(local.x, h, local.y))
@@ -388,18 +407,36 @@ static func build_mesh_data(chunk_coord: Vector2i, waterways: Dictionary, biomes
 				colors.append(compute_weights(h, slope, clampf(moist, 0.0, 1.0), bid))
 				moss_values.append(0.0)
 				gravel_values.append(0.0)
+			if waterways.has("region"):  # 제방, 길, 논, 갈대 바닥은 4m 덮개 자료를 따른다
+				var tint: Array = Region.tint(world, slope)
+				if not tint.is_empty():
+					colors[colors.size() - 1] = tint[0]
+					moss_values[moss_values.size() - 1] = tint[1]
+					gravel_values[gravel_values.size() - 1] = tint[2]
 			# 4_t32: 산등성이 비탈은 기울기와 물길에 따라 맨바위, 부스러기, 얇은 흙과 마른 풀로 나뉜다(그림만, 메시를 만들 때 한 번)
-			if bid == 5 and raw_bid != 255 and slope > 0.15 and int(waterways.get("shape", 1)) == 2:  # 섬 모양 1의 땅색은 옛 저장의 기준이라 그대로
-				var split: Array = hillside(waterways["heights"], n, cell_size, world, normal, slope, colors[colors.size() - 1], gravel_values[gravel_values.size() - 1])
-				colors[colors.size() - 1] = split[0]
-				gravel_values[gravel_values.size() - 1] = split[1]
 			forest_flags.append(forest_share(world, biome_ids, n, cell_size, waterways.get("woods_edge", PackedByteArray())) if has_b and raw_bid != 255 else (1.0 if bid == 4 else 0.0))
-			# 모래와 뭍이 만나는 낮은 땅은 칸이 아니라 높이를 따라 가른다(그림만). 칸 모양 직각 경계가 물가 선처럼 굽는다
-			if has_b and raw_bid != 255 and h < 2.6:
-				var shore: Vector2 = shore_mix(world, h, biome_ids, n, cell_size)
-				if shore.y >= 0.0:
-					var two: Color = ground_color(world, slope, moist, h, 0).lerp(ground_color(world, slope, moist, h, Woods2.ground_bid(waterways, world, int(shore.y))), 1.0 - shore.x)
-					colors[colors.size() - 1] = colors[colors.size() - 1].lerp(two, 1.0 - smoothstep(2.0, 2.6, h))
+			# t90: 능선 숲(render/ridge_forest.gd)의 나무 밑에는 낙엽과 흙이 깔린다. 바위는 너럭바위 자리(나무가 드문 곳)에만 드러난다
+			if bid == 5 and raw_bid != 255 and int(waterways.get("shape", 1)) == 2:  # 섬 모양 1의 땅색은 옛 저장의 기준이라 그대로
+				var top: Array = ridge_ground(waterways["heights"], n, cell_size, world, normal, slope, colors[colors.size() - 1], gravel_values[gravel_values.size() - 1], forest_flags[forest_flags.size() - 1])
+				colors[colors.size() - 1] = top[0]
+				gravel_values[gravel_values.size() - 1] = top[1]
+				forest_flags[forest_flags.size() - 1] = top[2]
+			var zone := Vector3.ZERO
+			if raw_bid != 255 and has_b:
+				zone = ridge_zone(waterways, biome_ids, n, cell_size, world, warp, normal, slope, h)
+			if zone.z == 0.0 and waterways.has("region"):  # 동네의 흙길은 산길과 같은 마사토로 깐다
+				zone = Region.trail(world)
+			# 넷째 칸: 논 꼭짓점은 127, 그밖은 255. 벼가 안 그려지는 먼 곳의 논 땅을 벼 빛깔로 칠한다(0 은 CUSTOM1 이 없는 메시)
+			var paddy: bool = waterways.has("region") and Region.cover_at(world) == Region.PADDY
+			var mark: int = 127 if paddy else 255
+			if waterways.has("region") and not paddy:  # 동네의 땅(셰이더 v_region)
+				mark = 191
+			zones.append_array(PackedByteArray([int(zone.x * 255.0), int(zone.y * 255.0), int(zone.z * 255.0), mark]))
+			# 안쪽 풀밭과 물가 모래 섞기(soften_ground). 발밑 판정(step_ground.gd)도 같은 함수를 부른다
+			var soft: Array = soften_ground(waterways, world, slope, moist, h, was, has_b and raw_bid != 255, biome_ids, n, cell_size, colors[colors.size() - 1], moss_values[moss_values.size() - 1], gravel_values[gravel_values.size() - 1])
+			colors[colors.size() - 1] = soft[0]
+			moss_values[moss_values.size() - 1] = soft[1]
+			gravel_values[gravel_values.size() - 1] = soft[2]
 	var indices: PackedInt32Array = PackedInt32Array()
 	for iz in range(sub):
 		for ix in range(sub):
@@ -428,6 +465,7 @@ static func build_mesh_data(chunk_coord: Vector2i, waterways: Dictionary, biomes
 		forest_flags.append(forest_flags[int(tops[ti])])
 		moss_values.append(moss_values[int(tops[ti])])
 		gravel_values.append(gravel_values[int(tops[ti])])
+		zones.append_array(zones.slice(int(tops[ti]) * 4, int(tops[ti]) * 4 + 4))
 	for side in range(4):
 		for i in range(sub):
 			var ta: int = int(tops[side * (sub + 1) + i])
@@ -449,7 +487,7 @@ static func build_mesh_data(chunk_coord: Vector2i, waterways: Dictionary, biomes
 		custom0[vi * 4 + 1] = moss_values[vi]
 		custom0[vi * 4 + 2] = gravel_values[vi]
 		custom0[vi * 4 + 3] = 1.0 if vi < top_count else 0.0
-	return {"chunk_coord": chunk_coord, "lod": clampi(lod, 0, 2), "subdivs": sub, "origin_xz": origin_xz, "vertices": vertices, "normals": normals, "uvs": uvs, "uv2s": uv2s, "colors": colors, "custom0": custom0, "indices": indices, "top_vertex_count": top_count, "skirt_vertex_count": vertices.size() - top_count, "skirt_depth_m": SKIRT_DEPTH_M, "has_skirt": true}
+	return {"chunk_coord": chunk_coord, "lod": clampi(lod, 0, 2), "subdivs": sub, "origin_xz": origin_xz, "vertices": vertices, "normals": normals, "uvs": uvs, "uv2s": uv2s, "colors": colors, "custom0": custom0, "custom1": zones, "indices": indices, "top_vertex_count": top_count, "skirt_vertex_count": vertices.size() - top_count, "skirt_depth_m": SKIRT_DEPTH_M, "has_skirt": true}
 
 static func build_mesh(chunk_coord: Vector2i, waterways: Dictionary, biomes: Dictionary, lod: int = 0) -> ArrayMesh:
 	var data: Dictionary = build_mesh_data(chunk_coord, waterways, biomes, lod)
@@ -481,9 +519,10 @@ static func build_mesh(chunk_coord: Vector2i, waterways: Dictionary, biomes: Dic
 	arrays[Mesh.ARRAY_TEX_UV2] = data["uv2s"]
 	arrays[Mesh.ARRAY_COLOR] = data["colors"]
 	arrays[Mesh.ARRAY_CUSTOM0] = data["custom0"]
+	arrays[Mesh.ARRAY_CUSTOM1] = data["custom1"]
 	arrays[Mesh.ARRAY_INDEX] = data["indices"]
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) | (Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
 	if mesh.get_surface_count() <= 0:
 		return null
 	mesh.set_meta("lod", int(data["lod"]))
@@ -498,6 +537,83 @@ static func build_mesh(chunk_coord: Vector2i, waterways: Dictionary, biomes: Dic
 	mesh.set_meta("has_skirt", bool(data["has_skirt"]))
 	mesh.set_meta("skirt_depth_m", float(data["skirt_depth_m"]))
 	return mesh
+
+## 산허리의 [자갈 길 몫, 얇은 흙 몫]. 자갈은 골을 따라 아래로 길게(너비 10m 남짓), 흙은 턱 밑과 오목한 곳에. 나머지가 드러난 바위
+## 땅색 군계 [섞기 전, 섞은 뒤]: 워프한 자리의 군계. 원래 바다인 자리에는 워프로 끌려온 육지의 숲·이끼·자갈을 싣지 않는다
+static func ground_ids(waterways: Dictionary, world: Vector2, ids: PackedByteArray, n: int, cell_size: float, warp: Vector2, raw_bid: int) -> Vector2i:
+	var bid: int = rounded_bid(world + Woods2.ground_warp(waterways, world), ids, n, cell_size, warp)
+	if bid == 255 and raw_bid != 255:
+		bid = raw_bid
+	if raw_bid == 255:
+		bid = 255
+	return Vector2i(bid, Woods2.ground_bid(waterways, world, bid))
+
+
+## 땅색에 나중에 얹는 두 가지 섞기. 메시와 발밑 판정이 함께 부른다. [색, 이끼, 자갈]
+## 1) 섬 2 안쪽 하구·민물 땅을 풀밭 빛깔로(16 m 칸, 4 m 꼭짓점 선에서 뚝 바뀌지 않게 몫으로)
+## 2) 모래와 뭍이 만나는 낮은 땅은 칸이 아니라 높이를 따라 가른다. 칸 모양 직각 경계가 물가 선처럼 굽는다
+static func soften_ground(waterways: Dictionary, world: Vector2, slope: float, moist: float, h: float, was: int, land_here: bool, ids: PackedByteArray, n: int, cell_size: float, color: Color, moss: float, gravel: float) -> Array:
+	var grassy: float = Woods2.meadow_share(waterways, world, was)
+	if grassy >= 0.0:
+		var wet_mix: Dictionary = ground_mix(world, slope, moist, was)
+		var dry_mix: Dictionary = ground_mix(world, slope, moist, 3)
+		color = ground_color(world, slope, moist, h, was).lerp(ground_color(world, slope, moist, h, 3), grassy)
+		moss = clampf(lerpf(float(wet_mix["moss"]), float(dry_mix["moss"]), grassy), 0.0, 1.0)
+		gravel = clampf(lerpf(float(wet_mix["gravel"]), float(dry_mix["gravel"]), grassy), 0.0, 1.0)
+	if land_here and h < 2.6:
+		var shore: Vector2 = shore_mix(world, h, ids, n, cell_size)
+		if shore.y >= 0.0 and int(waterways.get("shape", 1)) == 2:
+			shore.x *= 1.0 - Woods2.marsh_share(world)  # 염습지는 바다에 닿아도 펄이다. 모래를 섞으면 흰 얼룩이 뜬다(01-01)
+		if shore.y >= 0.0:
+			var turned: float = Woods2.meadow_share(waterways, world, int(shore.y))
+			var land: Color = ground_color(world, slope, moist, h, int(shore.y) if turned >= 0.0 else Woods2.ground_bid(waterways, world, int(shore.y)))
+			if turned >= 0.0:
+				land = land.lerp(ground_color(world, slope, moist, h, 3), turned)
+			var two: Color = ground_color(world, slope, moist, h, 0).lerp(land, 1.0 - shore.x)
+			color = color.lerp(two, 1.0 - smoothstep(2.0, 2.6, h))
+	return [color, moss, gravel]
+
+
+## 섬 2 산등성이 땅: 비탈의 마루와 골(hillside), 그 위의 숲 낙엽(ridge_litter, outcrop)까지 얹은 [색, 자갈, 숲 몫]. 메시와 발밑 판정이 함께 부른다(m80)
+static func ridge_ground(heights: PackedFloat32Array, n: int, cell_size: float, at: Vector2, normal: Vector3, slope: float, color: Color, gravel: float, forest: float) -> Array:
+	if slope > 0.15:
+		var split: Array = hillside(heights, n, cell_size, at, normal, slope, color, gravel)
+		color = split[0]
+		gravel = split[1]
+	var under: float = ridge_litter(heights, n, cell_size, at, slope)
+	under *= 1.0 - 0.95 * outcrop(color, gravel, slope)
+	return [color.lerp(Color(0.22, 0.66, 0.04, 0.02), under * 0.85), gravel * (1.0 - 0.8 * under), maxf(forest, under)]
+
+
+## 산허리의 (자갈 길 몫, 얇은 흙 몫, 산허리인 몫). 산등성이 몫은 칸이 바뀌는 자리에서 곧은 선이 서지 않게 둘레 12m 를 함께 본다
+static func ridge_zone(waterways: Dictionary, ids: PackedByteArray, n: int, cell_size: float, at: Vector2, warp: Vector2, normal: Vector3, slope: float, h: float) -> Vector3:
+	if slope <= 0.12 or h <= 6.0:
+		return Vector3.ZERO
+	var ridge := 0.0
+	for off: Vector2 in [Vector2.ZERO, Vector2(12.0, 0.0), Vector2(-12.0, 0.0), Vector2(0.0, 12.0), Vector2(0.0, -12.0)]:
+		if rounded_bid(at + off + Woods2.ground_warp(waterways, at + off), ids, n, cell_size, warp) == 5:
+			ridge += 0.2
+	if ridge <= 0.0:
+		return Vector3.ZERO
+	var two_way: Vector2 = mountain_zone(waterways["heights"], n, cell_size, at, normal, slope)
+	return Vector3(two_way.x, two_way.y, smoothstep(0.12, 0.22, slope) * ridge)
+
+
+static func mountain_zone(heights: PackedFloat32Array, n: int, cell_size: float, at: Vector2, normal: Vector3, slope: float) -> Vector2:
+	var down := Vector2(normal.x, normal.z).normalized()
+	var side := down.orthogonal()
+	var here: float = sample_grid_bilinear(heights, n, cell_size, at)
+	var hollow: float = (sample_grid_bilinear(heights, n, cell_size, at + side * 14.0) + sample_grid_bilinear(heights, n, cell_size, at - side * 14.0)) * 0.5 - here
+	var ledge: float = (sample_grid_bilinear(heights, n, cell_size, at + down * 12.0) + sample_grid_bilinear(heights, n, cell_size, at - down * 12.0)) * 0.5 - here
+	var big := Vector2(sample_grid_bilinear(heights, n, cell_size, at - Vector2(32.0, 0.0)) - sample_grid_bilinear(heights, n, cell_size, at + Vector2(32.0, 0.0)), sample_grid_bilinear(heights, n, cell_size, at - Vector2(0.0, 32.0)) - sample_grid_bilinear(heights, n, cell_size, at + Vector2(0.0, 32.0)))
+	var fall: Vector2 = big.normalized() if big.length() > 1.0 else Vector2(0.0, 1.0)
+	var across: float = at.dot(fall.orthogonal()) + (_value_noise(at.x, at.y, 27.0, 5.1) - 0.5) * 17.0 + (_value_noise(at.x, at.y, 10.0, 83.3) - 0.5) * 6.0  # 길이 굽고 갈라진다
+	var lane: float = 0.5 + 0.5 * cos(TAU * across / 11.0)  # 11m 마다 골 하나. 잡음이 길을 넓히고 끊는다
+	var run: float = _value_noise(across * 5.0, at.dot(fall), 40.0, 61.7)
+	var gravel: float = smoothstep(0.38, 0.92, lane + (run - 0.5) * 1.5 + clampf(hollow * 0.4, -0.2, 0.25)) * (1.0 - 0.7 * smoothstep(0.60, 0.78, slope)) * smoothstep(0.17, 0.34, slope)  # 완만한 곳에는 길이 나지 않는다
+	var damp: float = _value_noise(at.x, at.y, 9.0, 29.3) + clampf(hollow * 0.35 + ledge * 0.12, -0.2, 0.2)
+	var soil: float = smoothstep(0.45, 0.70, damp) * (1.0 - smoothstep(0.62, 0.80, slope)) * (1.0 - gravel)
+	return Vector2(gravel, soil)
 
 ## 비탈의 [색, 자갈 몫]. 골(등고선 쪽으로 오목한 곳과 내리막을 따라 흘러내린 띠)에는 흙과 마른 풀, 그 둘레에 부스러기, 나머지 마루는 맨바위
 static func hillside(heights: PackedFloat32Array, n: int, cell_size: float, at: Vector2, normal: Vector3, slope: float, color: Color, gravel: float) -> Array:

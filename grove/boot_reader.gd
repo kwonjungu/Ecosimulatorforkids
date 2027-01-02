@@ -25,7 +25,7 @@ static func _size(path: String) -> int:
 
 static func signature() -> String:
 	var rows: Array = [_build_text()]
-	for p: String in ["res://assets/scenery/list.json", "res://grove/grove_assets.gd", "res://grove/assets/meshes.json"]:
+	for p: String in ["res://assets/scenery/list.json", "res://grove/grove_assets.gd", "res://grove/assets/meshes.json", "res://world/solids.gd", "res://render/bug_spots.gd"]:
 		rows.append(FileAccess.get_md5(p) if FileAccess.file_exists(p) else "")
 	var list: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://assets/scenery/list.json"))
 	if list is Dictionary:

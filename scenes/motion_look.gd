@@ -9,6 +9,12 @@ const AGAIN_SEC: float = 45.0  # 같은 몸짓은 이 안에 다시 하지 않�
 const WONDER_SEC: float = 1.2  # 갸웃할 때는 look_far 의 앞부분만
 
 
+## 공책을 펼쳐 읽는 중인가. 읽는 동안은 심심해서 둘러보는 것이 아니다
+static func reading(host: Object) -> bool:
+	var book: Variant = host.get_meta("notebook_panel") if host.has_meta("notebook_panel") else null
+	return book is Control and is_instance_valid(book) and (book as Control).visible
+
+
 func tick(host: Variant, delta: float) -> Dictionary:
 	if not is_finite(delta) or delta <= 0.0:
 		return {"ok": false}
@@ -43,7 +49,7 @@ func tick(host: Variant, delta: float) -> Dictionary:
 	var velocity: Vector3 = body.velocity
 	var speed: float = Vector2(velocity.x, velocity.z).length()
 	var visual: Node = body.get_node_or_null("PlayerVisual")
-	var acting: bool = body.get("swimming") == true or (visual != null and visual.has_meta("sit"))  # 앉음과 헤엄도 동작 중이다
+	var acting: bool = body.get("swimming") == true or (visual != null and visual.has_meta("sit")) or reading(host_obj)  # 앉음, 헤엄, 공책 읽기도 동작 중이다
 	if host_obj.has_meta("action_view"):
 		var action_value: Variant = host_obj.get_meta("action_view")
 		if action_value is Dictionary and bool((action_value as Dictionary).get("active", false)):

@@ -6,6 +6,7 @@ const SquirrelBush = preload("res://ecology/squirrel_bush.gd")
 const SquirrelTracker: Script = preload("res://ecology/squirrel_tracker.gd")
 const Activation: Script = preload("res://ecology/activation.gd")
 const Senses: Script = preload("res://ecology/senses.gd")
+const Hunt: Script = preload("res://ecology/hunt.gd")
 
 
 static func _dict_of(v: Variant) -> Dictionary:
@@ -96,6 +97,7 @@ static func step(ctx: Dictionary, dt: float) -> Dictionary:
 		if core != null:
 			var done: Dictionary = _step_rust(core, ctx, dt, store, wander, activation)
 			if not done.is_empty():
+				_hunt(ctx, done, store, wander, activation, dt)
 				return done
 			wander.drop_rust()
 	var catalog: Variant = ctx.get("catalog", null)
@@ -263,7 +265,17 @@ static func step(ctx: Dictionary, dt: float) -> Dictionary:
 		moved.append(still)
 	store["turn_last"] = turn_last
 	var plant_changes: int = _tick_squirrels(range(moved.size()), moved, before_by_id, store, dt, now_minute, player_pos, ecosystem, plant_biomass_map)
-	return {"ok": true, "moved": moved, "plant_changes": plant_changes}
+	var result: Dictionary = {"ok": true, "moved": moved, "plant_changes": plant_changes}
+	_hunt(ctx, result, store, wander, activation, dt)
+	return result
+
+
+# 눈에 보이는 사냥(ecology/hunt.gd): 보이는 땅을 아는 게임 안에서만, 두 판의 걸음 뒤에 같이 돈다
+static func _hunt(ctx: Dictionary, result: Dictionary, store: Dictionary, wander: RefCounted, activation: RefCounted, dt: float) -> void:
+	var at: Variant = ctx.get("player_pos", null)
+	if not (at is Vector2) or wander.get_script() != Wander or not wander.has_world() or not (result.get("moved") is Array):
+		return
+	Hunt.apply(wander, activation, result["moved"], store, dt, at, int(ctx.get("minute", 0)), _dict_of(ctx.get("weather", {})), _dict_of(ctx.get("waterways", {})))
 
 
 static func _step_rust(core: Object, ctx: Dictionary, dt: float, store: Dictionary, wander: RefCounted, activation: RefCounted) -> Dictionary:

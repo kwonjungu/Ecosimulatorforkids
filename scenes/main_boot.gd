@@ -40,6 +40,7 @@ func plant(host: Node3D, step: Callable) -> void:
 	if player == null or world == null:
 		return
 	var at: Vector2 = Vector2(player.position.x, player.position.z)
+	host.set_meta("view_home", at)  # 숲 무대의 집. 떠났다 돌아와도 여기에 똑같이 다시 짓는다(m89)
 	if not host.has_meta("view_assets"):
 		host.set_meta("view_assets", {"grove": GameData.grove_assets(), "bush": GameData.bush_assets(), "animals": GameData.animal_scenes(), "scenery": host.get_meta("scenery_assets") if host.has_meta("scenery_assets") else GameData.scenery_assets()})
 	var grove: Dictionary = (host.get_meta("view_assets") as Dictionary).get("grove", {})

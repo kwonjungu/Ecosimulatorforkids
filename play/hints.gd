@@ -41,7 +41,7 @@ func _candidates(count: int, name: String, raining: bool, clock_minute: int = -1
 			var m: int = posmod(clock_minute, 1440)
 			if m >= 240 and m < 1140 and _used.is_empty():
 				list.append("덤불의 주인은 지금 자는 모양이다. 해가 기울면 다시 와 보자.")
-		list.append("익은 노을매 아래에 부스러기가 떨어져 있다.")
+		list.append("익은 보리수 열매 아래에 부스러기가 떨어져 있다.")
 		list.append("풀밭과 숲 경계의 덤불 가지가 유독 흔들렸다.")
 		list.append("해 질 녘이면 덤불 근처가 유독 소란스럽다.")
 	elif count == 1 or count == 2:

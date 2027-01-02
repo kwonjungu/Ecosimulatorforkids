@@ -14,16 +14,16 @@ const WET_M := 0.1  # 땅 동물이 발을 들이지 않는 실제 수심(물낯
 const NO_WATER := -1000000000.0
 const FISH_M := 0.12  # 물고기가 헤엄칠 수 있는 실제 수심(그림은 8cm 아래면 띄우지 못한다)
 const SPECIES_PROFILES := {
-	"A01": {"loco": "air", "walk": 0.0, "run": 0.0, "fly": 3.5, "swim": 0.0, "rest_min": 4.0, "rest_max": 12.0, "flight_y": 25.0, "predator": false, "prey": [], "active_hours": [[6, 19]]},
-	"A02": {"wary": true, "back": 3.2, "dash": 6.0, "shy": [4.0, 2.0, 5.0],"loco": "land", "walk": 1.2, "run": 2.4, "fly": 0.0, "swim": 0.0, "rest_min": 3.0, "rest_max": 10.0, "flight_y": 0.0, "predator": false, "prey": [], "active_hours": [[19, 24], [0, 5]]},
+	"A01": {"loco": "air", "walk": 0.0, "run": 0.0, "fly": 3.5, "swim": 0.0, "rest_min": 4.0, "rest_max": 12.0, "flight_y": 25.0, "predator": false, "prey": [], "active_hours": [[9, 17]]},
+	"A02": {"wary": true, "back": 3.2, "dash": 6.0, "shy": [4.0, 2.0, 5.0],"loco": "air", "walk": 0.0, "run": 0.0, "fly": 0.5, "swim": 0.0, "rest_min": 3.0, "rest_max": 10.0, "flight_y": 1.2, "predator": false, "prey": [], "active_hours": [[19, 22]]},
 	"A03": {"wary": true, "back": 5.5, "dash": 8.0, "shy": [7.0, 4.0, 6.0],"loco": "land", "walk": 0.8, "run": 1.6, "fly": 0.0, "swim": 0.0, "rest_min": 5.0, "rest_max": 15.0, "flight_y": 0.0, "predator": false, "prey": [], "active_hours": [[6, 18]]},
-	"A04": {"wary": true, "shy": [7.0, 5.0, 4.0], "loco": "water", "walk": 0.0, "run": 0.0, "fly": 0.0, "swim": 2.2, "rest_min": 4.0, "rest_max": 10.0, "flight_y": 0.0, "predator": true, "prey": ["A02"], "active_hours": [[6, 20]]},
-	"A05": {"wary": true, "back": 10.0, "dash": 14.0, "shy": [12.0, 7.0, 8.0],"loco": "amphibious", "walk": 1.4, "run": 6.0, "fly": 0.0, "swim": 1.6, "rest_min": 5.0, "rest_max": 15.0, "flight_y": 0.0, "predator": false, "prey": [], "active_hours": [[5, 12], [16, 20]]},
-	"A06": {"wary": true, "cover": true, "bound": 3.8,"back": 5.0, "dash": 12.0, "shy": [10.0, 4.0, 6.0],"loco": "land", "walk": 2.5, "run": 4.0,"fly": 0.0, "swim": 0.0, "rest_min": 5.0, "rest_max": 16.0, "flight_y": 0.0, "predator": false, "prey": [], "active_hours": [[19, 24], [0, 4], [5, 10]]},
-	"A07": {"wary": true, "back": 3.5, "dash": 12.0, "shy": [5.0, 2.0, 10.0],"loco": "land", "walk": 0.5, "run": 1.15, "fly": 0.0, "swim": 0.0, "rest_min": 5.0, "rest_max": 14.0, "flight_y": 0.0, "predator": true, "prey": ["A01", "A02"], "active_hours": [[17, 24], [0, 6]], "shore": true, "hop_s": 1.5, "sit_s": 4.0},
-	"A08": {"loco": "air", "walk": 0.0, "run": 0.0, "fly": 15.0, "swim": 0.0, "rest_min": 4.0, "rest_max": 11.0, "flight_y": 30.0, "predator": true, "prey": ["A03", "A04", "A07"], "active_hours": [[6, 18]]},
-	"A09": {"wary": true, "back": 10.0, "dash": 9.0, "shy": [14.0, 0.0, 5.0],"loco": "land", "walk": 1.1, "run": 10.0, "fly": 0.0, "swim": 0.0, "rest_min": 6.0, "rest_max": 18.0, "flight_y": 0.0, "predator": true, "prey": ["A05", "A06"], "active_hours": [[7, 18]]},
-	"A10": {"loco": "air", "walk": 0.0, "run": 0.0, "fly": 22.0, "swim": 0.0, "rest_min": 4.0, "rest_max": 12.0, "flight_y": 28.0, "predator": true, "prey": ["A04", "A05", "A06"], "active_hours": [[5, 19]]},
+	"A04": {"wary": true, "shy": [7.0, 5.0, 4.0], "loco": "water", "walk": 0.0, "run": 0.0, "fly": 0.0, "swim": 2.2, "rest_min": 4.0, "rest_max": 10.0, "flight_y": 0.0, "predator": false, "prey": [], "active_hours": [[6, 20]]},
+	"A05": {"wary": true, "hide": true, "back": 10.0, "dash": 14.0, "shy": [19.0, 7.0, 8.0],"loco": "land", "walk": 1.4, "run": 6.0, "fly": 0.0, "swim": 0.0, "rest_min": 5.0, "rest_max": 15.0, "flight_y": 0.0, "predator": false, "prey": [], "active_hours": [[16, 24], [0, 9]]},
+	"A06": {"wary": true, "cover": true, "bound": 3.8,"back": 5.0, "dash": 12.0, "shy": [10.0, 4.0, 6.0],"loco": "land", "walk": 2.5, "run": 4.0,"fly": 0.0, "swim": 0.0, "rest_min": 5.0, "rest_max": 16.0, "flight_y": 0.0, "predator": false, "prey": [], "active_hours": [[5, 11], [15, 19]]},
+	"A07": {"wary": true, "back": 3.5, "dash": 12.0, "shy": [5.0, 2.0, 10.0],"loco": "land", "walk": 0.5, "run": 1.15, "fly": 0.0, "swim": 0.0, "rest_min": 5.0, "rest_max": 14.0, "flight_y": 0.0, "predator": true, "prey": ["A01", "A02"], "active_hours": [[9, 21]], "shore": true, "hop_s": 1.5, "sit_s": 4.0},
+	"A08": {"loco": "air", "walk": 0.0, "run": 0.0, "fly": 11.0, "swim": 0.0, "rest_min": 4.0, "rest_max": 11.0, "flight_y": 30.0, "predator": true, "prey": ["A03", "A04", "A07"], "active_hours": [[6, 18]]},
+	"A09": {"wary": true, "back": 10.0, "dash": 9.0, "shy": [14.0, 0.0, 5.0],"loco": "land", "walk": 1.1, "run": 10.0, "fly": 0.0, "swim": 0.0, "rest_min": 6.0, "rest_max": 18.0, "flight_y": 0.0, "predator": true, "prey": ["A05", "A06"], "active_hours": [[17, 24], [0, 8]]},
+	"A10": {"loco": "air", "walk": 0.0, "run": 0.0, "fly": 11.0, "swim": 0.0, "rest_min": 4.0, "rest_max": 12.0, "flight_y": 28.0, "predator": true, "prey": ["A05", "A06"], "active_hours": [[5, 19]]},
 }
 
 var _decide_hz: float = DECIDE_HZ
@@ -542,6 +542,8 @@ func step(agents: Array, dt: float, waterways: Dictionary = {}, minute: int = 0,
 	_step_half = float(_step_n) * _step_cs * 0.5
 	var hv: Variant = waterways.get("heights", null)
 	_step_arr = hv if hv is PackedFloat32Array else PackedFloat32Array()
+	if _ground.is_valid():
+		agents = _hares_ashore(agents, minute, weather)
 	var core: Object = rust_core()
 	if core != null:
 		var fast: Array = core.step(agents, dt, waterways, minute, weather, _held, _seed_value, _decide_hz)
@@ -588,6 +590,10 @@ func step(agents: Array, dt: float, waterways: Dictionary = {}, minute: int = 0,
 		if rt.is_empty():
 			rt = {"timer": 0.0, "heading": 0.0, "speed_mps": 0.0, "decision": {}, "wander_target": pos + Vector2(30.0, 0.0), "wp_idx": 0, "retry_left": 0.0, "stopped": false, "active_prev": true, "force_decide": false, "prev_action": "", "stuck_time": 0.0, "food_skip": []}
 			_runtime[aid] = rt
+		# 놀란 토끼는 뭍 동물처럼 물을 피한다
+		if p.has("hide") and float(rt.get("alert", 0.0)) >= 0.25:
+			loco = "land"
+			_dry = true
 		rt["timer"] = float(rt.get("timer", 0.0)) - dt_cap
 		rt["retry_left"] = float(rt.get("retry_left", 0.0)) - dt_cap
 		var home: Vector2 = Grid.cell_center(Vector2i(home_id % 128, home_id / 128)) if home_id >= 0 else pos
@@ -706,8 +712,11 @@ func step(agents: Array, dt: float, waterways: Dictionary = {}, minute: int = 0,
 		var hides: bool = mode == "flee" and p.has("cover") and _flee != null
 		if hides:
 			covered = _flee.step(aid, pos, Vector2(float(rt.get("mind_x", pos.x)), float(rt.get("mind_y", pos.y))), home, dt_cap)
-			if covered.z <= 0.0:  # 멈춰서 돌아본다
-				mode = "look"
+		elif p.has("hide") and not mind.is_empty() and _flee != null:  # 토끼는 달아나지 않을 때도 숨어 있는지 묻는다
+			covered = _flee.step(-1 - aid, pos, mind.get("at", Vector2.ZERO), home, dt_cap if mode == "flee" else -dt_cap)
+			hides = covered.z >= 0.0
+		if hides and covered.z <= 0.0:  # 멈춰서 돌아본다
+			mode = "look"
 		if mode == "flee":
 			action = "FLEE"
 			desired = maxf(0.0, float(p["run"]))
@@ -722,12 +731,12 @@ func step(agents: Array, dt: float, waterways: Dictionary = {}, minute: int = 0,
 					target = goal
 				desired *= covered.z
 			accel = float(p.get("dash", 30.0))
-		elif p.has("back") and mode == "look" and _backs(rt, pos, mind, float(p["back"])):
+		elif p.has("back") and not (p.has("hide") and hides) and mode == "look" and _backs(rt, pos, mind, float(p["back"])):
 			# 더 다가오면 몸을 돌려 빠른 걸음으로 몇 걸음 물러난다
 			mode = "back"
 			action = "WANDER"
 			target = _escape_target(pos, rt, loco, minute, weather)
-			# 걷기의 두 배까지, 다만 달리기의 0.6배(걷기가 더 빠르면 걷기)를 넘지 않는다. 밤송꼬리가 전력(4m/s)으로 물러나 쫓아도 달아나기가 안 켜졌다
+			# 걷기의 두 배까지, 다만 달리기의 0.6배(걷기가 더 빠르면 걷기)를 넘지 않는다. 청설모가 전력(4m/s)으로 물러나 쫓아도 달아나기가 안 켜졌다
 			desired = minf(maxf(0.0, float(p.get("walk", 0.0))) * 2.0, maxf(float(p.get("run", 0.0)) * 0.6, float(p.get("walk", 0.0))))
 			accel = 8.0
 		elif p.has("back") and mode == "ear" and pos.distance_to(mind.get("at", Vector2.ZERO)) >= _room(p.get("shy", [])):
@@ -743,7 +752,7 @@ func step(agents: Array, dt: float, waterways: Dictionary = {}, minute: int = 0,
 			# 가만히 선 사람은 돌아서 간다
 			var by: Vector2 = mind.get("at", Vector2.ZERO)
 			target = _escape_target(pos, {"mind_x": by.x, "mind_y": by.y, "heading": rt.get("heading", 0.0)}, loco, minute, weather)
-		# 밤송꼬리: 고른 덤불 곁으로 걸어가 서서 덤불을 본다(알아채고 돌아보거나 달아날 때는 빼고)
+		# 청설모: 고른 덤불 곁으로 걸어가 서서 덤불을 본다(알아채고 돌아보거나 달아날 때는 빼고)
 		var face_to: Vector2 = Vector2.INF
 		if mode != "flee" and mode != "look" and mode != "back" and not (p.has("back") and mode == "ear") and src.get("bush_stand") is Vector2:
 			var stand: Vector2 = src["bush_stand"]
@@ -765,7 +774,7 @@ func step(agents: Array, dt: float, waterways: Dictionary = {}, minute: int = 0,
 		var turning: bool = p.has("back") and (mode == "flee" or mode == "back") and target != pos
 		if turning and absf(wrapf((target - pos).angle() - float(rt.get("heading", 0.0)), -PI, PI)) > 1.6:
 			desired *= 0.25
-		# 밤송꼬리는 미끄러지듯 가지 않는다: 두세 번 뛰고 멈춰 고개를 든 뒤 다시 간다
+		# 청설모는 미끄러지듯 가지 않는다: 두세 번 뛰고 멈춰 고개를 든 뒤 다시 간다
 		var paused: bool = false
 		if p.has("bound") and mode != "flee" and mode != "look" and mode != "back" and action != "REST" and desired >= float(p["walk"]):
 			var clock: float = float(rt.get("hop_clock", float(posmod(aid, 11)) * 0.31)) + dt_cap
@@ -783,7 +792,7 @@ func step(agents: Array, dt: float, waterways: Dictionary = {}, minute: int = 0,
 			turn_rate = 10.0
 		if mode == "back":
 			turn_rate = 6.0
-		if mode == "look":
+		if mode == "look" and not p.has("hide"):  # 토끼는 얼어붙는다
 			var watch: Vector2 = Vector2(float(rt.get("mind_x", pos.x)), float(rt.get("mind_y", pos.y)))
 			if watch != pos:
 				heading += clampf(wrapf((watch - pos).angle() - heading, -PI, PI), -6.0 * dt_cap, 6.0 * dt_cap)
@@ -954,6 +963,34 @@ func _is_active(sid: String, minute: int, rt: Dictionary, src: Dictionary) -> bo
 			if hour >= start and hour < end:
 				return true
 	return false
+
+## 멧토끼는 헤엄치지 않는다(t70a). 옛 저장에서 물에 떠 있던 것은 가까운 뭍으로
+func _hares_ashore(agents: Array, minute: int, weather: Dictionary) -> Array:
+	var out: Array = agents
+	for i: int in agents.size():
+		var a: Variant = agents[i]
+		if not (a is Dictionary) or str((a as Dictionary).get("species_id", "")) != "A05" or not ((a as Dictionary).get("position", null) is Vector2):
+			continue
+		var pos: Vector2 = (a as Dictionary)["position"]
+		if _depth_at(pos, minute, weather) <= 0.2:
+			continue
+		var land: Vector2 = nearest_dry(pos, func(at: Vector2) -> bool: return _depth_at(at, minute, weather) <= 0.02)
+		if land == pos:
+			continue
+		if out == agents:
+			out = agents.duplicate()
+		var moved: Dictionary = (a as Dictionary).duplicate()
+		moved["position"] = land
+		out[i] = moved
+	return out
+
+static func nearest_dry(pos: Vector2, dry: Callable) -> Vector2:
+	for ring: int in range(1, 41):
+		for k: int in 16:
+			var at: Vector2 = pos + Vector2.from_angle(TAU * k / 16.0) * (ring * 2.0)
+			if dry.call(at):
+				return at
+	return pos
 
 func _escape_land(pos: Vector2, distance: float, minute: int, weather: Dictionary) -> Vector2:
 	if distance <= 0.0:

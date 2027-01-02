@@ -43,6 +43,10 @@ static func sneaking(host: Object) -> bool:
 static func _sneak_free(host: Object) -> bool:
 	return not (_state(host).get("bindings", State.DEFAULT_BINDINGS) as Dictionary).values().has(KEY_CTRL)
 
+## 스페이스바를 다른 동작에 묶었으면 점프로 치지 않는다
+static func _jump_free(host: Object) -> bool:
+	return not (_state(host).get("bindings", State.DEFAULT_BINDINGS) as Dictionary).values().has(KEY_SPACE)
+
 ## 왼쪽 막대(dead zone 밖). x는 오른쪽, y는 앞이 +
 static func stick(host: Object, right: bool = false) -> Vector2:
 	var state: Dictionary = _state(host)
@@ -78,11 +82,22 @@ static func down(host: Object, key: int) -> bool:
 
 ## 막대를 쓰면 기운 만큼, 아니면 키 방향 그대로. 오른쪽 막대는 시선을 돌린다
 static func move(host: Object, keys: Vector2, delta: float) -> Vector2:
+	var walker: Variant = host.get("_player")
+	if walker is Object and (walker as Object).has_method("press_jump"):
+		var busy: Variant = host.get_meta("action_view") if host.has_meta("action_view") else null
+		var free: bool = not preload("res://scenes/main_panels.gd").window_open(host) and not (busy is Dictionary and bool((busy as Dictionary).get("active", false)))  # 줍거나 베는 중에는 뛰지 않는다
+		(walker as Object).call("press_jump", _jump_free(host) and _held(KEY_SPACE), free)
 	var look: Vector2 = stick(host, true)
 	if look != Vector2.ZERO and not preload("res://scenes/main_panels.gd").window_open(host) and host.has_method("apply_mouse_look"):
 		host.call("apply_mouse_look", Vector2(look.x, -look.y) * LOOK_PIXELS_PER_SEC * delta)
 	var pad: Vector2 = stick(host)
 	return pad if pad != Vector2.ZERO else keys
+
+## 저절로 걸어가는 동안에는 뛰지 않고, 쥐고 있는지만 기억한다. 도착하자마자 쥐고 있던 키로 뛰지 않게
+static func hold_jump(host: Object) -> void:
+	var walker: Variant = host.get("_player")
+	if walker is Object and (walker as Object).has_method("press_jump"):
+		(walker as Object).call("press_jump", _jump_free(host) and _held(KEY_SPACE), false)
 
 ## 누른 키나 패드 단추를 게임이 아는 기본 키 사건으로 바꾼다. 쓰지 않는 입력은 null
 static func canon(host: Object, event: InputEvent) -> InputEventKey:
@@ -114,6 +129,9 @@ static func canon(host: Object, event: InputEvent) -> InputEventKey:
 		# Alt+Tab 이나 Shift, Ctrl 만 누른 것으로는 지도를 닫지 않는다
 		if MainMap.is_open(host) and not code in [KEY_ALT, KEY_CTRL, KEY_SHIFT, KEY_META, KEY_CAPSLOCK]:
 			MainMap.close(host)
+			var walker: Variant = host.get("_player")
+			if code == KEY_SPACE and walker is Object and (walker as Object).has_method("press_jump"):
+				(walker as Object).call("press_jump", true, false)  # 지도를 덮은 그 누름으로 뛰지 않는다
 			# 첫 누름은 지도만 닫는다(F9 가 바로 불러와 진행이 사라졌다). 다른 창으로 가는 키만 이어 간다
 			if not (asked in ["inventory", "crafting", "journal"]):
 				return null
@@ -148,7 +166,7 @@ static func guide(host: Object) -> String:
 	for action: String in ["forward", "left", "back", "right"]:
 		walk.append(label(host, action))
 	var joined: String = "".join(walk) if "".join(walk).length() == 4 else "/".join(walk)
-	var sneak: String = " · Ctrl 살금살금" if _sneak_free(host) else ""
+	var sneak: String = (" · Ctrl 살금살금" if _sneak_free(host) else "") + (" · Space 점프" if _jump_free(host) else "")
 	_guide_text = "%s 걷기 · %s 달리기%s · %s 살피기 · %s 지도 · %s 가방 · %s 공책 · %s 저장" % [joined, label(host, "sprint"), sneak, label(host, "inspect"), label(host, "map"), label(host, "inventory"), label(host, "journal"), label(host, "save")]
 	return _guide_text
 

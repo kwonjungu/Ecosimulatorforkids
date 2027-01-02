@@ -66,7 +66,7 @@ static func swimming(main: Variant, at: Vector2) -> Dictionary:
 			best = {"agent_id": id, "cell_id": home, "distance": dist}
 	return best
 
-## 채집망을 들고 5m 안에 잡을 수 있는 등불실이가 있는가. 선 칸에 주울 식물이 있으면 줍기가 먼저다
+## 채집망을 들고 5m 안에 잡을 수 있는 반딧불이가 있는가. 선 칸에 주울 식물이 있으면 줍기가 먼저다
 static func netting(main: Variant) -> bool:
 	if main._player == null or main._sim == null or not main._sim.has_method("get_inventory") or not main._sim.has_method("get_activation"):
 		return false

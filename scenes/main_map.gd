@@ -4,7 +4,25 @@
 extends RefCounted
 
 const ART := preload("res://data/island_map.res")
-const ART2 := "res://data/island_map2.res"  # 섬 모양 2의 지도. 아직 안 구웠으면 ART
+const ART2 := "res://data/island_map%d.res"  # 섬 모양 2와 다른 동네(3부터)의 지도. 아직 안 구웠으면 ART
+const BLANK2 := "res://data/island_map%d_blank.res"  # 안 가 본 곳: 빈 종이에 옅은 등고선
+const VEIL := """shader_type canvas_item;
+uniform sampler2D seen : filter_linear, repeat_disable;
+uniform vec4 region;
+uniform float full = 0.84;
+void fragment() {
+	vec2 s = region.xy + UV * region.zw;
+	// 16 m 칸 경계가 안 보이게: 둘레 아홉 곳을 평균하고 종이 결만큼 흔든다
+	s += (vec2(fract(sin(dot(floor(UV * 190.0), vec2(12.99, 78.23))) * 43758.5), fract(sin(dot(floor(UV * 190.0), vec2(39.35, 11.14))) * 24634.6)) - 0.5) / 260.0;
+	float a = 0.0;
+	for (int x = -1; x <= 1; x++) {
+		for (int y = -1; y <= 1; y++) {
+			a += texture(seen, s + vec2(float(x), float(y)) / 128.0).a;
+		}
+	}
+	COLOR = vec4(texture(TEXTURE, UV).rgb, smoothstep(0.12, 0.88, a / 9.0 / full));
+}
+"""
 const CELLS := 128
 const CELL_M := 16.0
 const SEE_M := 56.0
@@ -14,10 +32,11 @@ const FOG := Color(0.80, 0.76, 0.66, 0.84)
 static func art_of(host: Object) -> Texture2D:
 	var world: Variant = host.get("_world")
 	var ways: Variant = (world as Object).get("_waterways") if world is Object else null
-	if ways is Dictionary and int((ways as Dictionary).get("shape", 1)) == 2:
+	var shape: int = int((ways as Dictionary).get("shape", 1)) if ways is Dictionary else 1
+	if shape >= 2:
 		var data: Object = preload("res://core/game_data.gd")
-		var made: Variant = data.call("_asset", ART2) if data.has_method("_asset") else null
-		if made is Texture2D and int(made.get_meta("shape", 1)) == 2:
+		var made: Variant = data.call("_asset", ART2 % shape) if data.has_method("_asset") else null
+		if made is Texture2D and int(made.get_meta("shape", 1)) == shape:
 			return made
 	return ART
 
@@ -166,12 +185,16 @@ class Sheet extends Control:
 	var heading: float = 0.0
 	var cabin := Vector2.INF
 	var close_key := "Tab"
+	var blank: Texture2D
+	var veil: Control
+	var marks: Control
 
 	func show_map(host: Node) -> void:
 		close_key = preload("res://scenes/main_keys.gd").label(host, "map")
 		if art == null:
 			art = preload("res://scenes/main_map.gd").art_of(host)
 			area = art.get_meta("rect", area)
+			_make_layers()
 		if fog == null or bool(host.get_meta("map_dirty", false)):
 			var bytes: PackedByteArray = host.get_meta("map_seen", PackedByteArray())
 			var rgba := PackedByteArray()
@@ -199,6 +222,37 @@ class Sheet extends Control:
 			cabin = Vector2((home as Node3D).global_position.x, (home as Node3D).global_position.z)
 		visible = true
 		queue_redraw()
+		if veil != null:
+			veil.queue_redraw()
+			marks.queue_redraw()
+
+	## 지도 위에 안 가 본 곳 종이, 그 위에 표시. 빈 종이 그림이 없는 섬(모양 1)은 칸 안개 그대로
+	func _make_layers() -> void:
+		marks = Control.new()
+		marks.name = "Marks"
+		veil = Control.new()
+		veil.name = "Veil"
+		var data: Object = preload("res://core/game_data.gd")
+		var script: Script = preload("res://scenes/main_map.gd")
+		var made: Variant = data.call("_asset", script.BLANK2 % int(art.get_meta("shape", 2))) if art.get_width() >= 1536 and data.has_method("_asset") else null
+		blank = made as Texture2D
+		if blank != null:
+			var shader := Shader.new()
+			shader.code = script.VEIL
+			var mat := ShaderMaterial.new()
+			mat.shader = shader
+			veil.material = mat
+		for layer: Control in [veil, marks]:
+			layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+			add_child(layer)
+		veil.draw.connect(func() -> void:
+			if blank != null and fog != null:
+				var cells := Rect2((area.position + Vector2(1024, 1024)) / CELL_M, area.size / CELL_M)
+				(veil.material as ShaderMaterial).set_shader_parameter("seen", fog)
+				(veil.material as ShaderMaterial).set_shader_parameter("region", Vector4(cells.position.x, cells.position.y, cells.size.x, cells.size.y) / float(CELLS))
+				veil.draw_texture_rect(blank, frame(), false))
+		marks.draw.connect(_draw_marks)
 
 	func frame() -> Rect2:
 		var side: float = minf(size.x, size.y) * 0.86
@@ -218,24 +272,33 @@ class Sheet extends Control:
 		draw_rect(box.grow(18.0), ink, false, 2.0)
 		if art != null:
 			draw_texture_rect(art, box, false)
-		if fog != null:
+		if fog != null and blank == null:
 			var cells := Rect2((area.position + Vector2(1024, 1024)) / CELL_M, area.size / CELL_M)
 			draw_texture_rect_region(fog, box, cells)
 		draw_rect(box, ink, false, 1.5)
+		draw_string(font, Vector2(box.position.x, box.end.y + 15.0), "%s / Esc 닫기" % close_key, HORIZONTAL_ALIGNMENT_CENTER, box.size.x, 14, ink)
+
+	func _draw_marks() -> void:
+		var box: Rect2 = frame()
+		var ink := Color(0.24, 0.2, 0.15)
+		var paper := Color(0.94, 0.91, 0.82, 0.92)
+		var font: Font = get_theme_default_font()
 		if cabin != Vector2.INF:
 			var c: Vector2 = at(cabin)
-			draw_colored_polygon(PackedVector2Array([c + Vector2(-9, -2), c + Vector2(0, -11), c + Vector2(9, -2)]), Color(0.55, 0.22, 0.14))
-			draw_rect(Rect2(c + Vector2(-6, -2), Vector2(12, 9)), Color(0.36, 0.24, 0.14))
-			draw_string(font, c + Vector2(-40, 24), "오두막", HORIZONTAL_ALIGNMENT_CENTER, 80.0, 15, ink)
+			marks.draw_colored_polygon(PackedVector2Array([c + Vector2(-9, -2), c + Vector2(0, -11), c + Vector2(9, -2)]), Color(0.55, 0.22, 0.14))
+			marks.draw_rect(Rect2(c + Vector2(-6, -2), Vector2(12, 9)), Color(0.36, 0.24, 0.14))
+			marks.draw_string_outline(font, c + Vector2(-94, 2), "오두막", HORIZONTAL_ALIGNMENT_CENTER, 80.0, 15, 5, paper)
+			marks.draw_string(font, c + Vector2(-94, 2), "오두막", HORIZONTAL_ALIGNMENT_CENTER, 80.0, 15, ink)
 		var p: Vector2 = at(me)
 		var nose := Vector2(sin(heading), -cos(heading))
 		var side: Vector2 = nose.orthogonal()
 		var arrow := PackedVector2Array([p + nose * 14.0, p - nose * 8.0 + side * 8.0, p - nose * 3.0, p - nose * 8.0 - side * 8.0])
-		draw_colored_polygon(arrow, Color(0.85, 0.2, 0.12))
-		draw_polyline(arrow + PackedVector2Array([arrow[0]]), Color(1, 0.97, 0.9), 1.5, true)
+		marks.draw_colored_polygon(arrow, Color(0.85, 0.2, 0.12))
+		marks.draw_polyline(arrow + PackedVector2Array([arrow[0]]), Color(1, 0.97, 0.9), 1.5, true)
 		var corner: Vector2 = box.position + Vector2(box.size.x - 34.0, 54.0)
-		draw_line(corner + Vector2(0, 18), corner + Vector2(0, -18), ink, 2.0, true)
-		draw_colored_polygon(PackedVector2Array([corner + Vector2(-6, -10), corner + Vector2(0, -24), corner + Vector2(6, -10)]), ink)
-		draw_string(font, corner + Vector2(-12, -28), "북", HORIZONTAL_ALIGNMENT_CENTER, 24.0, 17, ink)
-		draw_string(font, box.position + Vector2(16, 30), "비온섬", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 24, ink)
-		draw_string(font, Vector2(box.position.x, box.end.y + 15.0), "%s / Esc 닫기" % close_key, HORIZONTAL_ALIGNMENT_CENTER, box.size.x, 14, ink)
+		marks.draw_circle(corner + Vector2(0, -12), 33.0, paper, true, -1.0, true)
+		marks.draw_line(corner + Vector2(0, 18), corner + Vector2(0, -18), ink, 2.0, true)
+		marks.draw_colored_polygon(PackedVector2Array([corner + Vector2(-6, -10), corner + Vector2(0, -24), corner + Vector2(6, -10)]), ink)
+		marks.draw_string(font, corner + Vector2(-12, -28), "북", HORIZONTAL_ALIGNMENT_CENTER, 24.0, 17, ink)
+		marks.draw_string_outline(font, box.position + Vector2(16, 30), "비온섬", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 24, 6, paper)
+		marks.draw_string(font, box.position + Vector2(16, 30), "비온섬", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 24, ink)

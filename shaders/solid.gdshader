@@ -11,6 +11,7 @@ uniform float roughness = 0.9;
 uniform float moss_base = 0.0;   // 땅에서 이 높이까지 이끼
 uniform float moss_top = 0.0;    // 위를 보는 면의 이끼
 uniform float rings = 0.0;       // 나이테
+uniform float rain_soak = 0.0; // 비에 젖은 정도(render/rain_soak.gd)
 uniform float gain = 1.0;        // 해가 진 뒤 잎과 함께 줄인다(main_sky.dim_leaves)
 
 varying vec3 v_wpos;
@@ -39,33 +40,26 @@ void vertex() {
 void fragment() {
 	float dd = v_dist + (hash12(FRAGCOORD.xy) - 0.5) * lod_fade;
 	if (dd < lod_in || dd >= lod_out) discard;
+	if (!IN_SHADOW_PASS && hash12(FRAGCOORD.xy + vec2(41.0, 17.0)) > sight_keep(VERTEX, VIEW_MATRIX, INV_VIEW_MATRIX, 0.5, 1.4)) discard;
 	vec3 col = texture(albedo_tex, UV).rgb * tint * mix(0.85, 1.12, v_inst.g);
 	if (rings > 0.0) {
-		// 비바람에 바랜 잘린 면: 살짝 찌그러진 나이테, 가장자리의 껍질 테, 가운데에서 갈라진 금 둘
-		vec2 q = UV - 0.5;
-		float r = length(q) * 2.0;
-		float a = atan(q.y, q.x);
-		float grain = sin((r + 0.025 * sin(a * 3.0) + 0.015 * sin(a * 7.0 + 1.7)) * 52.0);
-		float w = fwidth(r) * 52.0;   // 멀면 테를 평균 빛깔로
-		col = tint * (0.95 + 0.13 * grain * clamp(1.6 - w, 0.0, 1.0)) * mix(0.82, 1.06, smoothstep(0.0, 0.5, r));
-		float crack = 0.0;
-		for (int i = 0; i < 2; i++) {
-			float at = i == 0 ? 0.6 : -2.3;
-			float off = abs(atan(sin(a - at - 0.09 * sin(r * 14.0)), cos(a - at - 0.09 * sin(r * 14.0)))) * r;
-			crack = max(crack, (1.0 - smoothstep(0.012, 0.035 * (i == 0 ? 1.4 : 1.0), off)) * step(0.08, r) * step(r, i == 0 ? 0.86 : 0.6));
+		if (UV.x > 4.5) {   // t111: 부러진 가지의 찢긴 속살. 결 방향 줄무늬
+			float f = sin(UV.x * 263.0 + sin(UV.y * 9.0) * 1.5) * 0.5 + sin(UV.x * 97.0 + 1.3) * 0.3 + sin(UV.x * 41.0 + UV.y * 13.0) * 0.35;
+			col = mix(vec3(0.055, 0.03, 0.016), vec3(0.24, 0.155, 0.08), clamp(0.5 + 0.65 * f, 0.0, 1.0));
+			col *= mix(0.6, 1.15, UV.y);   // 밑은 그늘지고 가시 끝은 바랬다
+		} else {   // 잘린 면: 그림 log_end(가로 세 칸, 칸 번호는 UV.x 의 정수 쪽)
+			col = texture(albedo_tex, vec2(UV.x / 3.0, UV.y)).rgb * mix(0.9, 1.1, v_inst.g);
 		}
-		col *= 1.0 - 0.6 * crack;
-		col = mix(col, texture(albedo_tex, vec2(a, r)).rgb * vec3(0.2, 0.15, 0.11), smoothstep(0.83, 0.87, r));
 	}
-	float n = texture(moss_tex, v_wpos.xz * 0.9 + v_wpos.y * 0.63).g * 4.0;
+	float n = texture(moss_tex, v_wpos.xz * 0.9 + v_wpos.y * 0.63 * step(0.001, moss_base)).g * 5.4;
 	float m = moss_top * smoothstep(0.35, 0.9, v_wn.y) + moss_base * (1.0 - smoothstep(0.1, 0.9, v_ly)) * (0.6 - 0.4 * v_wn.z);
 	m = smoothstep(0.45, 0.75, m * (0.5 + n));
-	col = mix(col, texture(moss_tex, v_wpos.xz * 2.3 + v_wpos.y).rgb, m);
-	float soil = 1.0 - smoothstep(0.0, 0.22, v_ly);          // 밑동이 젖고 어둡게 땅에 이어진다
-	col *= 1.0 - 0.35 * soil * step(0.001, moss_base);
-	ALBEDO = col * mix(1.0, COLOR.a, 0.8) * gain;
-	ROUGHNESS = roughness;
-	SPECULAR = 0.2;
+	col = mix(col, texture(moss_tex, v_wpos.xz * 1.3 + v_wpos.y * 0.8 * step(0.001, moss_base)).rgb, m);  // t102: 통나무 위 이끼는 내려찍어 읽는다(y 를 더하면 어깨에서 두 축이 겹쳐 줄무늬)
+	float soil = 1.0 - smoothstep(0.12, 0.42, v_ly);         // 밑동 40cm 가 젖고 어둡게 땅에 이어진다(t94)
+	col *= 1.0 - 0.32 * soil * step(0.001, moss_base);
+	ALBEDO = col * mix(1.0, COLOR.a, 0.8) * gain * (1.0 - 0.25 * rain_soak);
+	ROUGHNESS = roughness - 0.25 * rain_soak;
+	SPECULAR = mix(0.2, 0.0, smoothstep(10.0, 50.0, v_dist));  // 먼 줄기가 해를 마주 보고 하얗게 뜨지 않게(m61)
 	NORMAL_MAP = texture(normal_tex, UV).rgb;
 	NORMAL_MAP_DEPTH = 1.0;
 }

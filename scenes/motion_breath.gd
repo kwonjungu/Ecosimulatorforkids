@@ -8,6 +8,13 @@ var _set: Dictionary = {}  # 뼈 -> [내가 놓은 자세, 놓기 전 자세]. �
 var _on: Skeleton3D = null
 
 
+## 불러온 뒤: 앞 판에서 달린 숨을 이어 쉬지 않는다
+func reset(_host: Variant) -> void:
+	_run_sec = 0.0
+	_settle_sec = 0.0
+	_phase_sec = 0.0
+
+
 ## (뼈대, 속도, 시간) 또는 놀이에서 (main, 시간)
 func tick(subject: Object, speed_mps: float, delta: float = -1.0) -> Dictionary:
 	if subject == null:

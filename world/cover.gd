@@ -1,13 +1,15 @@
 # file: world/cover.gd
-# 동물이 숨는 것: 지금 그려진 나무와 덤불의 자리(밤송꼬리가 갈래를 고를 때만 부른다)
+# 동물이 숨는 것: 지금 그려진 나무와 덤불의 자리(청설모가 갈래를 고를 때만 부른다)
 extends RefCounted
 const MeshSwap := preload("res://render/mesh_swap.gd")
 
-const KINDS: Array[String] = ["tree_conifer", "tree_broad", "wind_pine", "sapling_conifer", "sapling_broad", "shrub"]
+const KINDS: Array[String] = ["tree_conifer", "tree_broad", "wind_pine", "sapling_conifer", "sapling_broad", "shrub", "willow_old", "willow_young", "willow_bush"]
+const BUSHES: Array[String] = ["shrub", "sapling_conifer", "sapling_broad", "willow_bush"]
 
+## reach 가 음수면 몸을 가릴 덤불(과 어린 나무)만 본다: 토끼
 static func near(xz: Vector2, reach: float, host: Node) -> PackedVector2Array:
 	var out := PackedVector2Array()
-	for row: Array in around(xz, reach, host, KINDS):
+	for row: Array in around(xz, absf(reach), host, BUSHES if reach < 0.0 else KINDS):
 		var at: Vector3 = (row[1] as Transform3D).origin
 		out.append(Vector2(at.x, at.z))
 	return out

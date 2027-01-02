@@ -89,6 +89,7 @@ func run(field: RefCounted, infos: Dictionary, seed_value: int = 7, radius: floa
 		if not grid.has(key):
 			grid[key] = []
 		(grid[key] as Array).append(my_idx)
+	placed = _grow_old(field, placed, seed_value, px, pz, ps, pcrown)
 	for entry: Dictionary in placed:
 		if sqrt(entry["x"] * entry["x"] + entry["z"] * entry["z"]) < 45.0:
 			field.add_mound(Vector2(entry["x"], entry["z"]), entry["trunk"] * 0.55, entry["trunk"] * 4.5)
@@ -104,9 +105,50 @@ func run(field: RefCounted, infos: Dictionary, seed_value: int = 7, radius: floa
 			"crown": entry["crown"],
 			"scale": entry["scale"],
 			"young": entry["young"],
+			"old": entry.get("old", false),
 		})
 	_build_shade(px, pz, pcrown)
 	return result
+
+## 노거수: 숲 안쪽에 서로 OLD_APART m 넘게 떨어진 나무 몇 그루를 키우고, 수관에 눌리는 둘레 나무와 가까운 어린나무는 뺀다
+const OLD_APART: float = 28.0
+
+func _grow_old(field: RefCounted, placed: Array, seed_value: int, px: Array, pz: Array, ps: Array, pcrown: Array) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value + 9173
+	var order: Array = []
+	for i: int in placed.size():
+		order.insert(rng.randi_range(0, order.size()), i)
+	var picks: Array = []
+	var gone: Dictionary = {}
+	for i: int in order:
+		var e: Dictionary = placed[i]
+		if gone.has(i) or e["young"] or field.forest(px[i], pz[i]) < 0.6 or field.path_dist(px[i], pz[i]) < 6.5:
+			continue
+		var at := Vector2(px[i], pz[i])
+		if picks.any(func(j: int) -> bool: return at.distance_to(Vector2(px[j], pz[j])) < OLD_APART):
+			continue
+		picks.append(i)
+		var big: float = rng.randf_range(1.30, 1.55)
+		var grow: float = big / float(e["scale"])
+		e["scale"] = big
+		e["trunk"] = float(e["trunk"]) * grow
+		e["crown"] = float(e["crown"]) * grow
+		e["basis"] = (e["basis"] as Basis) * Basis.from_scale(Vector3.ONE * grow)
+		e["old"] = true
+		pcrown[i] = e["crown"]
+		for j: int in placed.size():
+			if j == i or picks.has(j):
+				continue
+			var far: float = at.distance_to(Vector2(px[j], pz[j]))
+			if far < 1.35 * (big + float(ps[j])) or (placed[j]["young"] and far < 6.0):
+				gone[j] = true
+				pcrown[j] = 0.0
+	var kept: Array = []
+	for i: int in placed.size():
+		if not gone.has(i):
+			kept.append(placed[i])
+	return kept
 
 func _build_shade(px: Array, pz: Array, pcrown: Array) -> void:
 	_shade = PackedFloat32Array()

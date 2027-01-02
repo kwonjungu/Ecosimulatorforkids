@@ -321,7 +321,8 @@ static func finish_water(waterways: Dictionary) -> void:
 				(waterways["corner_cache"] as Dictionary)[Vector3(at.x, at.y, Water.NO_LEVEL)] = profile
 				break
 
-## 새 놀이의 시작 자리는 지금 섬과 같다: 그 덤불 칸에 밤송꼬리가 없으면 가장 가까운 집에서 한 마리를 옮긴다
+## 새 놀이의 시작 자리는 지금 섬과 같다: 그 덤불 칸에 청설모가 없으면 가장 가까운 집에서 한 마리를 옮긴다
+
 const START_HOME := 4156
 
 static func settle(eco: RefCounted) -> int:
@@ -463,3 +464,11 @@ static func build_water(parent: Node3D, material: Material, floor_at: Callable, 
 		inst.layers = 1 << 19
 		root.add_child(inst)
 	return root
+
+## 저장 뒤에 땅이 높아진 자리(t59 염습지 둘레의 숲)에서는 땅 위로 올린다. 다리, 마루처럼 땅보다 높은 저장 자리는 그대로
+static func above_ground(world: Variant, pos: Vector3) -> Vector3:
+	if world != null and world.has_method("height_at"):
+		var ground: float = float(world.height_at(Vector2(pos.x, pos.z)))
+		if is_finite(ground) and pos.y < ground - 0.05:
+			pos.y = ground + 0.3
+	return pos

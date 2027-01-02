@@ -1,7 +1,7 @@
 [
   {
     "id": "P01",
-    "name": "비늘솔",
+    "name": "소나무",
     "kind": "tree",
     "habitats": ["LOWLAND_FOREST", "RIDGE"],
     "capacity": 120,
@@ -14,7 +14,7 @@
   },
   {
     "id": "P02",
-    "name": "물결참",
+    "name": "찔레나무",
     "kind": "shrub",
     "habitats": ["ESTUARY", "FRESHWATER"],
     "capacity": 240,
@@ -27,7 +27,7 @@
   },
   {
     "id": "P03",
-    "name": "노을매",
+    "name": "보리수나무",
     "kind": "shrub",
     "habitats": ["MEADOW", "RIDGE"],
     "capacity": 180,
@@ -40,7 +40,7 @@
   },
   {
     "id": "P04",
-    "name": "은실풀",
+    "name": "강아지풀",
     "kind": "grass",
     "habitats": ["MEADOW", "ESTUARY"],
     "capacity": 420,
@@ -53,7 +53,7 @@
   },
   {
     "id": "P05",
-    "name": "방울갈",
+    "name": "개망초",
     "kind": "flower",
     "habitats": ["MEADOW", "LOWLAND_FOREST"],
     "capacity": 260,
@@ -66,7 +66,7 @@
   },
   {
     "id": "P06",
-    "name": "새벽잔꽃",
+    "name": "닭의장풀",
     "kind": "flower",
     "habitats": ["MEADOW", "BEACH"],
     "capacity": 300,
@@ -79,7 +79,7 @@
   },
   {
     "id": "P07",
-    "name": "돌비단",
+    "name": "이끼",
     "kind": "moss",
     "habitats": ["ROCKY_SHORE", "RIDGE"],
     "capacity": 320,
@@ -92,7 +92,7 @@
   },
   {
     "id": "P08",
-    "name": "파도끈",
+    "name": "파래",
     "kind": "seaweed",
     "habitats": ["BEACH", "ROCKY_SHORE", "ESTUARY"],
     "capacity": 380,

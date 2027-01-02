@@ -89,7 +89,11 @@ func tick(host: Variant, delta: float) -> Dictionary:
 		smoke.scale = Vector3.ONE * lerpf(0.55, 1.9, a) * smoke_scale
 		(smoke as GeometryInstance3D).transparency = maxf(clampf(1.0 - a / 0.1, 0.0, 1.0), clampf((a - 0.55) / 0.45, 0.0, 1.0)) * smoke_fade
 		smoke_top_m = maxf(smoke_top_m, smoke.global_position.y - fire_pos.y)
-	_apply_fire_light(camp_root, flame_scale)
+	var dark: float = _read_dark(host_node)
+	# 밤에는 불빛이 일렁이며 둘레를 비춘다(낮에는 햇빛에 묻히므로 그대로)
+	var flicker: float = 1.0 + dark * (0.10 * sin(elapsed * 7.3) + 0.07 * sin(elapsed * 12.9 + 1.3) + 0.05 * sin(elapsed * 23.0))
+	_apply_fire_light(camp_root, flame_scale * flicker)
+	CampModel.set_weather(camp_root, dark, wind_vec.length(), elapsed, rain_amount)
 	return {"ok": true, "active": active, "elapsed": elapsed, "flames": FLAME_COUNT, "smoke_top_m": smoke_top_m}
 
 ## world_builder 가 나중에 까는 민무늬 흙 원판(WornGround)은 바닥 Decal 이 있으면 Decal 이 사라지는 거리부터만 보인다
@@ -174,6 +178,19 @@ func _read_elapsed(host_node: Node) -> float:
 	if typeof(raw) != TYPE_INT and typeof(raw) != TYPE_FLOAT: return 0.0
 	var val: float = float(raw)
 	return val if is_finite(val) and val >= 0.0 else 0.0
+
+## 0 낮, 1 밤. 해질 무렵 18:00~19:00, 새벽 05:00~06:30 에 바뀐다
+func _read_dark(host_node: Node) -> float:
+	var sim: Variant = host_node.get("_sim")
+	if sim == null or not (sim is Object) or not (sim as Object).has_method("get_total_minutes"):
+		return 0.0
+	var m := float(int((sim as Object).call("get_total_minutes")) % 1440)
+	if m >= 1140.0 or m <= 300.0:
+		return 1.0
+	if m > 1080.0:
+		return (m - 1080.0) / 60.0
+	return clampf((390.0 - m) / 90.0, 0.0, 1.0)
+
 
 func _read_wind(host_node: Node) -> Vector3:
 	if not host_node.has_meta("wind_now"): return Vector3.ZERO

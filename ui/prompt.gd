@@ -70,7 +70,7 @@ func update_prompt(can_inspect: bool, can_gather: bool, delta: float, action_or_
 	if active:
 		var lines: PackedStringArray = PackedStringArray()
 		if can_inspect:
-			lines.append(String(get_meta("inspect_key", "F")) + " 흔적 살피기")
+			lines.append(String(get_meta("inspect_key", "F")) + " " + String(get_meta("inspect_what", "흔적")) + " 살피기")
 		if can_gather or action_name != "":
 			var e_name: String = action_name if action_name != "" else "줍기"
 			lines.append(String(get_meta("gather_key", "E")) + " " + e_name)

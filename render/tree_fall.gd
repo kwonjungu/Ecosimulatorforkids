@@ -172,6 +172,8 @@ static func _zero(buffer: PackedFloat32Array, k: int) -> void:
 
 
 static func _buffer(mm: MultiMesh) -> PackedFloat32Array:
+	if mm.has_meta("near_masked"):  # 가까운 것을 숨겨 둔 묶음(render/near_solids.gd): 숨긴 것은 벤 것이 아니다
+		return mm.get_meta("trace_buffer")
 	if mm.has_meta("cpu_buffer"):
 		return mm.get_meta("cpu_buffer")
 	if mm.has_meta("trace_buffer") and not mm.has_meta("touched"):
@@ -187,6 +189,9 @@ static func _write(host: Node, node: MultiMeshInstance3D, buffer: PackedFloat32A
 		mm.set_meta("cpu_buffer", buffer)
 	if node.has_meta("trace_buffer"):
 		node.set_meta("trace_buffer", buffer)
+	var view: Variant = host.get_meta("scatter_view") if host.has_meta("scatter_view") else null
+	if view is Object and (view as Object).get("_near") != null and (view as Object).get("_near").has_method("redo"):
+		(view as Object).get("_near").redo(node)
 	var zone: Variant = host.get_meta("view_zone") if host.has_meta("view_zone") else null
 	if zone is RefCounted:  # 멀리서 합쳐 그리는 덩어리도 다시 짜게 한다
 		var merge: Variant = (zone as RefCounted).get("_merge")

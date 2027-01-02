@@ -6,7 +6,7 @@ const PrintArt := preload("res://render/print_art.gd")
 const FEATHERED := ["A08", "A10"]
 const FURRED := ["A06", "A09"]
 const TINT := {"A01": Color(0.85, 0.72, 0.3), "A02": Color(0.72, 0.68, 0.5), "A03": Color(0.66, 0.45, 0.32), "A04": Color(0.72, 0.78, 0.8),
-	"A05": Color(0.42, 0.5, 0.2), "A06": Color(0.62, 0.48, 0.33), "A07": Color(0.3, 0.5, 0.6), "A08": Color(0.92, 0.91, 0.86),
+	"A05": Color(0.42, 0.5, 0.2), "A06": Color(0.62, 0.48, 0.33), "A07": Color(0.4, 0.36, 0.2), "A08": Color(0.92, 0.91, 0.86),
 	"A09": Color(0.45, 0.42, 0.4), "A10": Color(0.55, 0.48, 0.38)}
 
 var _layers: Dictionary = {}

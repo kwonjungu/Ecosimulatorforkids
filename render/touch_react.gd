@@ -1,6 +1,7 @@
 # file: render/touch_react.gd
 extends Node3D
 
+const _BODIES: Array[String] = ["body", "body_v1", "body_v2", "body_v3"]  # 덤불 모양별 노드(render/bush.gd)
 const REACT_SECONDS := 0.8
 const PRESS_METERS := 0.14
 const FIND_RADIUS := 12.0
@@ -85,14 +86,17 @@ func _plan(parent: Node3D, target: Vector3, hand: Vector3, amount: int, species_
 	var grass_react: bool = species_id == "P04" or item_id == "fiber"
 	if known and not bush_react and not grass_react:
 		return {"ok": false}
-	var body_mm: MultiMesh = _named_mm(parent, "body")
+	var body_mm: MultiMesh = null
 	var body_i: int = -1
 	var body_o: Vector3 = Vector3.ZERO
 	var best: float = INF
-	if (not known or bush_react) and body_mm != null:
-		var body_buf: PackedFloat32Array = _buffer(body_mm)
-		for i: int in range(body_mm.instance_count):
-			var o: Vector3 = _xf(body_mm, body_buf, i).origin
+	for body_name: String in _BODIES:
+		var mm: MultiMesh = _named_mm(parent, body_name) if not known or bush_react else null
+		if mm == null:
+			continue
+		var body_buf: PackedFloat32Array = _buffer(mm)
+		for i: int in range(mm.instance_count):
+			var o: Vector3 = _xf(mm, body_buf, i).origin
 			var d: float = o.distance_to(target)
 			var near: bool = d <= FIND_RADIUS and (not known or Vector2(o.x, o.z).distance_to(Vector2(hand.x, hand.z)) <= HAND_RADIUS)
 			if spot.is_finite():
@@ -100,6 +104,7 @@ func _plan(parent: Node3D, target: Vector3, hand: Vector3, amount: int, species_
 				near = d <= CELL_REACH
 			if near and d < best:
 				best = d
+				body_mm = mm
 				body_i = i
 				body_o = o
 	if body_i >= 0:
@@ -142,8 +147,9 @@ func _apply_frame(k: float) -> void:
 	if _kind == "bush":
 		var fmm: MultiMesh = _named_mm(_parent, "fruit")
 		if fmm != null: hide_list.append(fmm)
-		var bmm: MultiMesh = _named_mm(_parent, "body")
-		if bmm != null: shake_list.append(bmm)
+		for body_name: String in _BODIES:
+			var bmm: MultiMesh = _named_mm(_parent, body_name)
+			if bmm != null: shake_list.append(bmm)
 	else:
 		hide_list = _grass_mms(_parent)
 		shake_list = hide_list

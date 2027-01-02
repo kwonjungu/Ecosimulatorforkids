@@ -4,7 +4,7 @@ extends RefCounted
 const MAX_COUNT: int = 3
 const PLANT_FIRST: String = "P03"
 const SPECIES_TARGET: String = "A06"
-const NAME_TARGET: String = "밤송꼬리"
+const NAME_TARGET: String = "청설모"
 const MAX_DISTANCE: float = 8.0
 const BAD_INT: int = -1000000
 
@@ -87,6 +87,16 @@ func get_state() -> Dictionary:
 	}
 
 
+# 01-01 전의 저장에는 옛 이름이 적혀 있다. 불러온 것을 저장된 글과 견주기 전에 새 이름으로 맞춘다
+const OLD_NAME := "밤송꼬리"
+
+static func renamed(state: Dictionary) -> Dictionary:
+	var incident: Variant = state.get("incident")
+	if incident is Dictionary and (incident as Dictionary).get("name") == OLD_NAME:
+		(incident as Dictionary)["name"] = NAME_TARGET
+	return state
+
+
 func restore(data: Dictionary) -> bool:
 	if data.is_empty():
 		return false
@@ -103,6 +113,8 @@ func restore(data: Dictionary) -> bool:
 		return false
 	var actor: String = actor_value
 	var name: String = name_value
+	if name == OLD_NAME:
+		name = NAME_TARGET
 	var seen: Array = seen_value
 	var solved: bool = solved_value
 	if name != "" and name != NAME_TARGET:

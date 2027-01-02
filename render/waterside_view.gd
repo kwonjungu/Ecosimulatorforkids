@@ -22,6 +22,10 @@ func update(host: Node3D, world: RefCounted, player_xz: Vector2, assets: Diction
 	if assets.is_empty():
 		_clear_out_of_range(host)
 		return {"ok": false}
+	var ways: Variant = world.get("_waterways")  # 다른 동네의 물가는 region_scatter 가 놓는다(U5)
+	if ways is Dictionary and (ways as Dictionary).has("region"):
+		_clear_out_of_range(host)
+		return {"ok": true, "count": 0}
 	var meshes: Dictionary = {}
 	var usable: Array[String] = _usable_kinds(assets, meshes)
 	if usable.is_empty():
@@ -177,7 +181,7 @@ func _scan_candidate(world: RefCounted, cell_id: int, xz: Vector2, offset_index:
 	if k == "LAKE":
 		picks.append("pond_weed")
 	var lily_y: float = _num(drawn, "surface_y", height)
-	if str(drawn.get("kind", "")) in ["LAKE", "WETLAND"] and lily_y - height > 0.05:
+	if str(drawn.get("kind", "")) in ["LAKE", "WETLAND"] and lily_y - height > 0.05 and not (world.has_method("biome_at") and String(world.biome_at(xz)) == "ESTUARY"):  # 강화 하구에 수련은 없다(FINAL.md)
 		picks.append("lily_pads")
 	var open_kinds: Array[String] = []
 	for name: String in picks:
@@ -192,6 +196,11 @@ func _scan_candidate(world: RefCounted, cell_id: int, xz: Vector2, offset_index:
 			salt[salt_key] = _salty(world if kind_name == "lily_pads" else ask, xz, offset_index)
 		if salt[salt_key]:
 			return []
+	# 부들은 물 깊이 0~0.5 m 에만(따로 난 무리), 마른 땅의 갈대는 물에서 2 m 안에만 (판정 01-01 20:50)
+	if kind_name == "cattail" and not is_shallow:
+		return []
+	if kind_name == "reed_bed" and not is_shallow and not preload("res://world/scatter.gd").water_within(ask, at, minute, weather):
+		return []
 	var yaw: float = rng.randf_range(0.0, TAU)
 	var size: float = 0.8 + 0.45 * _hash01(at, 1.0)
 	return [kind_name, Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * size), Vector3(at.x, lily_y if kind_name == "lily_pads" else height, at.y))]

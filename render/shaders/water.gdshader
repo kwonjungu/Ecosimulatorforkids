@@ -197,6 +197,11 @@ vec4 mirrored(vec3 from, vec3 dir, float water_y, float blur, mat4 proj, mat4 in
 	return vec4(0.0);
 }
 
+// 굴절한 자리. 화면 끝 12% 안에서는 어긋남이 스르르 0이 된다(m98). 끝에서 자르기만 하면 끝 줄 하나가 되풀이돼 세로 줄무늬 띠가 선다
+vec2 bent(vec2 uv, vec2 push) {
+	return uv + push * smoothstep(vec2(0.0), vec2(0.12), min(uv, 1.0 - uv));
+}
+
 void fragment() {
 	float depth_m = clamp(UV2.x, 0.0, 30.0);
 	vec2 uv_a = world_xz * wave_scale_a + wave_offset_a - UV * time_sec * wave_scale_a * 0.5;
@@ -239,18 +244,23 @@ void fragment() {
 		stirred = stir(world_xz);
 	}
 	vec3 world_perturb = vec3(perturb_x + stirred.x * 0.24, 1.0, perturb_z + stirred.y * 0.24);
-	NORMAL = normalize((VIEW_MATRIX * vec4(normalize(world_perturb), 0.0)).xyz);
+	// 잔물결(m98): 잔잔한 날에도 물낯은 거울이 아니다. 없으면 비친 해가 크고 뿌연 흰 덩어리 하나로 뜬다
+	vec2 fine = texture(wave_normal_b, world_xz * 1.7 + wave_offset_b * 2.1).rg + texture(wave_normal_a, world_xz.yx * 2.9 - wave_offset_a * 1.6).rg - 1.0;
+	fine *= (0.10 + 0.20 * clamp(wind_strength, 0.0, 1.0)) * (1.0 - smoothstep(15.0, 60.0, dist));
+	NORMAL = normalize((VIEW_MATRIX * vec4(normalize(world_perturb + vec3(fine.x, 0.0, fine.y)), 0.0)).xyz);
+	vec2 level_up = (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xy; // 잔잔한 물낯의 법선. 이만큼은 물결이 아니라 카메라 기울기다
 	float crest = clamp(length(vec2(world_perturb.x, world_perturb.z)) * 2.0, 0.0, 1.0);
 	float scene_depth = texture(depth_tex, SCREEN_UV).r;
 	vec4 scene_view = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, scene_depth, 1.0);
 	float gap_m = max(VERTEX.z - scene_view.z / scene_view.w, 0.0);
 	// 굴절한 자리가 물보다 앞의 것(바위, 다리)이면 원래 자리를 읽는다. 방식은 Arnklit/Waterways river.shader(MIT, 2021 Kasper Arnklit Frandsen)
-	// 화면 밖을 읽으면 끝 줄이 되풀이돼 아래 끝에 세로줄이 선다. 가장자리에서는 덜 어긋나게 한다
-	vec2 room = min(SCREEN_UV, 1.0 - SCREEN_UV);
-	vec2 refract_uv = SCREEN_UV + clamp(NORMAL.xy * refraction_strength * clamp(gap_m, 0.0, 1.0), -room, room);
+	vec2 refract_uv = bent(SCREEN_UV, (NORMAL.xy - level_up) * refraction_strength * 2.0 * clamp(gap_m, 0.0, 1.0));
 	float refract_depth = textureLod(depth_tex, refract_uv, 0.0).r;
 	vec4 refract_view = INV_PROJECTION_MATRIX * vec4(refract_uv * 2.0 - 1.0, refract_depth, 1.0);
-	if (refract_view.z / refract_view.w > VERTEX.z) {
+	float water_y = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).y;
+	// 물 뒤로 솟은 마른 둑과 줄기도 물속이 아니다(m77). 2 cm 는 물결의 여유
+	bool dry = refract_view.z / refract_view.w > VERTEX.z || (INV_VIEW_MATRIX * vec4(refract_view.xyz / refract_view.w, 1.0)).y > water_y + 0.02;
+	if (dry) {
 		refract_uv = SCREEN_UV;
 	}
 	vec4 refracted = textureLod(screen_tex, refract_uv, 0.0);
@@ -261,8 +271,8 @@ void fragment() {
 	vec3 water_col = mix(shallow_color, deep_color, alpha_mix) * sky_level;
 	float cover = mix(water_alpha_shallow, water_alpha_deep, alpha_mix) * (1.0 - absorb.r);
 	// 물속에 잠긴 것(식물, 돌, 바닥)은 수면 아래 깊이만큼 빛이 줄고 푸르러진다
-	vec4 seen_view = refract_view.z / refract_view.w > VERTEX.z ? scene_view : refract_view;
-	float under = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).y - (INV_VIEW_MATRIX * vec4(seen_view.xyz / seen_view.w, 1.0)).y;
+	vec4 seen_view = dry ? scene_view : refract_view;
+	float under = water_y - (INV_VIEW_MATRIX * vec4(seen_view.xyz / seen_view.w, 1.0)).y;
 	// 새 물의 모서리(16 m)는 뭍에 닿으면 깊이 0이라 그 사이의 깊은 곳까지 거품 색이 허옇게 덮였다
 	if (new_water > 0.5 && under > depth_m) {
 		depth_m = min(under, 30.0);
@@ -272,7 +282,7 @@ void fragment() {
 		cover = mix(water_alpha_shallow, water_alpha_deep, alpha_mix) * (1.0 - absorb.r);
 	}
 	// 새 물은 실제 깊이가 얕아 갈대 밑동이 맑게 비친다. 청록을 곱하면 형광 하늘색이 되므로 누르는 색을 쓴다
-	vec3 sunk = mix(vec3(1.0), new_water > 0.5 ? vec3(0.32, 0.36, 0.30) : vec3(0.24, 0.42, 0.50), smoothstep(0.0, 0.16, under));
+	vec3 sunk = mix(vec3(1.0), new_water > 0.5 ? vec3(0.32, 0.36, 0.30) : vec3(0.24, 0.42, 0.50), smoothstep(0.0, 0.8, under));  // t104: 16 cm 안에서 다 눌리면 얕은 펄에 금이 선다
 	vec3 body = mix(refracted.rgb * absorb * sunk, water_col, cover);
 	// 바닥에서 솟아 물속에 선 것(식물, 돌)은 햇빛 받은 색이 남아 허옇게 떠 보였다. 끝은 보이고 깊을수록 물빛에 묻힌다
 	// 잎은 파랑이 거의 없어 모래, 자갈, 펄과 갈린다(UV2의 깊이는 실제 바닥보다 얕아 가르는 데 못 쓴다)
@@ -312,6 +322,8 @@ void fragment() {
 	// 먼 물은 물결을 지우는 대신 거칠게 해 반짝임이 번지게 한다. 평면 반사를 쓸 때는 엔진 하늘 반사를 줄인다
 	SPECULAR = mix(0.5, 0.15, mirror);
 	ROUGHNESS = mix(clamp(0.15 - wind_strength * 0.06, 0.05, 0.15), 0.3, smoothstep(10.0, 200.0, dist));
+	float close = 1.0 - smoothstep(10.0, 60.0, dist); // 잔물결이 보이는 거리. 반짝임은 작고 밝게, 먼 데서는 예전처럼 번지게
+	ROUGHNESS = mix(ROUGHNESS, 0.06, close);
 	vec3 sun_view = normalize((VIEW_MATRIX * vec4(sun_direction, 0.0)).xyz);
 	float sun_dot = dot(reflect(-normalize(VIEW), normalize(NORMAL)), sun_view);
 	// 흐림과 비, 안개에 해가 가리면 반짝임도 준다. 하늘 셰이더의 해와 같은 비율이다
@@ -320,12 +332,13 @@ void fragment() {
 	glint *= sun_seen; // 옛 시험이 glint 식 줄만 읽어 따로 곱한다
 	ALBEDO = ALBEDO + vec3(glint * 0.5);
 	EMISSION = (body * (1.0 - fresnel) + planar_col * mirror * fresnel) * (1.0 - foam_factor)
-		+ sun_color * sun_seen * pow(max(sun_dot, 0.0), 600.0) * smoothstep(-0.02, 0.05, sun_direction.y) * (1.0 - smoothstep(80.0, 160.0, dist)) * 4.0 * (1.0 - foam_factor) * shore;
+		+ sun_color * sun_seen * pow(max(sun_dot, 0.0), mix(600.0, 2400.0, close)) * smoothstep(-0.02, 0.05, sun_direction.y) * (1.0 - smoothstep(80.0, 160.0, dist)) * mix(4.0, 9.0, close) * (1.0 - foam_factor) * shore;
 	// 먼 바다를 비스듬히 보면 하늘이 거의 그대로 비친다. 반사 그림은 1보다 약하게 섞여 수평선에 진한 띠가 섰다.
 	// 엔진의 하늘 반사(거울)로 넘긴다. 해·구름·노을 색이 하늘과 같이 따라온다
 	float far_base = smoothstep(60.0, 420.0, dist) * smoothstep(0.55, 0.95, 1.0 - ndv) * (1.0 - foam_factor);
 	float far_sky = far_base * (1.0 - has_planar_reflection); // 비친 산과 나무가 있는 물은 덮지 않는다
 	far_sky += far_base * (has_planar_reflection - planar); // 물 종류 경계에서 평면 반사가 옅어진 만큼만 하늘로
+	far_sky *= mix(0.15, 1.0, smoothstep(-0.12, 0.04, sun_direction.y)); // 밤에는 먼 바다의 하늘 거울이 하늘보다 두 배 밝은 줄로 섰다
 	METALLIC = far_sky;
 	ALBEDO = mix(ALBEDO, vec3(0.5 * mix(0.6, 1.0, smoothstep(-0.12, 0.04, sun_direction.y))), far_sky);
 	SPECULAR = mix(SPECULAR, 0.5, far_sky);
@@ -359,7 +372,7 @@ void fragment() {
 		NORMAL = normalize((VIEW_MATRIX * vec4(normalize(-world_perturb), 0.0)).xyz);
 		float window = smoothstep(0.25, 0.75, dot(NORMAL, normalize(VIEW)));
 		// 밑에서는 법선이 뒤집혔으니 굴절 자리도 뒤집힌 법선으로 다시 낸다
-		vec2 under_uv = SCREEN_UV + clamp(NORMAL.xy * refraction_strength * clamp(gap_m, 0.0, 1.0), -room, room);
+		vec2 under_uv = bent(SCREEN_UV, (NORMAL.xy + level_up) * refraction_strength * 2.0 * clamp(gap_m, 0.0, 1.0));
 		// 굴절한 자리가 수면보다 앞의 것(바위, 기둥, 몸)이면 원래 자리를 읽는다
 		vec4 up_view = INV_PROJECTION_MATRIX * vec4(under_uv * 2.0 - 1.0, textureLod(depth_tex, under_uv, 0.0).r, 1.0);
 		if (up_view.z / up_view.w > VERTEX.z) {

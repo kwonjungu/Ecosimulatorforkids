@@ -6,7 +6,8 @@ const Bush = preload("res://render/bush.gd")
 const Footprints = preload("res://world/footprints.gd")
 const _CLEAR_M: float = 1.0  # 덤불 가지가 벽과 바닥에 닿지 않는 거리
 
-const _OWN_NAMES: Array[String] = ["body", "fruit", "stem", "torn"]
+const _OWN_NAMES: Array[String] = ["body", "fruit", "stem", "torn", "body_v1", "body_v2", "body_v3", "far_v0", "far_v1", "far_v2", "far_v3"]
+const _FAR_M: float = 34.0  # 사람이 있는 칸 가운데에서 이보다 먼 덤불은 먼 모델(사람과는 22 m 넘게 떨어진다)
 const _RADIUS_CELLS: int = 4
 const _VIEW_DISTANCE: float = 60.0
 const _FULL_MASS: float = 180.0
@@ -67,7 +68,8 @@ func update(parent: Node3D, sim: RefCounted, world: RefCounted, player_xz: Vecto
 			if not is_finite(height) or _drowns(world, center, height):
 				continue
 			var eaten: int = -1 if mass >= _FULL_MASS else clampi(floori(mass / _STEP_MASS), 0, 5)
-			bushes.append({"position": Vector3(center.x, height, center.y), "mass": mass, "eaten": eaten})
+			var far: bool = center.distance_to(Grid.cell_center(player_cell)) > _FAR_M
+			bushes.append({"position": Vector3(center.x, height, center.y), "mass": mass, "eaten": eaten, "far": far})
 	if bushes.is_empty():
 		_cleanup(parent)
 		parent.remove_meta("bush_key")
@@ -78,7 +80,7 @@ func update(parent: Node3D, sim: RefCounted, world: RefCounted, player_xz: Vecto
 		var position: Vector3 = bush.get("position", Vector3.ZERO)
 		var eaten: int = int(bush.get("eaten", -1))
 		var fruit_step: int = clampi(floori(float(bush.get("mass", 0.0)) / _STEP_MASS), 0, 6)
-		seen.append([position, eaten, fruit_step])
+		seen.append([position, eaten, fruit_step, bool(bush.get("far", false))])
 	var key: int = hash(seen)
 	if parent.has_meta("bush_key") and int(parent.get_meta("bush_key")) == key and parent.get_node_or_null("body") != null:
 		_store_skip_state(parent, sim, world, skip_cell, player_xz, meshes as Dictionary, materials as Dictionary, plant_version, seed_value, bushes.size(), true)

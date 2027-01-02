@@ -132,7 +132,7 @@ func _update_effects(host: Variant, delta: float) -> void:
 		var raw_delta: Variant = a.get("delta", null)
 		if raw_delta is Vector2:
 			move_delta = raw_delta as Vector2
-		if (species_id == "A02" or species_id == "A03" or species_id == "A09") and not bool(a.get("wet", false)):
+		if (species_id == "A03" or species_id == "A09") and not bool(a.get("wet", false)):
 			var walker: int = int(a.get("agent_id", 0))
 			var sum: Vector3 = walked.get(walker, Vector3.ZERO) as Vector3  # x, y는 이동 벡터 합, z는 걸은 거리 합
 			sum += Vector3(move_delta.x, move_delta.y, maxf(0.0, moved_distance))
@@ -310,6 +310,9 @@ static func clear_steps(host: Variant) -> void:
 	if host.has_meta("tread"):
 		host.get_meta("tread").clear()
 	host.remove_meta("player_tracks_last")
+	for key: String in ["step_ground", "dust_checked"]:  # 옛 자리의 땅 소리와 먼지로 첫 발을 딛지 않게
+		if host.has_meta(key):
+			host.remove_meta(key)
 	var tracks: Variant = host.get_meta("player_tracks_root") if host.has_meta("player_tracks_root") else null
 	if is_instance_valid(tracks) and tracks is Node:
 		for print_node: Node in (tracks as Node).get_children():

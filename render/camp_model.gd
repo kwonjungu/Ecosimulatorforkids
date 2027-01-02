@@ -20,6 +20,25 @@ uniform sampler2D tex_wood : source_color, repeat_enable, filter_linear_mipmap_a
 uniform sampler2D tex_wood_n : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D tex_stone : source_color, repeat_enable, filter_linear_mipmap;
 uniform sampler2D tex_stone_n : hint_normal, repeat_enable, filter_linear_mipmap;
+uniform float tent = 0.0;   // 천막 천에만 1: 바람에 부풀고 젖고 안의 등불이 비친다
+uniform float lamp = 0.0;   // 0 낮, 1 밤
+uniform float gust = 0.0;   // 바람 세기 0..1.5
+uniform float phase = 0.0;  // 흐른 시간. 창이 열리면 멈춘다
+uniform float wet = 0.0;
+varying vec3 at;
+
+void vertex() {
+	at = VERTEX;
+	if (tent > 0.5 && COLOR.a > 0.95) {
+		// 마룻대(y 1.5)와 밑단, 말뚝(z 0.65 m 마다)은 움직이지 않는다
+		float high = sin(3.14159 * clamp(VERTEX.y / 1.48, 0.0, 1.0));
+		bool front = VERTEX.z > 1.24;
+		float peg = front ? 1.0 : 0.35 + 0.65 * abs(sin(3.14159 * (VERTEX.z + 1.3) / 0.65));
+		float swell = sin(phase * 2.3 + VERTEX.z * 2.1 + sign(VERTEX.x) * 1.7) * 0.6 + sin(phase * 3.9 - VERTEX.y * 4.0) * 0.4;
+		vec3 out_dir = front ? vec3(0.0, 0.0, 1.0) : normalize(vec3(sign(VERTEX.x) * 0.72, 0.69, 0.0));
+		VERTEX += out_dir * high * peg * gust * swell * 0.034;
+	}
+}
 
 void fragment() {
 	// 색의 a 가 재질 종류: 천 1, 쪼갠 나무 .9, 껍질 .8, 돌 .7, 재 .6, 쇠 .45, 숯 .25
@@ -53,11 +72,19 @@ void fragment() {
 	if (kind < 0.35) {
 		// 숯: 갈라진 틈에 옅은 불씨
 		float ember = smoothstep(0.52, 0.7, texture(tex_stone, UV * 2.3).r);
-		float breathe = texture(tex_stone, UV * 0.7 + vec2(TIME * 0.05, TIME * 0.033)).r;
+		float breathe = texture(tex_stone, UV * 0.7 + vec2(phase * 0.05, phase * 0.033)).r;
 		EMISSION = mix(vec3(0.6, 0.04, 0.004), vec3(1.0, 0.3, 0.03), ember) * (0.25 + ember * 2.4) * smoothstep(0.3, 0.75, breathe);
 	}
-	ALBEDO = col;
-	ROUGHNESS = clamp(t.a, 0.05, 1.0);
+	float soak = (tent > 0.5 && kind > 0.95) ? wet : 0.0;
+	ALBEDO = col * mix(1.0, 0.6, soak);
+	ROUGHNESS = clamp(t.a - 0.35 * soak, 0.05, 1.0);
+	if (tent > 0.5 && kind > 0.95) {
+		// 천의 빛 비침: 안의 등불에서 가까운 자리가 은은하게 밝다
+		vec3 d = at - vec3(0.65, 0.5, -0.76);
+		EMISSION = col * vec3(1.0, 0.55, 0.2) * lamp * 2.4 * exp(-dot(d, d) * 0.9);
+	} else if (kind < 0.52 && kind > 0.35 && COLOR.r > 0.2) {
+		EMISSION = vec3(1.0, 0.6, 0.22) * lamp * 6.0;  // 등불 유리
+	}
 	METALLIC = metal;
 	SPECULAR = spec;
 	NORMAL_MAP = nm;
@@ -118,6 +145,42 @@ static func available() -> bool:
 			_maps[label] = _map(label, false)
 			_maps[label + "_n"] = _map(label + "_n", true)
 	return _near != null and _far != null
+
+
+## 때와 날씨. motion_camp 가 한 프레임에 한 번 부른다
+static func set_weather(camp: Node3D, lamp: float, gust: float, phase: float, wet: float) -> void:
+	var holder: Node = camp.get_node_or_null("CampModel")
+	if holder == null:
+		return
+	var tent := holder.get_node_or_null("Tent") as GeometryInstance3D
+	for node: Node in holder.get_children():
+		var mesh := node as GeometryInstance3D
+		if mesh == null or not (mesh.material_override is ShaderMaterial):
+			continue
+		var mat := mesh.material_override as ShaderMaterial
+		if (mesh == tent or str(mesh.name) == "Inside") and not mat.has_meta("own"):
+			mat = mat.duplicate() as ShaderMaterial
+			mat.set_meta("own", true)
+			mat.set_shader_parameter("tent", 1.0 if mesh == tent else 0.0)
+			mesh.material_override = mat
+		mat.set_shader_parameter("phase", phase)  # 잉걸불 숨쉬기도 창이 열리면 멈춘다
+		if mat.has_meta("own"):
+			mat.set_shader_parameter("lamp", lamp)
+			mat.set_shader_parameter("gust", gust)
+			mat.set_shader_parameter("wet", wet)
+	var light := holder.get_node_or_null("LanternLight") as OmniLight3D
+	if light == null:
+		light = OmniLight3D.new()
+		light.name = "LanternLight"
+		light.position = Vector3(0.65, 0.58, -0.76)
+		light.light_color = Color(1.0, 0.66, 0.34)
+		light.omni_range = 3.6
+		light.shadow_enabled = false
+		light.distance_fade_enabled = true
+		light.distance_fade_begin = 45.0
+		holder.add_child(light)
+	light.light_energy = 2.6 * lamp
+	light.visible = lamp > 0.01
 
 
 static func _material() -> ShaderMaterial:

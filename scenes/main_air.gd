@@ -5,6 +5,7 @@ const ParticleLib := preload("res://render/particles.gd")
 const DirectorLib := preload("res://render/effect_director.gd")
 const VolumeLib := preload("res://render/volumetrics.gd")
 
+const WaterMist := preload("res://render/water_mist.gd")
 const CHANNELS: Array = ["pollen", "falling_leaves", "grass_insects", "firefly", "spray", "dust", "morning_mist", "forest_rays", "splash", "rain"]
 
 const WEATHER_KINDS: Array = ["CLEAR", "CLOUDY", "RAIN", "FOG", "GUST"]
@@ -99,7 +100,8 @@ func update(host: Variant, delta: float) -> Dictionary:
 				var follow_pos: Vector3 = Vector3(p.x, float(world.height_at(follow_xz)) + _volume_height(follow_name), p.z)
 				if follow_name == "morning_mist" and follow_target > 0.0 and bool(runtime.get("morning_mist_water_data", false)) and volumes.has_method("hug_surface"):
 					_hug_mist_surface(volumes, runtime, follow_xz, world, follow_minute, weather_now, rain_now)
-				_update_volume(follow_name, follow_target, follow_pos, _max_distance(follow_name), volumes, runtime)
+				var follow_now: float = (runtime.get("volume_now", {}) as Dictionary).get(follow_name, follow_target)
+				_update_volume(follow_name, follow_now, follow_pos, _max_distance(follow_name), volumes, runtime)
 		volumes.update_active(Vector3(p.x, p.y + 1.6, p.z), 512.0, 2)
 		_gate_volumetric(host, volumes)
 		host.set_meta("air_state", cached_result)
@@ -157,7 +159,7 @@ func update(host: Variant, delta: float) -> Dictionary:
 					waterways = (world_data as Dictionary)["waterways"]
 					has_waterways = not waterways.is_empty()
 			if has_waterways:
-				var captured_points: PackedVector3Array = _firefly_water_points(xz, minute, waterways)
+				var captured_points: PackedVector3Array = _firefly_water_points(xz, minute, waterways, world, weather_raw)
 				var sampler := func(_center: Vector2, _count: int) -> PackedVector3Array:
 					return captured_points
 				particles.hug_surface("firefly", xz + Vector2(2.0 * float(minute), 0.0), sampler)
@@ -188,14 +190,18 @@ func update(host: Variant, delta: float) -> Dictionary:
 	runtime["morning_mist_water_data"] = mist_water_data
 	for name: String in ["morning_mist", "forest_rays"]:
 		var target: float = clampf(_target_for(name, biome, minute, weather_kind, base), 0.0, 1.0)
+		target *= _hour_share(name, total_minutes)
+		if name == "forest_rays" and host.has_meta("canopy_cover"):
+			target *= clampf(float(host.get_meta("canopy_cover")) / 0.5, 0.0, 1.0)
 		var cur_pos: Vector3 = Vector3(p.x, float(world.height_at(xz)) + _volume_height(name), p.z)
 		if name == "morning_mist" and target > 0.0 and mist_water_data and volumes.has_method("hug_surface"):
 			_hug_mist_surface(volumes, runtime, xz, world, minute, weather_raw, rain_now)
 		air_targets[name] = target
-		_update_volume(name, target, cur_pos, _max_distance(name), volumes, runtime)
+		_update_volume(name, _eased(runtime, name, target, step_delta, minute_jump), cur_pos, _max_distance(name), volumes, runtime)
 	var cam_pos: Vector3 = Vector3(p.x, p.y + 1.6, p.z)
 	volumes.update_active(cam_pos, 512.0, 2)
 	_gate_volumetric(host, volumes)
+	WaterMist.follow(air_root, world, host.get("_env") as Environment, xz, float(minute), weather_raw)
 	var effects: Dictionary = {}
 	for name: String in CHANNELS:
 		if name == "morning_mist" or name == "forest_rays":
@@ -375,6 +381,20 @@ func _target_for(name: String, biome: String, minute: int, kind: String, base: D
 		return 0.80
 	return 0.0
 
+## 새벽 안개와 빛줄기는 정해진 시각에 뚝 끊지 않고 30분에 걸쳐 생기고 옅어진다
+func _hour_share(name: String, total_minutes: float) -> float:
+	var minute: float = fposmod(total_minutes, 1440.0)
+	var from: float = 240.0 if name == "morning_mist" else 300.0
+	return smoothstep(from, from + 30.0, minute) * (1.0 - smoothstep(570.0, 600.0, minute))
+
+## 세기는 6초에 0에서 1까지. 처음 보는 때와 시간을 건너뛴 때(잠)는 바로
+func _eased(runtime: Dictionary, name: String, target: float, delta: float, jumped: bool) -> float:
+	var all: Dictionary = runtime.get("volume_now", {})
+	var now: float = target if jumped or not all.has(name) else move_toward(float(all[name]), target, delta / 6.0)
+	all[name] = now
+	runtime["volume_now"] = all
+	return now
+
 func _particle_height(name: String) -> float:
 	if name == "pollen":
 		return 1.0
@@ -394,7 +414,7 @@ func _particle_height(name: String) -> float:
 
 func _volume_height(name: String) -> float:
 	if name == "morning_mist":
-		return 2.0
+		return 0.9
 	return 7.0
 
 func _max_distance(name: String) -> float:
@@ -489,7 +509,7 @@ func _zone_kind(name: String) -> String:
 
 func _zone_size(name: String) -> Vector3:
 	if name == "morning_mist":
-		return Vector3(48.0, 8.0, 48.0)
+		return Vector3(72.0, 3.0, 72.0)  # 물 위에 낮고 넓게
 	return Vector3(32.0, 18.0, 32.0)
 
 func _zone_density(name: String) -> float:
@@ -499,7 +519,7 @@ func _zone_density(name: String) -> float:
 
 func _zone_albedo(name: String) -> Color:
 	if name == "morning_mist":
-		return Color(0.82, 0.90, 0.95)
+		return Color(0.87, 0.87, 0.86)  # 하늘색을 닮은 회백색(푸르게 보였다)
 	return Color(1.0, 0.93, 0.72)
 
 func _register(name: String, cur_pos: Vector3, volumes: Variant) -> bool:
@@ -709,14 +729,20 @@ func _make_surface_points(world: Variant, kind: String, center: Vector2, count: 
 			out.append(Vector3(xz.x, gy + lift, xz.y))
 	return out
 
-func _firefly_water_points(xz: Vector2, minute: int, waterways: Dictionary) -> PackedVector3Array:
+## world 를 주면 그 물을 따른다: 섬 모양 2의 새 강은 물길 자료(waterways)만으로는 알 수 없다
+func _firefly_water_points(xz: Vector2, minute: int, waterways: Dictionary, world: Variant = null, weather: Dictionary = {}) -> PackedVector3Array:
 	if waterways.is_empty():
 		return PackedVector3Array()
 	var points: PackedVector3Array = WaterLib.hover_points(xz, 90, minute, waterways)
 	var kept: PackedVector3Array = PackedVector3Array()
-	for pt: Vector3 in points:
-		var info: Dictionary = WaterLib.water_at(Vector2(pt.x, pt.z), minute, {}, waterways)
+	var ask: bool = world is Object and (world as Object).has_method("water_at")
+	for i: int in points.size():
+		var pt: Vector3 = points[i]
+		var at := Vector2(pt.x, pt.z)
+		var info: Dictionary = world.water_at(at, minute, weather) if ask else WaterLib.water_at(at, minute, {}, waterways)
 		if float(info.get("depth", 0.0)) > 0.0:
+			if ask:
+				pt.y = float(info.get("surface_y", 0.0)) + 0.3 + 0.8 * float((i * 37) % 10) / 9.0  # 높이는 hover_points 와 같은 식
 			kept.append(pt)
 	return kept
 
@@ -771,17 +797,34 @@ func _update_splash(world: Variant, p: Vector3, weather_raw: Dictionary, particl
 	var handles: Dictionary = runtime["handles"]
 	if target > 0.0 and handles.has("splash"):
 		var sampler := func(center: Vector2, count: int) -> PackedVector3Array:
-			return _open_sky(host, _make_surface_points(world, "splash", center, count))
+			var kind_of := func(at: Vector2) -> String:
+				if world.has_method("water_at") and host is Object and (host as Object).get("_sim") != null:
+					var sim: Object = (host as Object).get("_sim")
+					if String((world.water_at(at, sim.get_total_minutes(), sim.get_weather()) as Dictionary).get("kind", "DRY")) != "DRY":
+						return "water"
+				return preload("res://render/step_ground.gd").at(world, at)
+			return splash_spots(_open_sky(host, _make_surface_points(world, "splash", center, count)), kind_of)
 		particles.hug_surface("splash", xz, sampler)
 
 static func _indoors(host: Variant) -> bool:
 	return host is Object and (host as Object).has_meta("in_cabin") and bool((host as Object).get_meta("in_cabin"))
 
+## 바닥에 따라: 맨땅, 돌, 모래, 진흙은 다 튀고, 풀밭은 열에 하나만, 물은 셰이더의 물결만. 숨길 자리는 땅속으로 내린다
+static func splash_spots(points: PackedVector3Array, kind_of: Callable) -> PackedVector3Array:
+	var out := points.duplicate()
+	for i: int in out.size():
+		var kind: String = String(kind_of.call(Vector2(out[i].x, out[i].z)))
+		if kind == "water":
+			out[i].y -= 30.0
+		elif kind == "grass" and i % 10 != 0:
+			out[i].y -= 1.0
+	return out
+
 ## 지붕과 다리 밑의 마른 땅에는 빗방울이 튀지 않는다
 static func _open_sky(host: Variant, points: PackedVector3Array) -> PackedVector3Array:
 	if not host is Node:
 		return points
-	var roofs: Array = preload("res://world/footprints.gd").of(host)
+	var roofs: Array = preload("res://world/footprints.gd").of(host, preload("res://world/footprints.gd").ROOFED)
 	if roofs.is_empty():
 		return points
 	var out := PackedVector3Array()
@@ -802,7 +845,7 @@ static func forget_shore(host: Object) -> void:  # 시험의 흉내 장면은 No
 			held.call(pair[1])
 	var runtime: Variant = host.get_meta("air_runtime") if host.has_meta("air_runtime") else null
 	if runtime is Dictionary:
-		for key: String in ["shore_job", "shore_key", "shore_point", "spray_at", "air_cached_result", "air_targets", "mist_sample_minute", "mist_sample_rain"]:
+		for key: String in ["shore_job", "shore_key", "shore_point", "spray_at", "air_cached_result", "air_targets", "mist_sample_minute", "mist_sample_rain", "volume_now"]:
 			(runtime as Dictionary).erase(key)
 		for key: String in ["handles", "anchors", "suppressed", "strengths"]:
 			if (runtime as Dictionary).get(key) is Dictionary:

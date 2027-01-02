@@ -56,6 +56,11 @@ func update(host: Variant, delta: float) -> Dictionary:
 		root.name = "ScatterRoot"
 		host.add_child(root)
 	var keep_out: Array[Rect2] = _keep_out(host, world, pxz)
+	if host is Node:
+		preload("res://render/ridge_slab.gd").ensure(host, world)
+		preload("res://render/mushrooms.gd").ensure(host, world)  # t80
+		preload("res://render/dondae.gd").ensure(host, world)  # 곶의 돈대(t67)
+		preload("res://render/altar.gd").ensure(host, world)  # 산 위 제단(t67, t106)
 	var budget_ms: float = 25.0 if first_call else 3.0
 	var result: Variant = view.update(root, world, pxz, assets, 7, keep_out, budget_ms)
 	if host.has_method("_current_minute") and host.get("_sim") != null:
@@ -66,6 +71,7 @@ func update(host: Variant, delta: float) -> Dictionary:
 	return {"ok": false}
 
 ## 비울 곳. 까닭이 되는 값이 그대로면 앞에서 만든 것을 그대로 쓴다(매 프레임 백 개 넘는 네모를 다시 모으지 않는다)
+
 func _keep_out(host: Variant, world: Variant, pxz: Vector2) -> Array[Rect2]:
 	# 시작 자리 1.5m에는 아무것도 놓지 않는다(주인공 몸을 뚫는다)
 	if not host.has_meta("start_xz") and host.get("_sim") != null:
@@ -94,6 +100,12 @@ func _keep_out(host: Variant, world: Variant, pxz: Vector2) -> Array[Rect2]:
 			if rect is Rect2:
 				keep_out.append(rect)
 	_add_facility_keep_out(world, keep_out)
+	if preload("res://render/altar.gd").here(world):  # 제단 둘레는 비운다
+		keep_out.append(preload("res://render/altar.gd").keep_rect())
+	if preload("res://render/dondae.gd").here(world):  # 돈대 자리에는 풀과 나무를 심지 않는다
+		keep_out.append(preload("res://render/dondae.gd").keep_rect())
+	if preload("res://render/ridge_slab.gd").here(world):  # 너럭바위 자리에는 풀과 나무를 심지 않는다
+		keep_out.append(preload("res://render/ridge_slab.gd").keep_rect())
 	if host is Node:  # 부두, 다리, 데크는 길게 뻗어 칸 둘레 네모를 벗어난다
 		keep_out.append_array(Footprints.strips(Footprints.of(host as Node)))
 	host.set_meta("scatter_keep_out", [seen, keep_out, homestead, trails])
@@ -101,6 +113,10 @@ func _keep_out(host: Variant, world: Variant, pxz: Vector2) -> Array[Rect2]:
 
 func _add_view_keep_out(host: Variant, keep_out: Array[Rect2]) -> void:
 	if not host.has_meta("view_stage") or not host.has_meta("view_center"):
+		return
+	var land: Variant = host.get("_world")  # 다른 동네에는 숲 무대가 없다: 비우지 않는다(U5)
+	var ways: Variant = (land as Object).get("_waterways") if land is Object else null
+	if ways is Dictionary and (ways as Dictionary).has("region"):
 		return
 	var stage: Variant = host.get_meta("view_stage")
 	if not is_instance_valid(stage) or not (stage is Node3D):

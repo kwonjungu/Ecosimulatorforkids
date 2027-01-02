@@ -2,6 +2,9 @@ extends RefCounted
 const Grid := preload("res://core/grid.gd")
 const WorldShape := preload("res://world/world_shape.gd")
 const Shape2 := preload("res://world/shape2.gd")
+const Region := preload("res://world/region.gd")
+const LeveePath := preload("res://world/levee_path.gd")
+const UpoPlaces := preload("res://world/upo_places.gd")
 const Terrain := preload("res://world/terrain.gd")
 const Hydrology := preload("res://world/hydrology.gd")
 const Biomes := preload("res://world/biomes.gd")
@@ -61,6 +64,9 @@ func generate_world(seed_value: int, step_m: float = 16.0, shape: int = 0) -> Di
 	_seed = seed_value
 	_terrain = Terrain.new()
 	_terrain.setup(seed_value)
+	Region.here = Region.known(made)
+	if Region.here:  # 다른 동네: 땅과 물을 지어내지 않고 자료에서 받는다
+		return _generate_region(made)
 	var hgrid: PackedFloat32Array = _terrain.sample_height_grid(step_m)
 	if hgrid.is_empty():
 		return {"ok": false}
@@ -102,6 +108,24 @@ func generate_world(seed_value: int, step_m: float = 16.0, shape: int = 0) -> Di
 		"waterways": _waterways, "biomes": _biomes, "landmarks": _landmarks,
 	}
 
+func _generate_region(shape: int) -> Dictionary:
+	_has_world = false
+	var got: Array = Region.make(shape, height_at)
+	if got.is_empty():
+		return {"ok": false}
+	_waterways = got[0]
+	_biomes = got[1]
+	_landmarks = got[2]
+	_vh.fill(NAN)
+	_has_world = true
+	if Water.unified:
+		_waterways["water_corners"] = Water.corner_field(_waterways)
+	return {
+		"ok": true, "seed": _seed, "width": int(_waterways["size"]),
+		"biome_ids": _biomes["biome_ids"], "terrain": _terrain,
+		"waterways": _waterways, "biomes": _biomes, "landmarks": _landmarks,
+	}
+
 func _clear_landmarks() -> void:
 	for n in _landmark_nodes:
 		if is_instance_valid(n):
@@ -124,6 +148,13 @@ func _build_landmark_markers() -> void:
 		var xz: Vector2 = Grid.cell_center(cell)
 		var y: float = height_at(xz)
 		var node: Node3D = null
+		var what: String = UpoPlaces.what(_waterways, k_str)
+		if what != k_str:  # 다른 동네: 표대로. 빈 글이면 아무것도 세우지 않는다(불, 잠, 잔교 낚시가 함께 없어진다)
+			if what == "boats":
+				_landmark_nodes.append(UpoPlaces.build_boats(xz, _waterways, _settlement_root))
+			elif what == "blind":
+				_landmark_nodes.append(UpoPlaces.build_blind(xz, _waterways, _settlement_root))
+			continue
 		if k_str == "dock":
 			node = Structures.build_dock(cell, _waterways, _settlement_root)
 			if node != null:
@@ -134,6 +165,8 @@ func _build_landmark_markers() -> void:
 				preload("res://render/chimney_smoke.gd").build(node)
 		elif k_str == "lookout":
 			node = Structures.build_lookout(Vector3(xz.x, y, xz.y), _lookout_yaw(xz), _settlement_root)
+			if node != null:
+				preload("res://render/lookout_model.gd").dress(node)
 		elif k_str == "camp":
 			node = Structures.build_camp(Vector3(xz.x, y, xz.y), 0.0, _settlement_root)
 			if node != null:
@@ -187,6 +220,9 @@ func attach(terrain_root: Node3D, water_root: Node3D, settlement_root: Node3D = 
 		Structures.set_textures(preload("res://core/game_data.gd").structure_textures())
 	_build_landmark_markers()
 	_add_worn_ground()
+	if _terrain_root != null and _waterways.has("region"):
+		Region.build_outside(_terrain_root, _waterways)
+		LeveePath.build(_terrain_root, TerrainMesh._photo_textures)
 	if _water_root != null and _waterways.has("shape2"):
 		var old_mesh: Node = _water_root.get_node_or_null("Water_shape2")
 		if old_mesh != null:
@@ -552,6 +588,8 @@ func clear_chunks() -> void:
 
 func dispose() -> void:
 	clear_chunks()
+	if Structures is Script and not Structures._ground.is_empty() and is_same(Structures._ground[0], _waterways):
+		Structures._ground = []  # 버린 세계의 땅 사전: 다음 세계의 야영지가 옛 높이를 읽지 않게
 	_waterways.erase("ground")  # 자기 함수를 자기 사전에 넣어 두면 풀리지 않는다
 	_clear_landmarks()
 	_terrain_root = null
@@ -588,13 +626,29 @@ func terrain_rain_wetness(weather: Dictionary) -> Dictionary:
 		wet = 0.0
 	return {"ok": true, "wet": wet, "rain_mm_h": rain_mm_h, "minutes_since_rain": minutes_since_rain}
 
-func _add_worn_ground() -> void:
+func _add_worn_ground(textures: Dictionary = {}) -> void:
 	var radii: Dictionary = {"LM_camp": 4.0, "LM_farmland": 3.5, "LM_lookout": 3.0}
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.vertex_color_use_as_albedo = true
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat.roughness = 1.0
+	# 한 가지 색 원판은 결 없는 매끈한 동그라미로 보인다. 둘레 땅과 같은 마사토 그림(4 m 에 한 번, 없으면 모래)을 세계 좌표로 입힌다.
+	# albedo_color 는 그림의 평균을 1 로 되돌리는 값이라 평균 빛깔은 꼭짓점 색 그대로다
+	var grain: Dictionary = textures
+	var data: Script = GameData
+	if grain.is_empty() and data.get_script_method_list().any(func(m: Dictionary) -> bool: return m["name"] == "ground_textures"):
+		grain = data.call("ground_textures")
+	var kind: String = "ground_grus" if grain.get("ground_grus_albedo", null) is Texture2D else "ground_sand"
+	if grain.get(kind + "_albedo", null) is Texture2D:
+		mat.albedo_texture = grain[kind + "_albedo"]
+		mat.albedo_color = Color(1.91, 2.11, 2.43) if kind == "ground_grus" else Color(1.22, 1.43, 1.83)
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_scale = Vector3(0.25, 0.25, 0.25)
+		if grain.get(kind + "_normal", null) is Texture2D:
+			mat.normal_enabled = true
+			mat.normal_texture = grain[kind + "_normal"]
 	for node: Node3D in _landmark_nodes:
 		if not is_instance_valid(node) or not radii.has(String(node.name)):
 			continue
@@ -615,7 +669,9 @@ func _add_worn_ground() -> void:
 				var angle: float = TAU * float(s) / float(segments)
 				var xz: Vector2 = Vector2(node.position.x, node.position.z) + Vector2(cos(angle), sin(angle)) * radius * rings[r]
 				verts.append(back * Vector3(xz.x, height_at(xz) + 0.04, xz.y))
-				colors.append(Color(0.36, 0.27, 0.17, alphas[r]))
+				# 바깥 두 고리는 들쭉날쭉 옅어져 자로 그린 원이 안 보인다
+				var ragged: float = 0.4 + 0.6 * fposmod(sin(float(s / 2) * 12.9898 + float(r) * 78.233) * 43758.5453, 1.0) if rings[r] > 0.7 else 1.0
+				colors.append(Color(0.36, 0.27, 0.17, alphas[r] * ragged))
 		for r: int in range(rings.size() - 1):
 			for s: int in range(segments):
 				var i0: int = r * segments + s

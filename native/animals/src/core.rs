@@ -418,6 +418,8 @@ pub struct Ground<'a> {
     pub corners: Option<&'a std::cell::RefCell<std::collections::HashMap<i64, f64>>>,
     /// 지금 옮기는 동물이 물을 피하는 땅 동물인가
     pub dry: bool,
+    /// world/water.gd fish_cells: 2 인 칸은 바다라 민물고기가 못 든다
+    pub fish: Option<&'a [u8]>,
 }
 
 impl Ground<'_> {
@@ -554,6 +556,7 @@ impl Ground<'_> {
     pub fn forbidden(&mut self, pos: V2, loco: Loco) -> bool {
         match loco {
             Loco::Air => false,
+            Loco::Water if self.sea(pos) => true,
             Loco::Water if self.feet.is_some() => self.true_depth(pos) <= FISH_M,
             Loco::Water => self.depth(pos) <= 0.15,
             _ => {
@@ -645,6 +648,15 @@ impl Ground<'_> {
         pos.add(best_dir.mul(distance))
     }
 
+    /// wander.gd 의 _sea: 지도 밖도 바다다
+    pub fn sea(&self, pos: V2) -> bool {
+        let Some(mask) = self.fish.filter(|m| !m.is_empty()) else {
+            return false;
+        };
+        let (gx, gy) = self.cell_of(pos);
+        gx < 0 || gy < 0 || gx >= self.n || gy >= self.n || mask.get((gy * self.n + gx) as usize) == Some(&2)
+    }
+
     /// wander.gd 의 _deeper
     pub fn deeper(&self, pos: V2, distance: f64) -> V2 {
         for radius in [4.0, 8.0, 16.0, 24.0, 32.0, 48.0, 64.0] {
@@ -652,7 +664,8 @@ impl Ground<'_> {
             let mut deepest = FISH_M;
             for i in 0..16 {
                 let dir = V2::from_angle(f64::from(i) * std::f64::consts::TAU / 16.0);
-                let depth = self.true_depth(pos.add(dir.mul(radius)));
+                let at = pos.add(dir.mul(radius));
+                let depth = if self.sea(at) { 0.0 } else { self.true_depth(at) };
                 if depth > deepest {
                     deepest = depth;
                     best = dir;
@@ -799,7 +812,7 @@ mod tests {
         // 높이가 모자라면 없는 칸은 0
         assert!(bilinear(&h[..3], 4, 16.0, V2 { x: 5000.0, y: 5000.0 }).abs() < 1e-9);
         let mut cache = Vec::new();
-        let mut g = Ground { water: Water::default(), heights: &h, n: 4, cs: 16.0, half: 32.0, minute: 0, rain: 0.0, cache: &mut cache, feet: None, corners: None, dry: false };
+        let mut g = Ground { water: Water::default(), heights: &h, n: 4, cs: 16.0, half: 32.0, minute: 0, rain: 0.0, cache: &mut cache, feet: None, corners: None, dry: false, fish: None };
         let bad = V2 { x: f32::NAN, y: f32::INFINITY };
         assert_eq!(g.sample(bad), (0.0, 0.0));
         g.forbidden(bad, Loco::Land);

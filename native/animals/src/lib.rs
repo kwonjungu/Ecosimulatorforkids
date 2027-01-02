@@ -3,7 +3,20 @@
 //! 노드와 장면은 만지지 않는다. 난수와 hash 는 엔진의 것을 부른다.
 mod core;
 mod eco;
+mod far;
+mod life;
+mod mammals;
+mod otter;
 mod mind;
+mod place;
+mod cluster;
+mod region;
+mod shore;
+mod mushroom;
+mod lawn;
+mod summit;
+mod sumac;
+mod upo;
 
 use crate::core::{clampf, fposmod, maxf, minf, wrapf, Ground, Loco, Masks, Shore, Water, V2, WET_M};
 use godot::classes::RandomNumberGenerator;
@@ -101,6 +114,7 @@ keys!(
     river_surface = "river_surface",
     water_corners = "water_corners",
     water_floor = "water_floor",
+    fish_mask = "fish_mask",
     run = "run",
     scheduled = "scheduled",
     shore = "shore",
@@ -446,6 +460,7 @@ struct Ways {
     masks: Option<WayMasks>,
     corners: Option<PackedFloat32Array>,
     floor: Option<PackedFloat64Array>,
+    fish: Option<PackedByteArray>,
 }
 
 struct WayMasks {
@@ -487,6 +502,7 @@ impl Ways {
             masks,
             corners: floats(&k.water_corners),
             floor: d.get(&k.water_floor).and_then(|v| v.try_to::<PackedFloat64Array>().ok()),
+            fish: d.get(&k.fish_mask).and_then(|v| v.try_to::<PackedByteArray>().ok()),
         }
     }
 
@@ -1025,7 +1041,7 @@ impl BionAnimals {
             let active_changed = rt.active_prev.is_some_and(|x| x != active_now);
             rt.active_prev = Some(active_now);
 
-            let mut ground = Ground { water: ways.water(), heights, n, cs, half, minute: input.minute, rain: rain_raw, cache: &mut cache, feet: feet.as_ref(), corners: Some(&corners), dry: loco == Loco::Land && !p.shore };
+            let mut ground = Ground { water: ways.water(), heights, n, cs, half, minute: input.minute, rain: rain_raw, cache: &mut cache, feet: feet.as_ref(), corners: Some(&corners), dry: loco == Loco::Land && !p.shore, fish: ways.fish.as_ref().map(|a| a.as_slice()) };
             let arrived = pos.dist2(wander) <= 1.0;
             let blocked = ground.forbidden(wander, loco);
             let wander_stopped = rt.stopped.unwrap_or(false);
@@ -1080,7 +1096,7 @@ impl BionAnimals {
                         let danger = self.profiles.get(hunter).map_or(0.0, |h| h.danger);
                         let range = if danger > 0.0 {
                             if dozing.contains(&id) {
-                                danger * 0.35
+                                (danger * 0.35).max(10.0) // 졸아도 10m 안은 위험. wander.gd 와 같다
                             } else {
                                 danger
                             }
@@ -1194,6 +1210,24 @@ impl BionAnimals {
                 }
                 desired = (maxf(0.0, p.walk) * 2.0).min(maxf(p.run * 0.6, p.walk));
                 accel = 8.0;
+                // 토끼: 걸어오는 사람(살금살금은 0)에게서는 가까운 덤불 뒤로 물러난다. wander.gd 와 같다
+                if let (true, Some(hook), Some(sense)) = (p.hide, flee_hook.as_ref(), input.sense.as_ref()) {
+                    if sense.speed >= 0.3 {
+                        let key = -1_000_000 - aid;
+                        let got = hook.call(&[key.to_variant(), gv(pos).to_variant(), gv(sense.at).to_variant(), gv(home).to_variant(), dt_cap.to_variant()]);
+                        if let Ok(c) = got.try_to::<Vector3>() {
+                            let spot = V2 { x: c.x, y: c.y };
+                            if c.z == 0.0 {
+                                mode = Some(mind::Mode::Look); // 쉼으로 두지 않는다(wander.gd 와 같다)
+                                target = pos;
+                                desired = 0.0;
+                                accel = 40.0;
+                            } else if c.z > 0.0 && !ground.forbidden(pos.add(spot.sub(pos).limit_length(3.0)), loco) && !ground.forbidden(spot, loco) {
+                                target = spot;
+                            }
+                        }
+                    }
+                }
             } else if p.back > 0.0 && mode == Some(mind::Mode::Ear) && input.sense.as_ref().is_some_and(|s| pos.dist(s.at) >= mind::room(p.shy)) {
                 // 먹던 것을 멈추고 고개를 든다
                 act = Act::Rest;

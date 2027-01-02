@@ -223,6 +223,60 @@ func _make_path(world: RefCounted, settlement: Vector2i, goal: Vector2i, safe: D
 	var sampled: PackedVector2Array = _sample_polyline(world, pts, cabin_rect)
 	return sampled
 
+const TREE_FAR: Array[float] = [0.0, 45.0, 130.0, 900.0]  # 느티나무 단계가 바뀌는 거리
+
+## 마을 정자나무 자리(t90): 집에서 14~34 m, 줄기가 길에서 4 m·밭에서 6 m 넘게 떨어진 마른 평지. 못 찾으면 Vector2.INF
+func _tree_spot(world: RefCounted, cabin_xz: Vector2, paths: Dictionary, keep_out: Array, seed_value: int) -> Vector2:
+	var waters: Variant = world.get("_waterways")
+	if not (waters is Dictionary) or not (waters as Dictionary).has("shape2") or (waters as Dictionary).has("region"):
+		return Vector2.INF  # 섬 모양 1·3 은 그대로 둔다
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value + 90
+	var turn: float = rng.randf() * TAU
+	for ring: int in 11:
+		for k: int in 24:
+			var at: Vector2 = cabin_xz + Vector2.from_angle(turn + k * TAU / 24.0) * (14.0 + 2.0 * ring)
+			if not _ground_ok(world, at) or _slope_deg(world, at) > 12.0:
+				continue
+			var clear := true
+			for rect: Rect2 in keep_out:
+				if rect.grow(6.0 if rect.size.x > 4.0 else 2.5).has_point(at):
+					clear = false
+			for pts: PackedVector2Array in paths.values():
+				for i: int in pts.size() - 1:
+					if Geometry2D.get_closest_point_to_segment(at, pts[i], pts[i + 1]).distance_to(at) < 4.0:
+						clear = false
+			if clear:
+				return at
+	return Vector2.INF
+
+## 단계마다 MultiMesh 하나. 줄기 막기(world/solids.gd)는 첫 노드만 읽는다
+func _add_tree(root: Node3D, world: RefCounted, entry: Dictionary, at: Vector2) -> void:
+	var lods: Array = entry["lods"]
+	var basis := Basis(Vector3.UP, at.x * 0.37 + at.y)
+	var pos := Vector3(at.x, world.height_at(at) - 0.2, at.y)
+	for lod: int in mini(lods.size(), 3):
+		var data := PackedFloat32Array()
+		for row: int in 3:
+			data.append_array([basis.x[row], basis.y[row], basis.z[row], 0.0])
+		data.append_array([0.37, 0.61, 0.0, 9.99])
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = lods[lod]
+		mm.instance_count = 1
+		mm.buffer = data
+		var node := MultiMeshInstance3D.new()
+		node.name = "Zelkova%d" % lod
+		node.multimesh = mm
+		node.position = pos
+		node.visibility_range_begin = TREE_FAR[lod]
+		node.visibility_range_end = TREE_FAR[lod + 1]
+		if lod == 0:
+			mm.set_meta("trace_buffer", data)
+			node.set_meta("solid_kind", "zelkova")
+		root.add_child(node)
+
 func plan(world: RefCounted, assets: Dictionary, seed_value: int = 7) -> Dictionary:
 	if world == null or assets.is_empty():
 		return {"ok": false}
@@ -324,7 +378,12 @@ func plan(world: RefCounted, assets: Dictionary, seed_value: int = 7) -> Diction
 	for key in ["coast", "forest", "field", "camp", "lookout", "wetland"]:
 		for pt in paths[key]:
 			keep_out.append(Rect2(pt - Vector2(1.8, 1.8), Vector2(3.6, 3.6)))
-	return {"ok": true, "center": cabin_xz, "props": props, "trails": trails, "paths": paths, "keep_out": keep_out}
+	var tree_at := Vector2.INF
+	if not _valid_variants(assets, "zelkova").is_empty():
+		tree_at = _tree_spot(world, cabin_xz, paths, keep_out, seed_value)
+		if tree_at.is_finite():
+			keep_out.append(Rect2(tree_at - Vector2(6.0, 6.0), Vector2(12.0, 12.0)))
+	return {"ok": true, "center": cabin_xz, "props": props, "trails": trails, "paths": paths, "keep_out": keep_out, "tree": tree_at}
 
 func build(parent: Node3D, world: RefCounted, assets: Dictionary, seed_value: int = 7) -> Dictionary:
 	if parent == null or not is_instance_valid(parent):
@@ -389,6 +448,9 @@ func build(parent: Node3D, world: RefCounted, assets: Dictionary, seed_value: in
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if bool(KIND_INFO[kind]["shadow"]) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(mmi)
 		total += mm.instance_count
+	var tree_at: Vector2 = p.get("tree", Vector2.INF)
+	if tree_at.is_finite():
+		_add_tree(root, world, (assets["zelkova"] as Array)[0], tree_at)
 	var textures: Dictionary = {}
 	var soil_v: Variant = given.get("ground_soil_albedo", null)
 	if soil_v is Texture2D:
@@ -399,6 +461,16 @@ func build(parent: Node3D, world: RefCounted, assets: Dictionary, seed_value: in
 		if gt_soil is Texture2D:
 			textures["ground_soil_albedo"] = gt_soil
 	TrailRibbon.new().build(root, world, p["paths"], textures, seed_value)
+	if p.get("center", null) is Vector2:
+		preload("res://world/camp_ground.gd").build(root, world, p["center"], textures)
+		var drip: Node3D = preload("res://render/eave_drip.gd").new()
+		drip.name = "EaveDrip"
+		drip.position = Vector3(p["center"].x, float(world.height_at(p["center"])), p["center"].y)
+		root.add_child(drip)
+		var tracks: Node3D = preload("res://render/night_tracks.gd").new()
+		tracks.name = "NightTracks"
+		tracks.position = drip.position
+		root.add_child(tracks)
 	var landmark_kinds: Array[String] = ["firewood_pile", "drying_rack", "bucket_tools", "driftwood_small", "standing_stone", "scree", "marsh_plant"]
 	var has_landmark_assets: bool = false
 	for kind_s: String in landmark_kinds:

@@ -20,11 +20,20 @@ uniform sampler2D photo_albedo : source_color, repeat_enable, filter_linear_mipm
 uniform sampler2D photo_normal : hint_normal, repeat_enable, filter_linear_mipmap;
 uniform sampler2D photo_hra : hint_default_white, repeat_enable, filter_linear_mipmap;
 
+void vertex() {
+	// 지붕 널은 조금 크게 입혀야 겹친 줄이 몇 걸음 밖에서도 보인다
+	if (material_kind > 1.5 && material_kind < 2.5) {
+		UV *= 0.6;
+	}
+}
+
 void fragment() {
 	vec2 uv_s = UV * uv_scale;
+	float gap = 0.0; // 지붕 널 사이 틈: 이끼가 먼저 낀다
 	if (use_photo) {
 		vec3 hra = texture(photo_hra, UV).rgb;
 		ALBEDO = texture(photo_albedo, UV).rgb * mix(0.85, 1.0, hra.r);
+		gap = 1.0 - smoothstep(0.08, 0.20, dot(ALBEDO, vec3(0.3, 0.59, 0.11)));
 		ROUGHNESS = clamp(hra.g, 0.05, 1.0);
 		AO = hra.b;
 		NORMAL_MAP = texture(photo_normal, UV).rgb;
@@ -53,6 +62,14 @@ void fragment() {
 			col = mix(col, vec3(0.45, 0.43, 0.40), 0.35);
 		} else if (material_kind < 2.5) {
 			col = mix(col, accent_color, clamp((detail - 0.5) * 2.0, 0.0, 1.0) * 0.5);
+			// 겹쳐 인 널: 비탈 아래로 0.22m 마다 한 줄, 줄마다 어긋난 0.17m 폭의 널. UV 는 0.6 배 한 m (x 마룻대, y 비탈)
+			float row = UV.y / 0.132;
+			float across = UV.x / 0.102 + fract(floor(row) * 0.47);
+			float seam = smoothstep(0.0, 0.16, fract(row)) * smoothstep(0.0, 0.08, 0.5 - abs(fract(across) - 0.5));
+			float plank = fract(sin(dot(vec2(floor(across), floor(row)), vec2(12.9898, 78.233))) * 43758.5453);
+			float streak = texture(noise_tex, vec2(UV.x * 4.0, UV.y * 0.42)).r;
+			col *= (0.78 + 0.34 * plank) * (0.85 + 0.30 * streak) * (0.50 + 0.50 * seam);
+			gap = 1.0 - seam;
 		} else if (material_kind < 3.5) {
 			col = mix(col, vec3(0.55, 0.42, 0.28), 0.5);
 		} else if (material_kind < 4.5) {
@@ -68,10 +85,14 @@ void fragment() {
 	}
 	float moss_amount = 0.6;
 	if (material_kind > 1.5 && material_kind < 2.5) {
+		// 이끼는 그늘진 쪽(낮의 해는 +z), 널 틈, 처마 끝에 손바닥만 하게 흐릿하게 낀다
 		vec3 mp = (inverse(MODEL_MATRIX) * INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
-		float moss_noise = texture(noise_tex, mp.xz * 0.11).r;
-		float moss_mask = smoothstep(0.58, 0.68, moss_noise);
-		ALBEDO = mix(ALBEDO, vec3(0.16, 0.25, 0.09), moss_mask * moss_amount);
+		float shaded = smoothstep(-0.3, 0.6, -(INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).z);
+		float eave = smoothstep(1.3, 2.1, abs(mp.x));
+		float moss_noise = texture(noise_tex, mp.xz * 1.3 + mp.y * 0.4).r;
+		float moss_mask = smoothstep(0.52, 0.72, moss_noise);
+		float place = clamp(0.35 + 0.35 * shaded + 0.5 * eave + 0.5 * gap, 0.0, 1.0);
+		ALBEDO = mix(ALBEDO, ALBEDO * vec3(0.55, 0.95, 0.40) + vec3(0.018, 0.034, 0.006), moss_mask * place * moss_amount);
 	}
 	METALLIC = metallic_val;
 	EMISSION = emission_color * emission_strength * always_glow * night_factor * (0.9 + 0.1 * sin(time_sec * 3.0));

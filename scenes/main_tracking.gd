@@ -28,7 +28,7 @@ func inspect_trail(host: Variant) -> Dictionary:
 	var ok: bool = false
 	var picked: Dictionary = found["pick"]
 	if count < 3 and events.is_empty():
-		fail_code = "아직 밤송꼬리 흔적이 없다" if count == 0 else "이어진 발자국이 없다"
+		fail_code = "아직 청설모 흔적이 없다" if count == 0 else "이어진 발자국이 없다"
 	elif count < 3 and picked.is_empty():
 		fail_code = _why_not(events, host._player.position, found["facing"])
 	elif count < 3:

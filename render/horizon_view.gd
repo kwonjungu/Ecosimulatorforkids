@@ -4,6 +4,8 @@ extends RefCounted
 const FarSeaShader := preload("res://render/shaders/far_sea.gdshader")
 const WaterView := preload("res://render/water_view.gd")
 const Water := preload("res://world/water.gd")
+const SkyLib := preload("res://render/sky.gd")
+const Region := preload("res://world/region.gd")
 
 const SECTORS := 64
 const SEA_RADII := [200.0, 360.0, 560.0, 1000.0, 1800.0, 2700.0, 3500.0]
@@ -40,18 +42,9 @@ static func overcast_gray(elevation: float) -> Color:
 static func overcast_weight(overcast: float, elevation: float) -> float:
 	return clampf(overcast * lerpf(1.18, 0.85, smoothstep(-0.30, 0.0, elevation)), 0.0, 1.0)
 
+## 하늘과 안개가 쓰는 표를 그대로 쓴다. 따로 적어 두었더니 낮 수평선에 옅은 줄이 남았다(01-01)
 static func _preset_color(preset: String) -> Color:
-	match preset:
-		"DAWN":
-			return Color(0.84, 0.58, 0.44)
-		"DUSK":
-			return Color(0.82, 0.48, 0.36)
-		"NIGHT":
-			return Color(0.06, 0.10, 0.20)
-		"OVERCAST":
-			return Color(0.56, 0.60, 0.66)
-		_:
-			return Color(0.42, 0.68, 0.92)
+	return SkyLib.horizon_color(preset)
 
 
 static func compute_horizon_fog(minute: float, weather: Dictionary, sky_blend: Dictionary) -> Dictionary:
@@ -300,9 +293,25 @@ static func dusk_fog(color: Color, elevation: float, overcast: float, toward: fl
 	var away: Color = color.lerp(Color(0.12 * dim, 0.14 * dim, 0.23 * dim).linear_to_srgb(), away_weight)
 	return away.lerp(sunny, side)
 
+var _tint_from: Array = [Color(), 0.0, 0.0]  # [맑은 지평선색, 해 높이, 흐림]
+
+## 눈길이 바뀌면 먼 바다와 먼 섬 색만 다시 칠한다(할당 없음)
+func tint() -> void:
+	if not is_instance_valid(_root):
+		return
+	var elevation: float = _tint_from[1]
+	var color: Color = dusk_fog(_tint_from[0], elevation, 0.0).lerp(overcast_gray(elevation), overcast_weight(_tint_from[2], elevation))
+	_sea_material.set_shader_parameter("horizon_color", color)
+	_island_material.albedo_color = Color(0.68, 0.74, 0.80).lerp(color, 0.45)
+
 func update(cam_pos: Vector3, minute: float, weather: Dictionary, sky_blend: Dictionary, time_sec: float = 0.0) -> Dictionary:
 	if not is_instance_valid(_root) or not cam_pos.is_finite() or not is_finite(minute):
 		return {"ok": false}
+	if _far_sea.visible == Region.here:  # 뭍 안쪽 동네에는 먼 바다도 먼 섬도 없다
+		_far_sea.visible = not Region.here
+		for child: Node in _root.get_children():
+			if String(child.name).begins_with("DistantIsland"):
+				(child as Node3D).visible = not Region.here
 	var tide_y: float = Water.tide_height(int(minute))
 	_far_sea.position = Vector3(cam_pos.x, tide_y, cam_pos.z)
 	var skirt_h: float = maxf(6.0, cam_pos.y - tide_y + 8.0)
@@ -322,7 +331,12 @@ func update(cam_pos: Vector3, minute: float, weather: Dictionary, sky_blend: Dic
 	var deep: Variant = wp.get("deep_color", Color(0.05, 0.25, 0.45))
 	if not (deep is Color):
 		deep = Color(0.05, 0.25, 0.45)
-	var depth_end: float = _finite_float(fog.get("depth_end", 2600.0), 2600.0)
+	var shown_end: float = float(get_meta("shown_end", NAN))  # 안개와 같은 빠르기로 옮겨 가는 끝거리
+	var depth_end: float = shown_end if is_finite(shown_end) else _finite_float(fog.get("depth_end", 2600.0), 2600.0)
+	var base_a: Color = _preset_color(str(sky_blend.get("preset_a", "DAY")))
+	_tint_from[0] = base_a.lerp(_preset_color(str(sky_blend.get("preset_b", "DAY"))), clampf(_finite_float(sky_blend.get("blend", 0.5), 0.5), 0.0, 1.0))
+	_tint_from[1] = _finite_float(sky_blend.get("sun_elevation", 0.0), 0.0)
+	_tint_from[2] = clampf(_finite_float(sky_blend.get("overcast_blend", 0.0), 0.0), 0.0, 1.0)
 	_sea_material.set_shader_parameter("time_sec", time_sec)
 	_sea_material.set_shader_parameter("cam_xz", Vector2(cam_pos.x, cam_pos.z))
 	_sea_material.set_shader_parameter("horizon_color", fog["color"])
